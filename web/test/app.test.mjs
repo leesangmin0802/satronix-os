@@ -11,6 +11,7 @@ let information;
 let settings;
 let navigation;
 let capacity;
+let packages;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -20,6 +21,7 @@ before(async () => {
   settings = await server.ssrLoadModule("/src/settings-pages.tsx");
   navigation = await server.ssrLoadModule("/src/navigation.tsx");
   capacity = await server.ssrLoadModule("/src/capacity.ts");
+  packages = await server.ssrLoadModule("/src/packages.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -98,12 +100,29 @@ test("system information renders measured hardware and time with the requested t
   for (const field of ["192.168.64.2", "192.168.64.1", "enp0s1", "02:00:00:00:00:01", "255.255.255.0", "1000 Mbps"]) assert.ok(network.includes(field), field);
 });
 
-test("all settings routes have a rendered page and the package catalog distinguishes Docker", () => {
+test("all settings routes have a rendered page", () => {
   for (const [page, { label }] of Object.entries(navigation.pages)) {
     if (page === "dashboard" || page === "system-info") continue;
     const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page, status, connection: "connected" }));
     assert.ok(markup.includes(`<h1>${label}</h1>`), page);
   }
-  const catalog = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "packages", status, connection: "connected" }));
-  for (const field of ["Docker", "기본 패키지", "Plex Media Server", "Java Runtime", "PHP", "Web Server", "개발 예정"]) assert.ok(catalog.includes(field), field);
+});
+
+test("package landing page shows only the installed inventory and search/add controls", () => {
+  const installed = [{ application: "docker", name: "docker.io", version: "28.0.0" }];
+  const markup = renderToStaticMarkup(createElement(packages.PackageManager, { inventory: { state: "ready", packages: installed }, onRetry: () => {} }));
+  for (const field of ["설치된 패키지", "설치된 패키지 검색", "추가", "Docker", "docker.io", "28.0.0", "설치됨"]) assert.ok(markup.includes(field), field);
+  assert.doesNotMatch(markup, /Plex Media Server|Java Runtime|PHP|Web Server/);
+  const empty = renderToStaticMarkup(createElement(packages.PackageManager, { inventory: { state: "ready", packages: [] }, onRetry: () => {} }));
+  assert.match(empty, /설치된 패키지가 없습니다/);
+  assert.doesNotMatch(empty, /Docker/);
+  const unavailable = renderToStaticMarkup(createElement(packages.PackageManager, { inventory: { state: "unavailable", packages: [] }, onRetry: () => {} }));
+  assert.match(unavailable, /설치된 패키지를 조회할 수 없습니다/);
+  assert.doesNotMatch(unavailable, /설치된 패키지가 없습니다/);
+});
+
+test("catalog contains selectable application descriptions, marks Docker installed and disables actual installation", () => {
+  const markup = renderToStaticMarkup(createElement(packages.PackageCatalog, { installed: [{ application: "docker", name: "docker.io", version: "28.0.0" }] }));
+  for (const field of ["설치할 패키지 검색", "Docker", "기본 패키지", "설치됨", "Plex Media Server", "Java Runtime", "PHP", "Web Server"]) assert.ok(markup.includes(field), field);
+  assert.match(markup, /<button[^>]*disabled=""[^>]*>설치<\/button>/);
 });

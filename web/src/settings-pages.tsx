@@ -1,17 +1,14 @@
-import { Package, Play, Coffee, Globe, Code } from "lucide-react";
 import type { ReactNode } from "react";
-import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
-import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { InfoCard, InfoRows, EmptyTable, NetworkInformation } from "./system-information";
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
+import { PackagesPage } from "./packages";
 import type { ServerStatus, ConnectionState } from "./server-status";
 
 type SettingsPage = Exclude<Page, "dashboard" | "system-info">;
-const descriptions: Record<SettingsPage, string> = {
-  packages: ko.packageDescription,
+const descriptions: Record<Exclude<SettingsPage, "packages">, string> = {
   shares: ko.shareDescription,
   "file-services": ko.fileServiceDescription,
   users: ko.usersDescription,
@@ -29,19 +26,6 @@ const descriptions: Record<SettingsPage, string> = {
   "system-recovery": ko.recoveryDescription,
 };
 
-function PackageCatalog() {
-  const packages = [
-    { name: ko.docker, description: ko.defaultDockerDescription, icon: Package, included: true },
-    { name: ko.plex, description: ko.plexDescription, icon: Play, included: false },
-    { name: ko.java, description: ko.javaDescription, icon: Coffee, included: false },
-    { name: ko.php, description: ko.phpDescription, icon: Code, included: false },
-    { name: ko.webServer, description: ko.webServerDescription, icon: Globe, included: false },
-  ];
-  return <div className="package-grid">{packages.map(({ name, description, icon: Icon, included }) => (
-    <Card key={name} className="package-card"><CardHeader><span className="package-icon"><Icon size={24} strokeWidth={1.7} /></span><CardTitle render={<h2 />}>{name}</CardTitle><p className="empty-copy">{description}</p></CardHeader><CardPanel><div className="package-actions"><Badge variant={included ? "info" : "outline"}>{included ? ko.includedPackage : ko.pending}</Badge><Button variant="outline" disabled>{ko.install}</Button></div></CardPanel></Card>
-  ))}</div>;
-}
-
 function PendingSettings({ title, labels, actions = [] }: { title: string; labels: string[]; actions?: string[] }) {
   return <InfoCard title={title}><InfoRows rows={labels.map((label) => ({ label, value: ko.pendingData }))} />{actions.length > 0 && <div className="action-row">{actions.map((action) => <Button key={action} variant="outline" disabled>{action}</Button>)}</div>}<p className="empty-copy">{ko.featurePending}</p></InfoCard>;
 }
@@ -54,9 +38,9 @@ function UserGroups() {
 }
 
 export function SettingsPage({ page, status, connection }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState }) {
+  if (page === "packages") return <PackagesPage />;
   let content: ReactNode;
   switch (page) {
-    case "packages": content = <PackageCatalog />; break;
     case "shares": content = <InfoCard title={ko.shares}><EmptyTable columns={[ko.name, ko.path, ko.permissions, ko.status]} /><div className="action-row"><Button disabled>{ko.add}</Button></div></InfoCard>; break;
     case "file-services": content = <PendingSettings title={ko.fileServices} labels={[ko.smb]} actions={[ko.configure]} />; break;
     case "users": content = <UserGroups />; break;

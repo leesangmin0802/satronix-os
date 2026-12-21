@@ -47,7 +47,7 @@ sudo ./satronix-test-arm64/install-test-server.sh
 systemctl status satronix-api.service
 ```
 
-설치 스크립트는 전용 일반 권한 계정 `satronix-api`와 systemd 서비스로 API 및 웹 UI를 실행합니다. 시험 VM의 주소와 포트 `8080`을 사용해 브라우저에서 접속합니다. `GET /api/health`와 `GET /api/status`에서 API 상태 및 읽기 전용 시스템 정보를 확인할 수 있습니다. 관리자 인증이 구현되기 전까지 이 배포 방식은 격리된 시험 환경에서 사용합니다.
+설치 스크립트는 전용 일반 권한 계정 `satronix-api`와 systemd 서비스로 API 및 웹 UI를 실행합니다. 시험 VM의 주소와 포트 `8080`을 사용해 브라우저에서 접속합니다. `GET /api/health`와 `GET /api/status`에서 API 상태 및 읽기 전용 시스템 정보를 확인할 수 있습니다. 패키지 화면은 `GET /api/packages`에서 Debian 패키지 데이터베이스의 카탈로그 관련 설치 정보를 읽습니다. 패키지 추가 팝업에서 카탈로그 검색 및 외부 `.deb` 파일 선택을 제공하며, 실제 설치는 관리자 인증과 권한 제한 에이전트 개발 후 연동합니다. 관리자 인증이 구현되기 전까지 이 배포 방식은 격리된 시험 환경에서 사용합니다.
 
 ### 프런트엔드 설정
 

@@ -1,0 +1,150 @@
+import { useEffect, useState, type ChangeEvent } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import { Code, Coffee, FileArchive, Globe, Package, Play, Plus, Search, X } from "lucide-react";
+import { Badge } from "./components/ui/badge";
+import { Button } from "./components/ui/button";
+import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
+import { ko } from "./messages";
+
+const catalog = [
+  { id: "docker", name: ko.docker, description: ko.defaultDockerDescription, icon: Package, keywords: "docker-ce docker.io 컨테이너", included: true },
+  { id: "plex", name: ko.plex, description: ko.plexDescription, icon: Play, keywords: "plexmediaserver 미디어", included: false },
+  { id: "java", name: ko.java, description: ko.javaDescription, icon: Coffee, keywords: "jdk jre openjdk 자바", included: false },
+  { id: "php", name: ko.php, description: ko.phpDescription, icon: Code, keywords: "php-cli php-fpm", included: false },
+  { id: "web-server", name: ko.webServer, description: ko.webServerDescription, icon: Globe, keywords: "nginx apache caddy lighttpd 웹 서버", included: false },
+];
+
+type InstalledPackage = { application: string; name: string; version: string };
+type Inventory = { state: "pending" | "ready" | "unavailable"; packages: InstalledPackage[] };
+
+function matches(query: string, ...values: string[]) {
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/);
+  const content = values.join(" ").toLocaleLowerCase();
+  return terms.every((term) => content.includes(term));
+}
+
+function SearchField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return <label className="package-search">
+    <Search size={17} aria-hidden="true" />
+    <input type="search" aria-label={label} placeholder={label} value={value} onChange={(event) => onChange(event.target.value)} />
+  </label>;
+}
+
+function PackageEmpty({ title, detail }: { title: string; detail?: string }) {
+  return <div className="package-empty" role="status"><Package size={30} strokeWidth={1.5} aria-hidden="true" /><strong>{title}</strong>{detail && <p>{detail}</p>}</div>;
+}
+
+export function PackageCatalog({ installed }: { installed: InstalledPackage[] }) {
+  const [query, setQuery] = useState("");
+  const results = catalog.filter((item) => matches(query, item.name, item.description, item.keywords));
+  return <div className="package-catalog">
+    <SearchField label={ko.searchCatalog} value={query} onChange={setQuery} />
+    {results.length ? <ul className="catalog-list">
+      {results.map(({ id, name, description, icon: Icon, included }) => {
+        const isInstalled = installed.some((item) => item.application === id);
+        return <li key={id} className="catalog-item">
+          <span className="package-icon"><Icon size={22} strokeWidth={1.7} aria-hidden="true" /></span>
+          <div className="catalog-description"><div className="catalog-name"><strong>{name}</strong>{included && <Badge variant="outline">{ko.includedPackage}</Badge>}</div><p>{description}</p></div>
+          {isInstalled ? <Badge variant="success">{ko.installed}</Badge> : <Button variant="outline" disabled>{ko.install}</Button>}
+        </li>;
+      })}
+    </ul> : <PackageEmpty title={ko.noPackageResults} />}
+  </div>;
+}
+
+function ExternalPackage() {
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState(false);
+  function selectFile(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files?.[0] ?? null;
+    const valid = selected != null && /\.deb$/i.test(selected.name) && selected.size > 0;
+    setFile(valid ? selected : null);
+    setError(selected != null && !valid);
+  }
+  return <div className="external-package">
+    <div className="external-package-file">
+      <span className="package-icon"><FileArchive size={24} strokeWidth={1.7} aria-hidden="true" /></span>
+      <div><strong>{ko.debFile}</strong><p>{ko.externalPackageDescription}</p></div>
+      <label className="package-file-label" htmlFor="external-deb-file">{ko.selectPackageFile}</label>
+      <input type="file" id="external-deb-file" accept=".deb,application/vnd.debian.binary-package" onChange={selectFile} aria-describedby="external-package-selection" />
+      <p className={`file-selection${error ? " file-error" : ""}`} id="external-package-selection" role="status">
+        {error ? ko.invalidDebFile : file ? ko.selectedPackageFile : ""}
+      </p>
+    </div>
+    <div className="external-package-actions"><Button disabled><Plus size={16} />{ko.install}</Button></div>
+  </div>;
+}
+
+function AddPackageDialog({ installed }: { installed: InstalledPackage[] }) {
+  return <Dialog.Root>
+    <Dialog.Trigger render={<Button size="lg" />}><Plus size={17} />{ko.add}</Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="package-dialog-backdrop" />
+      <Dialog.Popup className="package-dialog">
+        <div className="package-dialog-heading">
+          <div><Dialog.Title>{ko.addPackage}</Dialog.Title><Dialog.Description>{ko.addPackageDescription}</Dialog.Description></div>
+          <Dialog.Close render={<Button variant="ghost" size="icon" aria-label={ko.close} />}><X size={19} /></Dialog.Close>
+        </div>
+        <Tabs defaultValue="catalog" className="package-dialog-tabs">
+          <TabsList variant="underline" aria-label={ko.addPackage}>
+            <TabsTab value="catalog">{ko.packageCatalog}</TabsTab><TabsTab value="external">{ko.installExternalPackage}</TabsTab>
+          </TabsList>
+          <TabsPanel value="catalog" className="package-dialog-panel"><PackageCatalog installed={installed} /></TabsPanel>
+          <TabsPanel value="external" className="package-dialog-panel"><ExternalPackage /></TabsPanel>
+        </Tabs>
+        <div className="package-dialog-footer"><p>{ko.packageInstallPending}</p><Dialog.Close render={<Button variant="outline" />}>{ko.close}</Dialog.Close></div>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+export function PackageManager({ inventory, onRetry }: { inventory: Inventory; onRetry: () => void }) {
+  const [query, setQuery] = useState("");
+  const installedApps = catalog.flatMap((item) => {
+    const packages = inventory.packages.filter((installed) => installed.application === item.id);
+    return packages.length ? [{ ...item, packages }] : [];
+  });
+  const filtered = installedApps.filter((item) => matches(query, item.name, item.description, item.keywords, ...item.packages.flatMap(({ name, version }) => [name, version])));
+  return <>
+    <div className="page-heading package-page-heading">
+      <div><h1>{ko.packages}</h1><p>{ko.packageDescription}</p></div>
+      <div className="package-toolbar"><SearchField label={ko.searchInstalledPackages} value={query} onChange={setQuery} /><AddPackageDialog installed={inventory.packages} /></div>
+    </div>
+    <section aria-label={ko.installedPackages}>
+      <div className="package-list-heading"><h2>{ko.installedPackages}</h2>{inventory.state === "ready" && <span>{installedApps.length}{ko.packageCount}</span>}</div>
+      {inventory.state === "pending" ? <Card><PackageEmpty title={ko.loadingPackages} /></Card> :
+        inventory.state === "unavailable" ? <Card><PackageEmpty title={ko.packageInventoryUnavailable} /><div className="package-retry"><Button variant="outline" onClick={onRetry}>{ko.retry}</Button></div></Card> :
+        filtered.length ? <div className="package-grid">{filtered.map(({ id, name, description, icon: Icon, packages }) => <Card key={id} className="package-card">
+          <CardHeader><span className="package-icon"><Icon size={24} strokeWidth={1.7} aria-hidden="true" /></span><CardTitle render={<h3 />}>{name}</CardTitle><p className="empty-copy">{description}</p></CardHeader>
+          <CardPanel><ul className="installed-package-versions">{packages.map((item) => <li key={`${item.name}-${item.version}`}><span>{item.name}</span><strong>{item.version}</strong></li>)}</ul><Badge variant="success">{ko.installed}</Badge></CardPanel>
+        </Card>)}</div> : <Card><PackageEmpty title={query.trim() ? ko.noPackageResults : ko.noInstalledPackages} detail={query.trim() ? undefined : ko.noInstalledPackagesDetail} /></Card>}
+    </section>
+  </>;
+}
+
+export function PackagesPage() {
+  const [inventory, setInventory] = useState<Inventory>({ state: "pending", packages: [] });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 4000);
+    let stopped = false;
+    async function load() {
+      try {
+        const response = await fetch("/api/packages", { cache: "no-store", signal: request.signal });
+        if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error("Package inventory unavailable");
+        const data = await response.json();
+        if (!Array.isArray(data.packages) || !data.packages.every((item: InstalledPackage) => item && typeof item.application === "string" && typeof item.name === "string" && typeof item.version === "string")) throw new Error("Invalid package inventory");
+        if (!stopped) setInventory({ state: "ready", packages: data.packages });
+      } catch {
+        if (!stopped) setInventory({ state: "unavailable", packages: [] });
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    void load();
+    return () => { stopped = true; clearTimeout(timeout); request.abort(); };
+  }, [attempt]);
+  return <PackageManager inventory={inventory} onRetry={() => { setInventory({ state: "pending", packages: [] }); setAttempt((value) => value + 1); }} />;
+}

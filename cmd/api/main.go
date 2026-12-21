@@ -18,7 +18,7 @@ func writeJSON(w http.ResponseWriter, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func newHandler(readStatus func() status.Snapshot, webRoot string) http.Handler {
+func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), webRoot string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, struct {
@@ -27,6 +27,16 @@ func newHandler(readStatus func() status.Snapshot, webRoot string) http.Handler 
 	})
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, readStatus())
+	})
+	mux.HandleFunc("GET /api/packages", func(w http.ResponseWriter, r *http.Request) {
+		packages, err := readPackages()
+		if err != nil {
+			http.Error(w, "Package inventory unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeJSON(w, struct {
+			Packages []status.InstalledPackage `json:"packages"`
+		}{Packages: packages})
 	})
 	mux.HandleFunc("GET /api/", http.NotFound)
 	if webRoot != "" {
@@ -50,10 +60,13 @@ func main() {
 		}
 	}
 
-	sampler := status.NewSampler(os.DirFS("/"))
+	root := os.DirFS("/")
+	sampler := status.NewSampler(root)
 	server := &http.Server{
-		Addr:              *address,
-		Handler:           newHandler(sampler.Snapshot, *webRoot),
+		Addr: *address,
+		Handler: newHandler(sampler.Snapshot, func() ([]status.InstalledPackage, error) {
+			return status.ReadInstalledPackages(root)
+		}, *webRoot),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("satronix-api listening on %s", server.Addr)

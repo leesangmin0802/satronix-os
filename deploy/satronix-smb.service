@@ -1,0 +1,19 @@
+[Unit]
+Description=SatronixOS SMB file sharing
+After=network.target local-fs.target satronix-agent.service
+
+[Service]
+Type=notify
+RuntimeDirectory=satronix-smb
+RuntimeDirectoryMode=0755
+TimeoutStartSec=8s
+ExecStart=/usr/sbin/smbd --foreground --no-process-group --configfile=/etc/satronix/samba/smb.conf
+Restart=on-failure
+RestartSec=2s
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/satronix-smb /srv/satronix/volumes
+
+[Install]
+WantedBy=multi-user.target

@@ -19,7 +19,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/etc/systemd/system /srv/satronix/volumes
+ReadWritePaths=/etc /srv/satronix/volumes /var/lib/satronix-smb
 ProtectControlGroups=true
 
 [Install]

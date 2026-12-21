@@ -13,7 +13,7 @@ make build
 make test
 ```
 
-API 바이너리는 `build/satronix-api`, 웹 빌드 결과는 `web/dist/`에 생성됩니다.
+API 및 에이전트 바이너리는 `build/satronix-api`, `build/satronix-agent`에 생성되며 웹 빌드 결과는 `web/dist/`에 생성됩니다.
 
 ### 로컬 실행
 
@@ -48,6 +48,16 @@ systemctl status satronix-api.service
 Debian의 `util-linux` 패키지에 포함된 `lsblk`를 일반 권한 계정으로 실행하여 명시한 JSON 항목을 읽고, `/proc/self/mountinfo` 및 Btrfs sysfs 멤버 목록으로 시스템 디스크의 물리 디스크 의존 관계를 구분합니다. 시스템 디스크를 확실히 확인할 수 없는 경우 나머지 디스크의 용도를 확인 필요로 표시합니다. 단일 디스크 Btrfs 볼륨 생성은 `satronix-agent.service`에서 처리합니다. 시험 VM에 `btrfs-progs`와 `util-linux`, systemd 및 udev가 필요합니다. API 계정 전용 Unix 소켓과 Linux 피어 UID 검증으로 통신하며, API와 에이전트 양쪽에서 시스템 디스크, 마운트 및 디스크 식별 정보를 다시 확인합니다. 빈 데이터 디스크만 허용하며 기존 파티션, 파일 시스템 및 `wipefs` 시그니처가 있는 디스크는 거부합니다. 생성 대화 상자에서 볼륨 이름과 디스크 장치 경로를 입력하여 확인합니다.
 
 `POST /api/storage/volumes`는 비동기 작업을 생성합니다. `GET /api/storage/jobs`와 `GET /api/storage/jobs/{id}/events`를 사용하여 작업 상태를 조회하고 WebSocket으로 진행 단계를 확인할 수 있습니다. 작업 상태는 루트 전용 `/var/lib/satronix-agent/jobs`에 보존합니다. 작업 UUID를 Btrfs 파일 시스템 UUID로 사용하고 `/srv/satronix/volumes/<UUID>`(하이픈 제외)에 마운트합니다. UUID 기반 systemd 마운트 유닛으로 재부팅 후 자동 마운트합니다. 포맷 완료 후 마운트에 실패하면 기존 UUID를 검증한 후 마운트만 다시 시도할 수 있습니다. RAID 생성은 후속 단계에서 구현합니다.
+
+### SMB 파일 공유
+
+시험 VM에 Debian 패키지 `samba`, `samba-vfs-modules` 및 `smbclient`(연결 시험용)를 설치합니다. Samba는 GPL-3.0-or-later 라이선스의 Debian 시스템 패키지로 설치합니다. 별도 systemd 유닛 `satronix-smb.service`와 `/etc/satronix/samba/smb.conf`, `shares.conf`를 사용합니다. 기존 Samba 구성과 충돌하지 않도록 TCP 445의 사용 여부를 확인한 후 파일 서비스 화면에서 SMB를 활성화합니다. Debian 기본 Samba 서비스는 별도로 관리됩니다.
+
+파일 공유 전용 사용자는 홈 디렉터리가 없고 Linux 로그인 비밀번호가 잠긴 계정으로 생성됩니다. SMB 비밀번호는 Samba의 전용 TDB passdb에 저장되며 API와 SQLite에는 평문 비밀번호를 보존하지 않습니다. SMB 3 전송 암호화 및 서명을 요구하고 게스트 접근을 차단합니다. 로그인 실패 5회 제한을 적용합니다. SMB 계정은 웹 관리자 계정과 분리됩니다.
+
+그룹과 공유 권한은 에이전트의 SQLite 데이터베이스 `/var/lib/satronix-agent/sharing.sqlite`에 보존됩니다. 사용자 및 그룹의 읽기 전용·읽기/쓰기 권한을 SMB의 사용자 목록으로 확장하며, 읽기/쓰기가 우선합니다. 변경 사항을 저장하기 전에 `testparm`으로 설정을 확인하고, 기존 SMB 연결을 종료하여 권한을 다시 적용합니다. 외부에서 관리 설정 파일을 수정하면 변경된 파일 및 차이 정보를 표시하며 적용을 중단합니다.
+
+공유 폴더는 생성 완료한 관리형 Btrfs 볼륨의 `shares/<UUID>`에 위치합니다. 휴지통은 Samba `recycle` 모듈을 통해 공유 폴더의 `.recycle/<사용자>`에 파일을 보관합니다. 공유 해제는 데이터를 유지하며 SMB 게시를 중지하고, 복원은 기존 경로를 다시 게시합니다. 사용자 삭제는 파일 소유권과 UID 재사용을 고려하여 계정을 잠그고 공유 접근 권한을 제거합니다.
 
 ### 관리자 인증
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
+import { SharingPage } from "./sharing";
 import { InfoCard, InfoRows, EmptyTable, NetworkInformation } from "./system-information";
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
@@ -34,13 +34,6 @@ function PendingSettings({ title, labels, actions = [] }: { title: string; label
   return <InfoCard title={title}><InfoRows rows={labels.map((label) => ({ label, value: ko.pendingData }))} />{actions.length > 0 && <div className="action-row">{actions.map((action) => <Button key={action} variant="outline" disabled>{action}</Button>)}</div>}<p className="empty-copy">{ko.featurePending}</p></InfoCard>;
 }
 
-function UserGroups() {
-  return <Tabs defaultValue="users" className="system-tabs"><TabsList variant="underline" aria-label={ko.users}><TabsTab value="users">{ko.userAccounts}</TabsTab><TabsTab value="groups">{ko.groups}</TabsTab></TabsList>
-    <TabsPanel value="users"><InfoCard title={ko.userAccounts}><EmptyTable columns={[ko.name, ko.groups, ko.status]} /><div className="action-row"><Button disabled>{ko.add}</Button></div></InfoCard></TabsPanel>
-    <TabsPanel value="groups"><InfoCard title={ko.groups}><EmptyTable columns={[ko.name, ko.description, ko.permissions]} /><div className="action-row"><Button disabled>{ko.add}</Button></div></InfoCard></TabsPanel>
-  </Tabs>;
-}
-
 function AdminSettings({ session, onPasswordChange, onLogout }: AdminActions) {
   return <div className="info-grid">
     <InfoCard title={ko.adminAccount}><InfoRows rows={[
@@ -63,9 +56,7 @@ export function SettingsPage({ page, status, connection, admin, storage }: { pag
   if (page === "disks" || page === "volumes" || page === "raid") return <StoragePage page={page} storage={storage} />;
   let content: ReactNode;
   switch (page) {
-    case "shares": content = <InfoCard title={ko.shares}><EmptyTable columns={[ko.name, ko.path, ko.permissions, ko.status]} /><div className="action-row"><Button disabled>{ko.add}</Button></div></InfoCard>; break;
-    case "file-services": content = <PendingSettings title={ko.fileServices} labels={[ko.smb]} actions={[ko.configure]} />; break;
-    case "users": content = <UserGroups />; break;
+    case "shares": case "file-services": case "users": content = <SharingPage page={page} />; break;
     case "external-access": content = <PendingSettings title={ko.externalConnection} labels={[ko.connection, ko.externalAccess]} actions={[ko.configure]} />; break;
     case "network": content = <NetworkInformation status={status} />; break;
     case "security": content = <PendingSettings title={ko.security} labels={[ko.firewall, ko.https]} actions={[ko.configure]} />; break;

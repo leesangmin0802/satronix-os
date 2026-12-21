@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
 )
@@ -70,6 +71,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	sharingManager, err := sharing.Open(ctx, *state, sharing.LinuxBackend{Jobs: manager.Jobs})
+	if err != nil {
+		log.Printf("SMB sharing unavailable: %v", err)
+	} else {
+		defer sharingManager.Close()
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/sharing", sharing.Handler(sharingManager))
+	mux.Handle("/sharing/", sharing.Handler(sharingManager))
+	mux.Handle("/", volumeagent.Handler(manager))
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: *socket, Net: "unix"})
 	if err != nil {
 		log.Fatal(err)
@@ -78,7 +89,7 @@ func main() {
 	if err := os.Chmod(*socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	server := &http.Server{Handler: volumeagent.Handler(manager), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, done := context.WithTimeout(context.Background(), 5*time.Second)

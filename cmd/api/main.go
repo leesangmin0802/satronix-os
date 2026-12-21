@@ -52,6 +52,11 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 		writeJSON(w, inventory)
 	})
 	registerVolumes(mux, readStorage, authentication, volumes)
+	if service, ok := volumes.(sharingService); ok {
+		registerSharing(mux, service)
+	} else {
+		registerSharing(mux, nil)
+	}
 	mux.HandleFunc("GET /api/", http.NotFound)
 	if webRoot != "" {
 		mux.Handle("GET /", http.FileServer(http.Dir(webRoot)))

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 )
 
@@ -78,4 +79,15 @@ func (c *Client) Retry(ctx context.Context, id string) (storage.Job, error) {
 	var job storage.Job
 	err := c.request(ctx, http.MethodPost, "/jobs/"+id+"/retry", struct{}{}, &job)
 	return job, err
+}
+
+func (c *Client) Sharing(ctx context.Context) (sharing.Snapshot, error) {
+	var result sharing.Snapshot
+	err := c.request(ctx, http.MethodGet, "/sharing", nil, &result)
+	return result, err
+}
+func (c *Client) SharingAction(ctx context.Context, action sharing.Action) (sharing.Snapshot, error) {
+	var result sharing.Snapshot
+	err := c.request(ctx, http.MethodPost, "/sharing/actions", action, &result)
+	return result, err
 }

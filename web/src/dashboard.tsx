@@ -7,6 +7,7 @@ import { ko } from "./messages";
 import { connectionLabels, formatNetworkRate, formatNumber } from "./status-format";
 import type { ConnectionState, ServerStatus, StatusSample } from "./server-status";
 import type { StorageView } from "./storage";
+import { useSharing } from "./sharing";
 
 function Metric({ title, value, unit, icon: Icon, detail, percent }: {
   title: string; value: string; unit: string; icon: LucideIcon; detail?: string; percent?: number | null;
@@ -32,6 +33,7 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
   samples?: StatusSample[];
   storage?: StorageView;
 }) {
+  const { data: sharing } = useSharing(true);
   const cpu = status?.cpu;
   const memory = status?.memory;
   const network = status?.network;
@@ -75,7 +77,7 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
           <a className="storage-dashboard-link" href="#/storage/disks">{ko.manageStorage}</a>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Server size={18} />{ko.services}</CardTitle></CardHeader><CardPanel>
-          <ul className="service-list">{[ko.smb, ko.docker, ko.webFiles, ko.dataBackup].map((name) => <li key={name}><span>{name}</span><Badge variant="outline">{ko.pendingData}</Badge></li>)}</ul>
+          <ul className="service-list">{[ko.smb, ko.docker, ko.webFiles, ko.dataBackup].map((name) => <li key={name}><span>{name}</span><Badge variant={name===ko.smb&&sharing?.active?"success":"outline"}>{name===ko.smb&&sharing?(sharing.active?ko.active:ko.inactive):ko.pendingData}</Badge></li>)}</ul>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Bell size={18} />{ko.notifications}</CardTitle></CardHeader><CardPanel>
           <p className="empty-copy">{connection === "unavailable" ? ko.connectionAlert : ko.notificationsPending}</p>

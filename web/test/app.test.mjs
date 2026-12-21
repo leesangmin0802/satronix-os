@@ -64,6 +64,7 @@ test("compact navigation retains its logo and all new menu groups", () => {
     assert.equal(navigation.pageFromHash(path), page);
   }
   assert.equal(navigation.pageFromHash("#/settings/system-info"), "system-info");
+  assert.equal(navigation.pageFromHash("#/auth/initial-password"), "dashboard");
 });
 
 test("the HTTP warning is conditional and the notification panel remains present", () => {

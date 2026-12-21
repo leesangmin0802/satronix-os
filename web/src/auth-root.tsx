@@ -26,14 +26,52 @@ export function AuthRoot() {
 
   useEffect(() => { window.scrollTo(0, 0); }, [session?.authenticated, session?.mustChangePassword]);
 
+  // A second tab may complete initialization while this one still shows setup.
+  // Recheck the server and discard stale results after this tab leaves setup.
+  useEffect(() => {
+    if (!session?.authenticated || !session.mustChangePassword) return;
+    const controller = new AbortController();
+    let running = false;
+    async function recheck() {
+      if (running) return;
+      running = true;
+      try {
+        const state = await authRequest("session", undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]));
+        if (!controller.signal.aborted) {
+          setSession((current) => current?.authenticated && current.mustChangePassword ? state : current);
+        }
+      } catch {
+        // A temporary network interruption cannot grant access to management pages.
+      } finally { running = false; }
+    }
+    const interval = window.setInterval(() => void recheck(), 5000);
+    window.addEventListener("focus", recheck);
+    window.addEventListener("pageshow", recheck);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("focus", recheck);
+      window.removeEventListener("pageshow", recheck);
+    };
+  }, [session?.authenticated, session?.mustChangePassword]);
+
   async function login(username: string, password: string) { setSession(await authRequest("login", { username, password })); }
   async function changePassword(current: string, replacement: string) {
+    const initial = session?.mustChangePassword === true;
     try {
-      const next = await authRequest("password", { currentPassword: current, newPassword: replacement });
-      if (session?.mustChangePassword) window.location.hash = "#/dashboard";
+      const next = await authRequest(initial ? "initial-password" : "password", { currentPassword: current, newPassword: replacement });
+      if (initial) window.location.hash = "#/dashboard";
       setSession(next);
+    } catch (error) {
+      if (error instanceof AuthError) {
+        if (error.code === "authentication_required") setSession(signedOut);
+        if (error.code === "initial_password_completed" || error.code === "password_change_required") {
+          setSession(await authRequest("session"));
+          return;
+        }
+      }
+      throw error;
     }
-    catch (error) { if (error instanceof AuthError && error.code === "authentication_required") setSession(signedOut); throw error; }
   }
   async function logout() {
     try { setSession(await authRequest("logout", {})); }

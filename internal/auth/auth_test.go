@@ -24,14 +24,17 @@ func TestPersistenceAndSessionRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, ready, err := s.ChangePassword(initial, Username, fixturePassword)
+	if _, _, err := s.ChangePassword(initial, Username, fixturePassword); !errors.Is(err, ErrInitialPasswordRequired) {
+		t.Fatalf("normal password change bypassed initial setup: %v", err)
+	}
+	state, ready, err := s.SetInitialPassword(initial, Username, fixturePassword)
 	if err != nil || state.MustChangePassword {
 		t.Fatalf("password change: %v", err)
 	}
 	if s.Session(initial).Authenticated || s.Session(other).Authenticated || !s.Session(ready).Authenticated {
 		t.Fatal("password change must revoke old sessions")
 	}
-	if _, _, err := s.ChangePassword(initial, Username, "another-test-password-value"); !errors.Is(err, ErrSession) {
+	if _, _, err := s.SetInitialPassword(initial, Username, "another-test-password-value"); !errors.Is(err, ErrSession) {
 		t.Fatal("revoked session changed credentials")
 	}
 	if err := s.Close(); err != nil {
@@ -49,9 +52,12 @@ func TestPersistenceAndSessionRevocation(t *testing.T) {
 	if _, _, err := s.Login(Username, Username, ""); !errors.Is(err, ErrCredentials) {
 		t.Fatal("default credentials still valid after restart")
 	}
-	state, _, err = s.Login(Username, fixturePassword, "")
+	state, ready, err = s.Login(Username, fixturePassword, "")
 	if err != nil || state.MustChangePassword {
 		t.Fatal("changed credentials were not persisted")
+	}
+	if _, _, err := s.SetInitialPassword(ready, fixturePassword, "another-test-password-value"); !errors.Is(err, ErrInitialPasswordCompleted) {
+		t.Fatalf("completed initialization became accessible after reopening the database: %v", err)
 	}
 	file, err := os.Stat(filepath.Join(dir, "administrator.sqlite"))
 	if err != nil || file.Mode().Perm() != 0600 {
@@ -111,7 +117,7 @@ func TestSessionTimeoutAndWrongCurrentPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.ChangePassword(token, "wrong", fixturePassword); !errors.Is(err, ErrCredentials) {
+	if _, _, err := s.SetInitialPassword(token, "wrong", fixturePassword); !errors.Is(err, ErrCredentials) {
 		t.Fatal("wrong current password was accepted")
 	}
 	now = now.Add(sessionIdle)

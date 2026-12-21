@@ -35,6 +35,10 @@ func respondAuthError(w http.ResponseWriter, err error) {
 		respondError(w, http.StatusBadRequest, "invalid_password")
 	case errors.Is(err, ErrSession):
 		respondError(w, http.StatusUnauthorized, "authentication_required")
+	case errors.Is(err, ErrInitialPasswordRequired):
+		respondError(w, http.StatusForbidden, "password_change_required")
+	case errors.Is(err, ErrInitialPasswordCompleted):
+		respondError(w, http.StatusForbidden, "initial_password_completed")
 	case errors.As(err, &locked):
 		w.Header().Set("Retry-After", strconv.Itoa(locked.RetryAfter))
 		respondError(w, http.StatusTooManyRequests, "login_locked")
@@ -104,22 +108,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 		setCookie(w, r, value)
 		respond(w, http.StatusOK, state)
 	})
-	mux.HandleFunc("POST /api/auth/password", func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			CurrentPassword string `json:"currentPassword"`
-			NewPassword     string `json:"newPassword"`
-		}
-		if !readRequest(w, r, &request) {
-			return
-		}
-		state, value, err := s.ChangePassword(token(r), request.CurrentPassword, request.NewPassword)
-		if err != nil {
-			respondAuthError(w, err)
-			return
-		}
-		setCookie(w, r, value)
-		respond(w, http.StatusOK, state)
-	})
+	mux.HandleFunc("POST /api/auth/initial-password", passwordHandler(s.SetInitialPassword))
+	mux.HandleFunc("POST /api/auth/password", passwordHandler(s.ChangePassword))
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		var request struct{}
 		if !readRequest(w, r, &request) {
@@ -129,6 +119,25 @@ func (s *Service) Register(mux *http.ServeMux) {
 		setCookie(w, r, "")
 		respond(w, http.StatusOK, SessionInfo{})
 	})
+}
+
+func passwordHandler(change func(string, string, string) (SessionInfo, string, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			CurrentPassword string `json:"currentPassword"`
+			NewPassword     string `json:"newPassword"`
+		}
+		if !readRequest(w, r, &request) {
+			return
+		}
+		state, value, err := change(token(r), request.CurrentPassword, request.NewPassword)
+		if err != nil {
+			respondAuthError(w, err)
+			return
+		}
+		setCookie(w, r, value)
+		respond(w, http.StatusOK, state)
+	}
 }
 
 // Protect authorizes all management API paths, including routes added later.
@@ -144,8 +153,12 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 					respondError(w, http.StatusUnauthorized, "authentication_required")
 					return
 				}
-				if state.MustChangePassword && r.URL.Path != "/api/auth/password" && r.URL.Path != "/api/auth/logout" {
-					respondError(w, http.StatusForbidden, "password_change_required")
+				if state.MustChangePassword && r.URL.Path != "/api/auth/initial-password" && r.URL.Path != "/api/auth/logout" {
+					respondAuthError(w, ErrInitialPasswordRequired)
+					return
+				}
+				if !state.MustChangePassword && r.URL.Path == "/api/auth/initial-password" {
+					respondAuthError(w, ErrInitialPasswordCompleted)
 					return
 				}
 			}

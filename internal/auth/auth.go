@@ -31,9 +31,11 @@ const (
 )
 
 var (
-	ErrCredentials = errors.New("invalid credentials")
-	ErrPassword    = errors.New("invalid new password")
-	ErrSession     = errors.New("authentication required")
+	ErrCredentials              = errors.New("invalid credentials")
+	ErrPassword                 = errors.New("invalid new password")
+	ErrSession                  = errors.New("authentication required")
+	ErrInitialPasswordRequired  = errors.New("initial password change required")
+	ErrInitialPasswordCompleted = errors.New("initial password change already completed")
 )
 
 type LockedError struct{ RetryAfter int }
@@ -272,18 +274,39 @@ func (s *Service) Login(username, password, previousToken string) (SessionInfo, 
 	return info(a.mustChange), token, nil
 }
 
+// SetInitialPassword completes the one-time setup for a newly initialized account.
+func (s *Service) SetInitialPassword(token, current, replacement string) (SessionInfo, string, error) {
+	return s.changePassword(token, current, replacement, true)
+}
+
 func (s *Service) ChangePassword(token, current, replacement string) (SessionInfo, string, error) {
+	return s.changePassword(token, current, replacement, false)
+}
+
+func (s *Service) changePassword(token, current, replacement string, initial bool) (SessionInfo, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.sessionLocked(token); !ok {
+	value, ok := s.sessionLocked(token)
+	if !ok {
 		return SessionInfo{}, "", ErrSession
-	}
-	if !validNewPassword(replacement) || replacement == current {
-		return SessionInfo{}, "", ErrPassword
 	}
 	a, err := s.readAccount()
 	if err != nil {
 		return SessionInfo{}, "", err
+	}
+	// Only the persisted account state can permit the one-time operation.
+	if value.mustChange != a.mustChange {
+		delete(s.sessions, keyFor(token))
+		return SessionInfo{}, "", ErrSession
+	}
+	if a.mustChange != initial {
+		if a.mustChange {
+			return SessionInfo{}, "", ErrInitialPasswordRequired
+		}
+		return SessionInfo{}, "", ErrInitialPasswordCompleted
+	}
+	if !validNewPassword(replacement) || replacement == current {
+		return SessionInfo{}, "", ErrPassword
 	}
 	if err := s.checkLock(&a); err != nil {
 		return SessionInfo{}, "", err
@@ -299,8 +322,17 @@ func (s *Service) ChangePassword(token, current, replacement string) (SessionInf
 	if err != nil {
 		return SessionInfo{}, "", err
 	}
-	if _, err := s.db.Exec(`UPDATE administrator SET salt = ?, password_hash = ?, must_change = 0, failed_attempts = 0, locked_until = 0 WHERE id = 1`, salt, hash); err != nil {
+	result, err := s.db.Exec(`UPDATE administrator SET salt = ?, password_hash = ?, must_change = 0, failed_attempts = 0, locked_until = 0 WHERE id = 1 AND must_change = ? AND password_hash = ?`, salt, hash, initial, a.hash)
+	if err != nil {
 		return SessionInfo{}, "", err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return SessionInfo{}, "", err
+	}
+	if changed != 1 {
+		delete(s.sessions, keyFor(token))
+		return SessionInfo{}, "", ErrSession
 	}
 	clear(s.sessions)
 	s.setSession(newSession, false)

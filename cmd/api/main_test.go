@@ -62,7 +62,7 @@ func login(t *testing.T, handler http.Handler, password string) *http.Cookie {
 func rotate(t *testing.T, handler http.Handler, cookie *http.Cookie) *http.Cookie {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"currentPassword": "admin", "newPassword": fixturePassword})
-	recorder := request(handler, http.MethodPost, "/api/auth/password", string(body), cookie)
+	recorder := request(handler, http.MethodPost, "/api/auth/initial-password", string(body), cookie)
 	assertCode(t, recorder, http.StatusOK)
 	cookies := recorder.Result().Cookies()
 	if len(cookies) != 1 || cookies[0].Value == cookie.Value {
@@ -112,9 +112,19 @@ func TestAdministratorFlow(t *testing.T) {
 	for _, path := range []string{"/api/status", "/api/packages", "/api/unknown"} {
 		assertCode(t, request(handler, http.MethodGet, path, "", initial), http.StatusForbidden)
 	}
-	assertCode(t, request(handler, http.MethodPost, "/api/auth/password", `{"currentPassword":"admin","newPassword":"admin"}`, initial), http.StatusBadRequest)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/password", `{"currentPassword":"admin","newPassword":"admin"}`, initial), http.StatusForbidden)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", `{"currentPassword":"admin","newPassword":"admin"}`, initial), http.StatusBadRequest)
 	ready := rotate(t, handler, initial)
 	assertCode(t, request(handler, http.MethodGet, "/api/status", "", initial), http.StatusUnauthorized)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", `{}`, initial), http.StatusUnauthorized)
+	rejected := request(handler, http.MethodPost, "/api/auth/initial-password", `{}`, ready)
+	assertCode(t, rejected, http.StatusForbidden)
+	if !strings.Contains(rejected.Body.String(), `"code":"initial_password_completed"`) {
+		t.Fatal("completed initialization must reject the initial-password endpoint")
+	}
+	if session := request(handler, http.MethodGet, "/api/auth/session", "", ready); !strings.Contains(session.Body.String(), `"mustChangePassword":false`) {
+		t.Fatal("rejected initialization must not change the account state")
+	}
 	for _, tc := range []struct {
 		path string
 		code int
@@ -169,4 +179,29 @@ func TestPackageInventoryUnavailable(t *testing.T) {
 	}, "", authenticationForTest(t))
 	ready := rotate(t, handler, login(t, handler, "admin"))
 	assertCode(t, request(handler, http.MethodGet, "/api/packages", "", ready), http.StatusServiceUnavailable)
+}
+
+func TestInitialPasswordEndpointStaysClosedAfterRestart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	service, err := auth.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newHandler(testStatus, testPackages, "", service)
+	rotate(t, handler, login(t, handler, "admin"))
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	service, err = auth.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	handler = newHandler(testStatus, testPackages, "", service)
+	cookie := login(t, handler, fixturePassword)
+	body, _ := json.Marshal(map[string]string{"currentPassword": fixturePassword, "newPassword": "second-fixture-password-only"})
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", string(body), cookie), http.StatusForbidden)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/password", string(body), cookie), http.StatusOK)
+	relogged := login(t, handler, "second-fixture-password-only")
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", string(body), relogged), http.StatusForbidden)
 }

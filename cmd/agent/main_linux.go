@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
+	"github.com/leesangmin0802/satronix-os/internal/filemanager"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
@@ -87,7 +88,19 @@ func main() {
 	if err != nil {
 		log.Printf("Docker management unavailable: %v", err)
 	}
+	var files *filemanager.Manager
+	if sharingManager != nil {
+		files, err = filemanager.Open(*state, sharingManager.FileShares)
+		if err != nil {
+			log.Printf("Web file manager unavailable: %v", err)
+		} else {
+			defer files.Close()
+		}
+	}
 	mux := http.NewServeMux()
+	fileHandler := filemanager.Handler(files)
+	mux.Handle("/files", fileHandler)
+	mux.Handle("/files/", fileHandler)
 	dockerHandler := dockeradmin.Handler(dockerManager)
 	mux.Handle("/docker", dockerHandler)
 	mux.Handle("/docker/", dockerHandler)

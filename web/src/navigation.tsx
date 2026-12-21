@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Package, FolderOpen, Network, Settings, RefreshCw,
-  Folder, Files, Users, Globe, Shield, Terminal, Info, Clock, Bell, Container,
+  Folder, FolderTree, Files, Users, Globe, Shield, Terminal, Info, Clock, Bell, Container,
   HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, LifeBuoy, ChevronDown, UserCog,
   type LucideIcon,
 } from "lucide-react";
@@ -12,6 +12,7 @@ export const pages = {
   dashboard: { label: ko.dashboard, path: "#/dashboard", icon: LayoutDashboard },
   packages: { label: ko.packages, path: "#/packages", icon: Package },
   docker: { label: ko.docker, path: "#/docker", icon: Container },
+  "file-manager": { label: ko.fileManager, path: "#/files/manager", icon: FolderTree },
   disks: { label: ko.diskManagement, path: "#/storage/disks", icon: HardDrive },
   volumes: { label: ko.volumeManagement, path: "#/storage/volumes", icon: Database },
   raid: { label: ko.raidManagement, path: "#/storage/raid", icon: Layers },
@@ -92,6 +93,7 @@ export function Sidebar({ page, expanded, brandButton, onToggle, onExpand, onHov
           <li><MenuLink page="dashboard" current={page} onNavigate={onNavigate} /></li>
           <li><MenuLink page="packages" current={page} onNavigate={onNavigate} /></li>
           <li><MenuLink page="docker" current={page} onNavigate={onNavigate} /></li>
+          <li><MenuLink page="file-manager" current={page} onNavigate={onNavigate} /></li>
           {menuGroups.map((group) => {
             const showChildren = expanded && openGroup === group.id;
             return (

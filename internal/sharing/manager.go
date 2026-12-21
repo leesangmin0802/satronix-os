@@ -298,3 +298,21 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 	}
 	return m.snapshot(ctx), nil
 }
+
+// FileShares selects published shares on currently mounted managed volumes.
+// The web administrator is separate from the Samba accounts and grants.
+func (m *Manager) FileShares(ctx context.Context) ([]Share, []Volume) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pending != nil {
+		return nil, nil
+	}
+	volumes := m.backend.Volumes(ctx)
+	shares := []Share{}
+	for _, share := range m.state.Shares {
+		if !share.Archived && slices.ContainsFunc(volumes, func(v Volume) bool { return v.ID == share.VolumeID }) {
+			shares = append(shares, share)
+		}
+	}
+	return shares, volumes
+}

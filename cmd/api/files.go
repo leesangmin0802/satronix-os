@@ -1,0 +1,46 @@
+package main
+
+import (
+	"mime"
+	"net/http"
+	"strings"
+
+	"github.com/leesangmin0802/satronix-os/internal/filemanager"
+	"github.com/leesangmin0802/satronix-os/internal/storage"
+)
+
+type fileService interface {
+	ForwardFile(http.ResponseWriter, *http.Request, string)
+}
+
+func registerFiles(mux *http.ServeMux, service fileService) {
+	for _, route := range []string{"GET /files", "PUT /files/settings", "GET /files/list", "POST /files/actions", "PUT /files/upload", "GET /files/download", "GET /files/preview"} {
+		method, path, _ := strings.Cut(route, " ")
+		mux.HandleFunc(method+" /api"+path, func(w http.ResponseWriter, r *http.Request) {
+			if service == nil {
+				filemanager.Reply(w, nil, storage.Failed("file_unavailable"))
+				return
+			}
+			if method == http.MethodPut || method == http.MethodPost {
+				if r.Header.Get("X-Satronix-Request") != "1" {
+					http.Error(w, "Forbidden", http.StatusForbidden)
+					return
+				}
+				contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				expected := "application/json"
+				if path == "/files/upload" {
+					expected = "application/octet-stream"
+				}
+				if err != nil || contentType != expected {
+					filemanager.Reply(w, nil, storage.Failed("invalid_request"))
+					return
+				}
+				if path != "/files/upload" && r.ContentLength > 16384 {
+					filemanager.Reply(w, nil, storage.Failed("invalid_request"))
+					return
+				}
+			}
+			service.ForwardFile(w, r, path)
+		})
+	}
+}

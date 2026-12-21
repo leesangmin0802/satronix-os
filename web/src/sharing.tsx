@@ -40,6 +40,7 @@ import { Button } from "./components/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { InfoCard, InfoRows } from "./system-information";
 import { ko } from "./messages";
+import { FileManagerSettings } from "./file-manager";
 
 type User = { name: string; groups: string[]; enabled: boolean };
 type Group = { name: string };
@@ -1128,7 +1129,7 @@ export function SharingPage({
       ) : page === "shares" ? (
         <SharesPage data={data} apply={apply} disabled={disabled} />
       ) : (
-        <ServicesPage data={data} apply={apply} disabled={disabled} />
+        <><ServicesPage data={data} apply={apply} disabled={disabled} /><FileManagerSettings /></>
       )}
     </>
   );

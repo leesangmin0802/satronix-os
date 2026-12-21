@@ -62,6 +62,11 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 	} else {
 		registerDocker(mux, authentication, nil)
 	}
+	if service, ok := volumes.(fileService); ok {
+		registerFiles(mux, service)
+	} else {
+		registerFiles(mux, nil)
+	}
 	mux.HandleFunc("GET /api/", http.NotFound)
 	if webRoot != "" {
 		mux.Handle("GET /", http.FileServer(http.Dir(webRoot)))

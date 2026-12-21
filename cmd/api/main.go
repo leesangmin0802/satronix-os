@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/leesangmin0802/satronix-os/internal/auth"
 	"github.com/leesangmin0802/satronix-os/internal/status"
 )
 
@@ -18,8 +19,9 @@ func writeJSON(w http.ResponseWriter, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), webRoot string) http.Handler {
+func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), webRoot string, authentication *auth.Service) http.Handler {
 	mux := http.NewServeMux()
+	authentication.Register(mux)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, struct {
 			Status string `json:"status"`
@@ -42,12 +44,17 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 	if webRoot != "" {
 		mux.Handle("GET /", http.FileServer(http.Dir(webRoot)))
 	}
-	return mux
+	return authentication.Protect(mux)
 }
 
 func main() {
 	address := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	webRoot := flag.String("web-root", "", "Directory containing the built web UI")
+	defaultStateDir := os.Getenv("STATE_DIRECTORY")
+	if defaultStateDir == "" {
+		defaultStateDir = "state"
+	}
+	stateDir := flag.String("state-dir", defaultStateDir, "Private directory for persistent server settings")
 	flag.Parse()
 
 	if os.Geteuid() == 0 {
@@ -60,14 +67,22 @@ func main() {
 		}
 	}
 
+	authentication, err := auth.Open(*stateDir)
+	if err != nil {
+		log.Fatalf("Unable to open administrator settings: %v", err)
+	}
+	defer authentication.Close()
 	root := os.DirFS("/")
 	sampler := status.NewSampler(root)
 	server := &http.Server{
 		Addr: *address,
 		Handler: newHandler(sampler.Snapshot, func() ([]status.InstalledPackage, error) {
 			return status.ReadInstalledPackages(root)
-		}, *webRoot),
+		}, *webRoot, authentication),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       75 * time.Second,
 	}
 	log.Printf("satronix-api listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())

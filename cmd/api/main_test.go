@@ -10,79 +10,155 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leesangmin0802/satronix-os/internal/auth"
 	"github.com/leesangmin0802/satronix-os/internal/status"
 )
 
-func TestHealth(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	newHandler(testStatus, testPackages, "").ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+const fixturePassword = "test-fixture-password-only"
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+func authenticationForTest(t *testing.T) *auth.Service {
+	t.Helper()
+	service, err := auth.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if contentType := recorder.Header().Get("Content-Type"); contentType != "application/json" {
-		t.Errorf("Content-Type = %q, want application/json", contentType)
+	t.Cleanup(func() { service.Close() })
+	return service
+}
+
+func request(handler http.Handler, method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Satronix-Request", "1")
 	}
-	var body struct {
-		Status string `json:"status"`
+	if cookie != nil {
+		req.AddCookie(cookie)
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
-		t.Fatalf("invalid JSON response: %v", err)
-	}
-	if body.Status != "ok" {
-		t.Errorf("status = %q, want ok", body.Status)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	return recorder
+}
+
+func assertCode(t *testing.T, recorder *httptest.ResponseRecorder, code int) {
+	t.Helper()
+	if recorder.Code != code {
+		t.Fatalf("status = %d, want %d: %s", recorder.Code, code, recorder.Body.String())
 	}
 }
 
-func TestUndefinedRouteAndMethod(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		method string
-		path   string
-		want   int
-	}{
-		{"undefined route", http.MethodGet, "/api/unknown", http.StatusNotFound},
-		{"invalid method", http.MethodPost, "/api/health", http.StatusMethodNotAllowed},
-		{"package writes are unavailable", http.MethodPost, "/api/packages", http.StatusMethodNotAllowed},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			newHandler(testStatus, testPackages, "").ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, nil))
-			if recorder.Code != tc.want {
-				t.Errorf("status = %d, want %d", recorder.Code, tc.want)
-			}
-		})
+func login(t *testing.T, handler http.Handler, password string) *http.Cookie {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"username": "admin", "password": password})
+	recorder := request(handler, http.MethodPost, "/api/auth/login", string(body), nil)
+	assertCode(t, recorder, http.StatusOK)
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode || cookies[0].Path != "/" {
+		t.Fatal("missing protected session cookie")
 	}
+	return cookies[0]
+}
+
+func rotate(t *testing.T, handler http.Handler, cookie *http.Cookie) *http.Cookie {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"currentPassword": "admin", "newPassword": fixturePassword})
+	recorder := request(handler, http.MethodPost, "/api/auth/password", string(body), cookie)
+	assertCode(t, recorder, http.StatusOK)
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Value == cookie.Value {
+		t.Fatal("password change must rotate the session cookie")
+	}
+	return cookies[0]
 }
 
 func testStatus() status.Snapshot {
 	return status.Snapshot{Hostname: "satronix-test", Architecture: "arm64", OperatingSystem: "Debian 13"}
 }
-
 func testPackages() ([]status.InstalledPackage, error) {
 	return []status.InstalledPackage{{Application: "docker", Name: "docker.io", Version: "28.0.0"}}, nil
 }
 
-func TestStatusAndWebRoutes(t *testing.T) {
+func TestHealth(t *testing.T) {
+	handler := newHandler(testStatus, testPackages, "", authenticationForTest(t))
+	recorder := request(handler, http.MethodGet, "/api/health", "", nil)
+	assertCode(t, recorder, http.StatusOK)
+	if recorder.Header().Get("Content-Type") != "application/json" {
+		t.Fatal("expected JSON health response")
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || body.Status != "ok" {
+		t.Fatalf("invalid health response: %+v", body)
+	}
+	assertCode(t, request(handler, http.MethodPost, "/api/health", "{}", nil), http.StatusMethodNotAllowed)
+}
+
+func TestAdministratorFlow(t *testing.T) {
 	webRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<title>SatronixOS</title>"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler := newHandler(testStatus, testPackages, webRoot)
+	handler := newHandler(testStatus, testPackages, webRoot, authenticationForTest(t))
+	assertCode(t, request(handler, http.MethodGet, "/", "", nil), http.StatusOK)
+	for _, path := range []string{"/api/status", "/api/packages", "/api/unknown"} {
+		assertCode(t, request(handler, http.MethodGet, path, "", nil), http.StatusUnauthorized)
+	}
+	initial := login(t, handler, "admin")
+	session := request(handler, http.MethodGet, "/api/auth/session", "", initial)
+	if !strings.Contains(session.Body.String(), `"mustChangePassword":true`) {
+		t.Fatal("first login must require a password change")
+	}
+	for _, path := range []string{"/api/status", "/api/packages", "/api/unknown"} {
+		assertCode(t, request(handler, http.MethodGet, path, "", initial), http.StatusForbidden)
+	}
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/password", `{"currentPassword":"admin","newPassword":"admin"}`, initial), http.StatusBadRequest)
+	ready := rotate(t, handler, initial)
+	assertCode(t, request(handler, http.MethodGet, "/api/status", "", initial), http.StatusUnauthorized)
 	for _, tc := range []struct {
 		path string
 		code int
 		body string
 	}{
-		{"/", 200, "SatronixOS"},
 		{"/api/status", 200, `"hostname":"satronix-test"`},
 		{"/api/packages", 200, `"name":"docker.io"`},
 		{"/api/unknown", 404, "404"},
 	} {
+		recorder := request(handler, http.MethodGet, tc.path, "", ready)
+		assertCode(t, recorder, tc.code)
+		if !strings.Contains(recorder.Body.String(), tc.body) {
+			t.Fatalf("%s: unexpected response %s", tc.path, recorder.Body.String())
+		}
+	}
+	assertCode(t, request(handler, http.MethodPost, "/api/packages", "{}", ready), http.StatusMethodNotAllowed)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/logout", "{}", ready), http.StatusOK)
+	assertCode(t, request(handler, http.MethodGet, "/api/status", "", ready), http.StatusUnauthorized)
+}
+
+func TestAuthenticationRejectsCrossOriginAndMalformedRequests(t *testing.T) {
+	handler := newHandler(testStatus, testPackages, "", authenticationForTest(t))
+	for _, tc := range []struct {
+		origin, header, body string
+		want                 int
+	}{
+		{"https://foreign.example", "1", `{"username":"admin","password":"admin"}`, 403},
+		{"", "", `{"username":"admin","password":"admin"}`, 403},
+		{"", "1", `{"username":"admin","password":"admin"} {}`, 400},
+		{"", "1", `{"username":"admin","password":"admin","extra":true}`, 400},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "http://server.example/api/auth/login", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		if tc.header != "" {
+			req.Header.Set("X-Satronix-Request", tc.header)
+		}
 		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, tc.path, nil))
-		if recorder.Code != tc.code || !strings.Contains(recorder.Body.String(), tc.body) {
-			t.Errorf("%s: status %d, body %s", tc.path, recorder.Code, recorder.Body.String())
+		handler.ServeHTTP(recorder, req)
+		assertCode(t, recorder, tc.want)
+		if len(recorder.Result().Cookies()) != 0 {
+			t.Fatal("rejected requests must not establish a session")
 		}
 	}
 }
@@ -90,10 +166,7 @@ func TestStatusAndWebRoutes(t *testing.T) {
 func TestPackageInventoryUnavailable(t *testing.T) {
 	handler := newHandler(testStatus, func() ([]status.InstalledPackage, error) {
 		return nil, errors.New("unreadable status database")
-	}, "")
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/packages", nil))
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusServiceUnavailable)
-	}
+	}, "", authenticationForTest(t))
+	ready := rotate(t, handler, login(t, handler, "admin"))
+	assertCode(t, request(handler, http.MethodGet, "/api/packages", "", ready), http.StatusServiceUnavailable)
 }

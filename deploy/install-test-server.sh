@@ -18,7 +18,7 @@ if [ "${ID:-}" != debian ] || [ "${VERSION_ID:-}" != 13 ]; then
 fi
 
 source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ ! -x "$source_dir/satronix-api" ] || [ ! -f "$source_dir/web/index.html" ] || [ ! -f "$source_dir/satronix-api.service" ] || [ ! -f "$source_dir/architecture" ]; then
+if [ ! -x "$source_dir/satronix-api" ] || [ ! -f "$source_dir/web/index.html" ] || [ ! -f "$source_dir/satronix-api.service" ] || [ ! -f "$source_dir/architecture" ] || [ ! -f "$source_dir/LICENSE" ] || [ ! -f "$source_dir/licenses/backend-dependencies.txt" ]; then
     echo "Incomplete SatronixOS test-server package." >&2
     exit 1
 fi
@@ -98,6 +98,9 @@ install -m 0755 "$source_dir/satronix-api" "$release/satronix-api"
 install -d -m 0755 "$release/web"
 cp -R "$source_dir/web/." "$release/web/"
 chmod -R a+rX,go-w "$release/web"
+install -m 0644 "$source_dir/LICENSE" "$release/LICENSE"
+install -d -m 0755 "$release/licenses"
+install -m 0644 "$source_dir/licenses/backend-dependencies.txt" "$release/licenses/backend-dependencies.txt"
 
 # Use a vendor unit so administrator overrides in /etc/systemd/system remain available.
 install -d -m 0755 /usr/local/lib/systemd/system

@@ -12,6 +12,8 @@ let settings;
 let navigation;
 let capacity;
 let packages;
+let authentication;
+let root;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -22,6 +24,8 @@ before(async () => {
   navigation = await server.ssrLoadModule("/src/navigation.tsx");
   capacity = await server.ssrLoadModule("/src/capacity.ts");
   packages = await server.ssrLoadModule("/src/packages.tsx");
+  authentication = await server.ssrLoadModule("/src/auth.tsx");
+  root = await server.ssrLoadModule("/src/auth-root.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -39,8 +43,14 @@ const status = {
   },
 };
 
+const admin = {
+  session: { authenticated: true, username: "admin", mustChangePassword: false },
+  onPasswordChange: async () => {},
+  onLogout: async () => {},
+};
+
 test("compact navigation retains its logo and all new menu groups", () => {
-  const markup = renderToStaticMarkup(createElement(app.App));
+  const markup = renderToStaticMarkup(createElement(app.App, { admin, onSessionExpired: () => {} }));
   const sidebar = markup.match(/<aside[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
   assert.match(sidebar, /class="sidebar compact"/);
   assert.match(sidebar, /class="sidebar-brand"[\s\S]*?<button[^>]*class="brand"[\s\S]*?<img[^>]*class="brand-image"/);
@@ -103,7 +113,7 @@ test("system information renders measured hardware and time with the requested t
 test("all settings routes have a rendered page", () => {
   for (const [page, { label }] of Object.entries(navigation.pages)) {
     if (page === "dashboard" || page === "system-info") continue;
-    const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page, status, connection: "connected" }));
+    const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page, status, connection: "connected", admin }));
     assert.ok(markup.includes(`<h1>${label}</h1>`), page);
   }
 });
@@ -128,15 +138,26 @@ test("catalog contains selectable application descriptions, marks Docker install
 });
 
 
-test("administrator settings expose the account panel and reserved password change controls", () => {
+test("administrator settings provide active password and logout controls", () => {
   assert.equal(navigation.pageFromHash("#/system/admin"), "admin-settings");
-  const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "admin-settings", status, connection: "connected" }));
-  for (const field of ["관리자 설정", "관리자 계정", "기본 관리자 ID", "admin", "비밀번호 변경", "현재 비밀번호", "새 비밀번호 확인", "로그인 보안", "첫 로그인 시 비밀번호 변경", "반복 로그인 실패 차단"]) assert.ok(markup.includes(field), field);
+  const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "admin-settings", status, connection: "connected", admin }));
+  for (const field of ["관리자 설정", "관리자 계정", "관리자 ID", "admin", "인증됨", "비밀번호 변경", "현재 비밀번호", "새 비밀번호 확인", "로그인 보안", "첫 로그인 시 비밀번호 변경", "반복 로그인 실패 차단", "로그아웃"]) assert.ok(markup.includes(field), field);
   const passwordFields = markup.match(/<input[^>]*type="password"[^>]*>/g) ?? [];
   assert.equal(passwordFields.length, 3);
-  for (const field of passwordFields) {
-    assert.match(field, /disabled=""/);
-    assert.doesNotMatch(field, /value=/);
-  }
-  assert.match(markup, /<button[^>]*disabled=""[^>]*>비밀번호 변경<\/button>/);
+  for (const field of passwordFields) assert.doesNotMatch(field, /disabled=""|value="[^"]+"/);
+  assert.match(markup, /<button[^>]*type="submit"[^>]*>비밀번호 변경<\/button>/);
+});
+
+test("initial application and first login screens do not render management data", () => {
+  const loading = renderToStaticMarkup(createElement(root.AuthRoot));
+  assert.match(loading, /인증 상태 확인 중/);
+  assert.doesNotMatch(loading, /id="sidebar"/);
+  const login = renderToStaticMarkup(createElement(authentication.LoginScreen, { onLogin: async () => {} }));
+  for (const field of ["관리자 ID", "비밀번호", "로그인", "autocomplete=\"current-password\""]) assert.ok(login.toLowerCase().includes(field.toLowerCase()), field);
+  assert.doesNotMatch(login, /id="sidebar"/);
+  const forced = renderToStaticMarkup(createElement(authentication.FirstPasswordScreen, { onPasswordChange: async () => {}, onLogout: async () => {} }));
+  assert.match(forced, /첫 로그인 비밀번호 변경/);
+  assert.match(forced, /비밀번호 변경 및 시작/);
+  assert.match(forced, /로그아웃/);
+  assert.doesNotMatch(forced, /id="sidebar"/);
 });

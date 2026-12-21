@@ -1,0 +1,314 @@
+// Package auth manages the web administrator account and server-side sessions.
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/argon2"
+	_ "modernc.org/sqlite"
+)
+
+const (
+	Username          = "admin"
+	MinPasswordLength = 15
+	MaxPasswordLength = 128
+	failureLimit      = 5
+	lockDuration      = 60 * time.Second
+	sessionLifetime   = 12 * time.Hour
+	sessionIdle       = 30 * time.Minute
+	saltLength        = 16
+	hashLength        = 32
+)
+
+var (
+	ErrCredentials = errors.New("invalid credentials")
+	ErrPassword    = errors.New("invalid new password")
+	ErrSession     = errors.New("authentication required")
+)
+
+type LockedError struct{ RetryAfter int }
+
+func (e LockedError) Error() string { return "login temporarily locked" }
+
+// SessionInfo is safe to send to the web UI. Session tokens are only sent in cookies.
+type SessionInfo struct {
+	Authenticated      bool   `json:"authenticated"`
+	Username           string `json:"username,omitempty"`
+	MustChangePassword bool   `json:"mustChangePassword"`
+}
+
+type account struct {
+	salt, hash  []byte
+	mustChange  bool
+	failures    int
+	lockedUntil int64
+}
+
+type session struct {
+	mustChange bool
+	created    time.Time
+	lastSeen   time.Time
+}
+
+type Service struct {
+	db       *sql.DB
+	mu       sync.Mutex
+	sessions map[[32]byte]session
+	now      func() time.Time
+}
+
+// Open creates the administrator database if needed. The initial, documented
+// credential is forced to change before any management API can be used.
+func Open(stateDir string) (*Service, error) {
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		return nil, err
+	}
+	directory, err := os.Stat(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	if directory.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("administrator state directory must be private (0700)")
+	}
+	path := filepath.Join(stateDir, "administrator.sqlite")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.Chmod(0600); err != nil {
+		file.Close()
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Service{db: db, sessions: make(map[[32]byte]session), now: time.Now}
+	if err := s.initialize(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Service) initialize() error {
+	if _, err := s.db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS administrator (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		salt BLOB NOT NULL CHECK (length(salt) = 16),
+		password_hash BLOB NOT NULL CHECK (length(password_hash) = 32),
+		must_change INTEGER NOT NULL CHECK (must_change IN (0, 1)),
+		failed_attempts INTEGER NOT NULL DEFAULT 0,
+		locked_until INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		return err
+	}
+	var exists int
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM administrator WHERE id = 1)`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 1 {
+		return nil
+	}
+	salt, hash, err := passwordHash(Username)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT OR IGNORE INTO administrator (id, salt, password_hash, must_change) VALUES (1, ?, ?, 1)`, salt, hash)
+	return err
+}
+
+func (s *Service) Close() error { return s.db.Close() }
+
+func passwordHash(password string) ([]byte, []byte, error) {
+	salt := make([]byte, saltLength)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, nil, err
+	}
+	return salt, derive(password, salt), nil
+}
+
+func derive(password string, salt []byte) []byte {
+	return argon2.IDKey([]byte(password), salt, 2, 32*1024, 1, hashLength)
+}
+
+func (a account) verifies(password string) bool {
+	return subtle.ConstantTimeCompare(derive(password, a.salt), a.hash) == 1
+}
+
+func validNewPassword(password string) bool {
+	length := utf8.RuneCountInString(password)
+	return utf8.ValidString(password) && length >= MinPasswordLength && length <= MaxPasswordLength && password != Username
+}
+
+func (s *Service) readAccount() (account, error) {
+	var a account
+	err := s.db.QueryRow(`SELECT salt, password_hash, must_change, failed_attempts, locked_until FROM administrator WHERE id = 1`).Scan(&a.salt, &a.hash, &a.mustChange, &a.failures, &a.lockedUntil)
+	return a, err
+}
+
+func (s *Service) checkLock(a *account) error {
+	now := s.now().Unix()
+	if a.lockedUntil > now {
+		return LockedError{RetryAfter: int(a.lockedUntil - now)}
+	}
+	if a.lockedUntil != 0 {
+		a.failures, a.lockedUntil = 0, 0
+	}
+	return nil
+}
+
+func (s *Service) failed(a account) error {
+	a.failures++
+	if a.failures >= failureLimit {
+		a.lockedUntil = s.now().Add(lockDuration).Unix()
+	}
+	if _, err := s.db.Exec(`UPDATE administrator SET failed_attempts = ?, locked_until = ? WHERE id = 1`, a.failures, a.lockedUntil); err != nil {
+		return err
+	}
+	if a.lockedUntil != 0 {
+		return LockedError{RetryAfter: int(lockDuration.Seconds())}
+	}
+	return ErrCredentials
+}
+
+func newToken() (string, error) {
+	value := make([]byte, 32)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(value), nil
+}
+
+func keyFor(token string) [32]byte { return sha256.Sum256([]byte(token)) }
+
+func info(mustChange bool) SessionInfo {
+	return SessionInfo{Authenticated: true, Username: Username, MustChangePassword: mustChange}
+}
+
+func (s *Service) expired(value session, now time.Time) bool {
+	return !now.Before(value.created.Add(sessionLifetime)) || !now.Before(value.lastSeen.Add(sessionIdle))
+}
+
+func (s *Service) setSession(token string, mustChange bool) {
+	now := s.now()
+	for key, value := range s.sessions {
+		if s.expired(value, now) {
+			delete(s.sessions, key)
+		}
+	}
+	s.sessions[keyFor(token)] = session{mustChange: mustChange, created: now, lastSeen: now}
+}
+
+// sessionLocked assumes s.mu is held and refreshes the authenticated session's idle timeout.
+func (s *Service) sessionLocked(token string) (session, bool) {
+	if len(token) != 43 {
+		return session{}, false
+	}
+	key := keyFor(token)
+	value, ok := s.sessions[key]
+	if !ok {
+		return session{}, false
+	}
+	now := s.now()
+	if s.expired(value, now) {
+		delete(s.sessions, key)
+		return session{}, false
+	}
+	value.lastSeen = now
+	s.sessions[key] = value
+	return value, true
+}
+
+func (s *Service) Session(token string) SessionInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value, ok := s.sessionLocked(token)
+	if !ok {
+		return SessionInfo{}
+	}
+	return info(value.mustChange)
+}
+
+func (s *Service) Login(username, password, previousToken string) (SessionInfo, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.readAccount()
+	if err != nil {
+		return SessionInfo{}, "", err
+	}
+	if err := s.checkLock(&a); err != nil {
+		return SessionInfo{}, "", err
+	}
+	// Hash even when the username differs so invalid credentials have comparable timing.
+	if !a.verifies(password) || username != Username {
+		return SessionInfo{}, "", s.failed(a)
+	}
+	token, err := newToken()
+	if err != nil {
+		return SessionInfo{}, "", err
+	}
+	if _, err := s.db.Exec(`UPDATE administrator SET failed_attempts = 0, locked_until = 0 WHERE id = 1`); err != nil {
+		return SessionInfo{}, "", err
+	}
+	delete(s.sessions, keyFor(previousToken))
+	s.setSession(token, a.mustChange)
+	return info(a.mustChange), token, nil
+}
+
+func (s *Service) ChangePassword(token, current, replacement string) (SessionInfo, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.sessionLocked(token); !ok {
+		return SessionInfo{}, "", ErrSession
+	}
+	if !validNewPassword(replacement) || replacement == current {
+		return SessionInfo{}, "", ErrPassword
+	}
+	a, err := s.readAccount()
+	if err != nil {
+		return SessionInfo{}, "", err
+	}
+	if err := s.checkLock(&a); err != nil {
+		return SessionInfo{}, "", err
+	}
+	if !a.verifies(current) {
+		return SessionInfo{}, "", s.failed(a)
+	}
+	salt, hash, err := passwordHash(replacement)
+	if err != nil {
+		return SessionInfo{}, "", err
+	}
+	newSession, err := newToken()
+	if err != nil {
+		return SessionInfo{}, "", err
+	}
+	if _, err := s.db.Exec(`UPDATE administrator SET salt = ?, password_hash = ?, must_change = 0, failed_attempts = 0, locked_until = 0 WHERE id = 1`, salt, hash); err != nil {
+		return SessionInfo{}, "", err
+	}
+	clear(s.sessions)
+	s.setSession(newSession, false)
+	return info(false), newSession, nil
+}
+
+func (s *Service) Logout(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, keyFor(token))
+}

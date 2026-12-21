@@ -4,7 +4,7 @@
 
 ## 개발 환경
 
-Go 1.24 이상, Node.js 22.12 이상과 npm, Make가 필요합니다.
+Go 1.26 이상(프로젝트 권장 도구 체인 Go 1.27.5), Node.js 22.12 이상과 npm, Make가 필요합니다.
 
 저장소의 최상위 디렉터리에서 다음 명령을 실행합니다.
 
@@ -18,18 +18,12 @@ API 바이너리는 `build/satronix-api`, 웹 빌드 결과는 `web/dist/`에 �
 ### 로컬 실행
 
 ```sh
-./build/satronix-api
+./build/satronix-api -web-root web/dist
 ```
 
-API는 기본적으로 `127.0.0.1:8080`에서 실행되며 `GET /api/health`에 응답합니다.
+API는 기본적으로 `127.0.0.1:8080`에서 실행되며 `GET /api/health`에 응답합니다. 로컬 관리자 설정은 `state/administrator.sqlite`에 저장합니다. `-state-dir` 플래그로 별도의 시험 설정 디렉터리를 지정할 수 있습니다.
 
-별도 터미널에서 웹 UI를 실행합니다.
-
-```sh
-npm --prefix web run preview -- --host 127.0.0.1
-```
-
-브라우저에서 `http://127.0.0.1:4173`에 접속하면 웹 UI만 별도로 확인할 수 있습니다. API와 웹 UI를 같은 주소에서 제공하려면 `./build/satronix-api -web-root web/dist`로 실행하고 기본 주소인 `http://127.0.0.1:8080`에 접속합니다. Linux 시스템 데이터는 Debian 시험 VM에서 확인합니다.
+브라우저에서 `http://127.0.0.1:8080`에 접속하면 API와 웹 UI를 함께 사용할 수 있습니다. Linux 시스템 데이터는 Debian 시험 VM에서 확인합니다.
 
 ### Debian 시험 서버 배포
 
@@ -47,7 +41,11 @@ sudo ./satronix-test-arm64/install-test-server.sh
 systemctl status satronix-api.service
 ```
 
-설치 스크립트는 전용 일반 권한 계정 `satronix-api`와 systemd 서비스로 API 및 웹 UI를 실행합니다. 시험 VM의 주소와 포트 `8080`을 사용해 브라우저에서 접속합니다. `GET /api/health`와 `GET /api/status`에서 API 상태 및 읽기 전용 시스템 정보를 확인할 수 있습니다. 패키지 화면은 `GET /api/packages`에서 Debian 패키지 데이터베이스의 카탈로그 관련 설치 정보를 읽습니다. 패키지 추가 팝업에서 카탈로그 검색 및 외부 `.deb` 파일 선택을 제공하며, 실제 설치는 관리자 인증과 권한 제한 에이전트 개발 후 연동합니다. 관리자 인증이 구현되기 전까지 이 배포 방식은 격리된 시험 환경에서 사용합니다.
+설치 스크립트는 전용 일반 권한 계정 `satronix-api`와 systemd 서비스로 API 및 웹 UI를 실행합니다. 시험 VM의 주소와 포트 `8080`을 사용해 브라우저에서 접속합니다. `GET /api/health`는 배포용 상태 검사에 응답하며, 시스템 정보 및 패키지 API는 관리자 로그인과 초기 비밀번호 변경 후 사용할 수 있습니다. 패키지 화면은 `GET /api/packages`에서 Debian 패키지 데이터베이스의 카탈로그 관련 설치 정보를 읽습니다. 패키지 추가 팝업에서 카탈로그 검색 및 외부 `.deb` 파일 선택을 제공하며, 실제 설치는 권한 제한 에이전트 개발 후 연동합니다. 이 배포 방식은 격리된 시험 환경에서 사용합니다.
+
+### 관리자 인증
+
+초기 웹 관리자 ID와 비밀번호는 각각 `admin`입니다. 첫 로그인에서 새로운 비밀번호(15자 이상 128자 이하)를 설정해야 관리 화면과 관리 API를 사용할 수 있습니다. 비밀번호는 무작위 솔트와 Argon2id 해시로 저장됩니다. 시험 서버의 영구 설정은 systemd의 전용 상태 디렉터리 `/var/lib/satronix-os`에 저장되고 새 버전 설치와 재부팅 후에도 보존됩니다. 로그인 5회 실패 시 60초간 차단하며, 세션은 최대 12시간 또는 30분간 요청이 없는 경우 만료됩니다. 비밀번호 변경 시 이전 세션은 모두 무효화됩니다. 인증은 웹 관리 계정에만 적용됩니다. 개발용 HTTP 접속은 격리된 내부 시험망에서 사용합니다.
 
 ### 프런트엔드 설정
 
@@ -66,4 +64,4 @@ systemctl status satronix-api.service
 
 [Mosaic](https://cruip.com/demos/mosaic/)은 레이아웃 설계 참고용입니다. 해당 템플릿의 소스 코드와 디자인 자산은 프로젝트에 포함하지 않습니다.
 
-Go API는 Go 표준 라이브러리를 사용합니다.
+Go API의 관리자 인증에는 `golang.org/x/crypto`(BSD-3-Clause), SQLite 설정 저장에는 `modernc.org/sqlite`(BSD-3-Clause, SQLite는 퍼블릭 도메인)를 사용합니다. 컴파일되는 의존성의 MIT, BSD 및 관련 제3자 라이선스 고지는 [`deploy/licenses/backend-dependencies.txt`](../deploy/licenses/backend-dependencies.txt)에 포함하며, 배포 패키지에도 함께 제공합니다.

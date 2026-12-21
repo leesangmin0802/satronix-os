@@ -30,7 +30,8 @@ package: build-web
 	mkdir -p "build/satronix-test-$(ARCH)/web"
 	CGO_ENABLED=0 GOOS=linux GOARCH="$(ARCH)" $(GO) build -trimpath -o "build/satronix-test-$(ARCH)/satronix-api" ./cmd/api
 	cp -R web/dist/. "build/satronix-test-$(ARCH)/web/"
-	cp deploy/satronix-api.service deploy/install-test-server.sh "build/satronix-test-$(ARCH)/"
+	cp deploy/satronix-api.service deploy/install-test-server.sh LICENSE "build/satronix-test-$(ARCH)/"
+	cp -R deploy/licenses "build/satronix-test-$(ARCH)/"
 	printf '%s\n' "$(ARCH)" > "build/satronix-test-$(ARCH)/architecture"
 	COPYFILE_DISABLE=1 tar --no-xattrs --no-acls -czf "build/satronix-test-$(ARCH).tar.gz" -C build "satronix-test-$(ARCH)"
 

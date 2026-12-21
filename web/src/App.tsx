@@ -5,6 +5,7 @@ import { SystemInformation } from "./system-information";
 import { SettingsPage } from "./settings-pages";
 import { useServerStatus } from "./server-status";
 import { ko } from "./messages";
+import type { AdminActions } from "./auth";
 
 const narrowQuery = "(max-width: 760px)";
 
@@ -20,12 +21,12 @@ function subscribeToViewport(callback: () => void) {
 }
 function isNarrowViewport(): boolean { return window.matchMedia(narrowQuery).matches; }
 
-export function App() {
+export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessionExpired: () => void }) {
   const page = useSyncExternalStore<Page>(subscribeToRoute, currentPage, () => "dashboard");
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, () => false);
   const [pointerInside, setPointerInside] = useState(false);
   const [manualExpanded, setManualExpanded] = useState(false);
-  const { connection, status, samples } = useServerStatus();
+  const { connection, status, samples } = useServerStatus(onSessionExpired);
   const brandButton = useRef<HTMLButtonElement>(null);
   const sidebarExpanded = pointerInside || manualExpanded;
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
@@ -58,7 +59,7 @@ export function App() {
         <div className="content" key={page}>
           {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} /> :
             page === "system-info" ? <SystemInformation status={status} connection={connection} /> :
-              <SettingsPage page={page} status={status} connection={connection} />}
+              <SettingsPage page={page} status={status} connection={connection} admin={admin} />}
         </div>
       </main>
     </div>

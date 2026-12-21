@@ -62,7 +62,7 @@ function appendSample(samples: StatusSample[], status: ServerStatus | null): Sta
   }].slice(-sampleLimit);
 }
 
-export function useServerStatus(): StatusState {
+export function useServerStatus(onSessionExpired: () => void): StatusState {
   const [state, setState] = useState<StatusState>({ connection: "pending", status: null, samples: [] });
 
   useEffect(() => {
@@ -76,6 +76,10 @@ export function useServerStatus(): StatusState {
       const timeout = setTimeout(() => request.abort(), requestTimeout);
       try {
         const response = await fetch("/api/status", { cache: "no-store", signal: request.signal });
+        if (response.status === 401 || response.status === 403) {
+          if (!stopped) onSessionExpired();
+          return;
+        }
         if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
           throw new Error("Status API unavailable");
         }
@@ -98,7 +102,7 @@ export function useServerStatus(): StatusState {
       activeRequest?.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, []);
+  }, [onSessionExpired]);
 
   return state;
 }

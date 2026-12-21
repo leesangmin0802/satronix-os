@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Button } from "./components/ui/button";
+import { Badge } from "./components/ui/badge";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { InfoCard, InfoRows, EmptyTable, NetworkInformation } from "./system-information";
 import { pages, type Page } from "./navigation";
@@ -16,6 +17,7 @@ const descriptions: Record<Exclude<SettingsPage, "packages">, string> = {
   network: ko.networkDescription,
   security: ko.securityDescription,
   terminal: ko.terminalDescription,
+  "admin-settings": ko.adminDescription,
   region: ko.regionDescription,
   notifications: ko.notificationDescription,
   "drive-standby": ko.driveStandbyDescription,
@@ -37,6 +39,26 @@ function UserGroups() {
   </Tabs>;
 }
 
+function AdminSettings() {
+  return <div className="info-grid">
+    <InfoCard title={ko.adminAccount}><InfoRows rows={[
+      { label: ko.defaultAdminId, value: "admin" },
+      { label: ko.accountType, value: ko.administrator },
+      { label: ko.accessScope, value: ko.webManagement },
+      { label: ko.authenticationStatus, value: <Badge variant="outline">{ko.pending}</Badge> },
+    ]} /></InfoCard>
+    <InfoCard title={ko.changePassword}><InfoRows rows={[
+      { label: ko.currentPassword, value: <input type="password" className="field-input" aria-label={ko.currentPassword} autoComplete="current-password" disabled /> },
+      { label: ko.newPassword, value: <input type="password" className="field-input" aria-label={ko.newPassword} autoComplete="new-password" disabled /> },
+      { label: ko.confirmPassword, value: <input type="password" className="field-input" aria-label={ko.confirmPassword} autoComplete="new-password" disabled /> },
+    ]} /><div className="action-row"><Button disabled>{ko.changePassword}</Button></div><p className="empty-copy">{ko.adminAuthPending}</p></InfoCard>
+    <InfoCard title={ko.loginSecurity}><InfoRows rows={[
+      { label: ko.firstLoginPasswordChange, value: <><Badge variant="outline">{ko.policyRequired}</Badge> <span className="empty-copy">{ko.policyPlanned}</span></> },
+      { label: ko.failedLoginProtection, value: <Badge variant="outline">{ko.policyPlanned}</Badge> },
+    ]} /></InfoCard>
+  </div>;
+}
+
 export function SettingsPage({ page, status, connection }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState }) {
   if (page === "packages") return <PackagesPage />;
   let content: ReactNode;
@@ -48,6 +70,7 @@ export function SettingsPage({ page, status, connection }: { page: SettingsPage;
     case "network": content = <NetworkInformation status={status} />; break;
     case "security": content = <PendingSettings title={ko.security} labels={[ko.firewall, ko.https]} actions={[ko.configure]} />; break;
     case "terminal": content = <PendingSettings title={ko.terminal} labels={[ko.sshService, ko.sshPort, ko.terminalSession]} actions={[ko.configure]} />; break;
+    case "admin-settings": content = <AdminSettings />; break;
     case "region": content = <InfoCard title={ko.region}><InfoRows rows={[{label: ko.language, value: ko.korean}, {label: ko.timezone, value: status?.details?.time.timezone ?? ko.pendingData}]} /><div className="action-row"><Button disabled>{ko.edit}</Button></div><p className="empty-copy">{ko.unavailableControl}</p></InfoCard>; break;
     case "notifications": content = <><InfoCard title={ko.notifications}><p className="empty-copy">{connection === "unavailable" ? ko.connectionAlert : ko.notificationsPending}</p></InfoCard><PendingSettings title={ko.notificationSettings} labels={[ko.status]} actions={[ko.configure]} /></>; break;
     case "drive-standby": content = <PendingSettings title={ko.driveStandby} labels={[ko.standbyTimeout, ko.status]} actions={[ko.configure]} />; break;

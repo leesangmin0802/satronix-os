@@ -47,8 +47,8 @@ test("compact navigation retains its logo and all new menu groups", () => {
   assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=|brand-wordmark/);
   assert.doesNotMatch(markup, /class="topbar"|class="breadcrumbs"/);
   assert.match(markup, /aria-expanded="false"/);
-  for (const label of ["대시보드", "패키지", "파일 공유", "연결성", "시스템", "업데이트 및 백업", "시스템 정보"]) assert.ok(sidebar.includes(label), label);
-  assert.equal(Object.keys(navigation.pages).length, 18);
+  for (const label of ["대시보드", "패키지", "파일 공유", "연결성", "시스템", "업데이트 및 백업", "시스템 정보", "관리자 설정"]) assert.ok(sidebar.includes(label), label);
+  assert.equal(Object.keys(navigation.pages).length, 19);
   for (const [page, { path }] of Object.entries(navigation.pages)) {
     assert.ok(sidebar.includes(path), path);
     assert.equal(navigation.pageFromHash(path), page);
@@ -125,4 +125,18 @@ test("catalog contains selectable application descriptions, marks Docker install
   const markup = renderToStaticMarkup(createElement(packages.PackageCatalog, { installed: [{ application: "docker", name: "docker.io", version: "28.0.0" }] }));
   for (const field of ["설치할 패키지 검색", "Docker", "기본 패키지", "설치됨", "Plex Media Server", "Java Runtime", "PHP", "Web Server"]) assert.ok(markup.includes(field), field);
   assert.match(markup, /<button[^>]*disabled=""[^>]*>설치<\/button>/);
+});
+
+
+test("administrator settings expose the account panel and reserved password change controls", () => {
+  assert.equal(navigation.pageFromHash("#/system/admin"), "admin-settings");
+  const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "admin-settings", status, connection: "connected" }));
+  for (const field of ["관리자 설정", "관리자 계정", "기본 관리자 ID", "admin", "비밀번호 변경", "현재 비밀번호", "새 비밀번호 확인", "로그인 보안", "첫 로그인 시 비밀번호 변경", "반복 로그인 실패 차단"]) assert.ok(markup.includes(field), field);
+  const passwordFields = markup.match(/<input[^>]*type="password"[^>]*>/g) ?? [];
+  assert.equal(passwordFields.length, 3);
+  for (const field of passwordFields) {
+    assert.match(field, /disabled=""/);
+    assert.doesNotMatch(field, /value=/);
+  }
+  assert.match(markup, /<button[^>]*disabled=""[^>]*>비밀번호 변경<\/button>/);
 });

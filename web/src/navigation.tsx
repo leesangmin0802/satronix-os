@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Package, FolderOpen, Network, Settings, RefreshCw,
   Folder, Files, Users, Globe, Shield, Terminal, Info, Clock, Bell,
-  HardDrive, Usb, Download, Save, RotateCcw, LifeBuoy, ChevronDown,
+  HardDrive, Usb, Download, Save, RotateCcw, LifeBuoy, ChevronDown, UserCog,
   type LucideIcon,
 } from "lucide-react";
 import { useState, useEffect, type RefObject } from "react";
@@ -19,6 +19,7 @@ export const pages = {
   security: { label: ko.security, path: "#/connectivity/security", icon: Shield },
   terminal: { label: ko.terminal, path: "#/connectivity/terminal", icon: Terminal },
   "system-info": { label: ko.systemInfo, path: "#/system/info", icon: Info },
+  "admin-settings": { label: ko.adminSettings, path: "#/system/admin", icon: UserCog },
   region: { label: ko.region, path: "#/system/region", icon: Clock },
   notifications: { label: ko.notifications, path: "#/system/notifications", icon: Bell },
   "drive-standby": { label: ko.driveStandby, path: "#/system/drive-standby", icon: HardDrive },
@@ -34,7 +35,7 @@ type MenuGroup = { id: string; label: string; icon: LucideIcon; children: Page[]
 const menuGroups: MenuGroup[] = [
   { id: "files", label: ko.fileSharing, icon: FolderOpen, children: ["shares", "file-services", "users"] },
   { id: "connectivity", label: ko.connectivity, icon: Network, children: ["external-access", "network", "security", "terminal"] },
-  { id: "system", label: ko.system, icon: Settings, children: ["system-info", "region", "notifications", "drive-standby", "external-devices"] },
+  { id: "system", label: ko.system, icon: Settings, children: ["system-info", "admin-settings", "region", "notifications", "drive-standby", "external-devices"] },
   { id: "maintenance", label: ko.updateBackup, icon: RefreshCw, children: ["updates", "settings-backup", "system-reset", "system-recovery"] },
 ];
 

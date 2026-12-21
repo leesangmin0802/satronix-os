@@ -3,6 +3,7 @@ import { Dashboard } from "./dashboard";
 import { Sidebar, pageFromHash, type Page } from "./navigation";
 import { SystemInformation } from "./system-information";
 import { SettingsPage } from "./settings-pages";
+import { useStorageInventory } from "./storage";
 import { useServerStatus } from "./server-status";
 import { ko } from "./messages";
 import type { AdminActions } from "./auth";
@@ -27,6 +28,8 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
   const [pointerInside, setPointerInside] = useState(false);
   const [manualExpanded, setManualExpanded] = useState(false);
   const { connection, status, samples } = useServerStatus(onSessionExpired);
+  const storagePage = page === "dashboard" || page === "system-info" || page === "disks" || page === "volumes" || page === "raid" ? page : null;
+  const storage = useStorageInventory(storagePage, onSessionExpired);
   const brandButton = useRef<HTMLButtonElement>(null);
   const sidebarExpanded = pointerInside || manualExpanded;
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
@@ -57,9 +60,9 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
         onNavigate={() => { if (narrow && manualExpanded && !pointerInside) closeSidebar(); }} />
       <main className="workspace" inert={narrow && sidebarExpanded}>
         <div className="content" key={page}>
-          {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} /> :
-            page === "system-info" ? <SystemInformation status={status} connection={connection} /> :
-              <SettingsPage page={page} status={status} connection={connection} admin={admin} />}
+          {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} storage={storage} /> :
+            page === "system-info" ? <SystemInformation status={status} connection={connection} storage={storage} /> :
+              <SettingsPage page={page} status={status} connection={connection} admin={admin} storage={storage} />}
         </div>
       </main>
     </div>

@@ -1,0 +1,154 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { HardDrive, RefreshCw, Plus } from "lucide-react";
+import { Button } from "./components/ui/button";
+import { Badge } from "./components/ui/badge";
+import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
+import { formatCapacity } from "./capacity";
+import { ko } from "./messages";
+
+export type StorageRole = "system" | "data" | "unknown";
+export type Partition = { device: string; sizeBytes: number | null; filesystem: string; mountPoints: string[] };
+export type Drive = {
+  device: string; majorMinor: string; model: string; serial: string; wwn: string; transport: string;
+  sizeBytes: number | null; role: StorageRole; readOnly: boolean; removable: boolean; inUse: boolean;
+  partitionTable: string; filesystem: string; partitions: Partition[]; mountPoints: string[];
+};
+export type Volume = { device: string; filesystem: string; mountPoints: string[]; role: StorageRole; sizeBytes: number | null; usedBytes: number | null; availableBytes: number | null };
+export type StorageArray = { device: string; level: string; sizeBytes: number | null; members: string[] };
+export type StorageInventory = { drives: Drive[]; volumes: Volume[]; arrays: StorageArray[]; systemIdentified: boolean };
+export type StorageView = { state: "pending" | "ready" | "unavailable"; inventory: StorageInventory | null; refresh: () => void };
+
+export function useStorageInventory(page: string | null, onSessionExpired: () => void): StorageView {
+  const [inventory, setInventory] = useState<StorageInventory | null>(null);
+  const [state, setState] = useState<StorageView["state"]>("pending");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (page == null) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    let stopped = false;
+    setState("pending");
+    async function load() {
+      try {
+        const response = await fetch("/api/storage", { cache: "no-store", signal: controller.signal });
+        if (response.status === 401 || response.status === 403) {
+          if (!stopped) onSessionExpired();
+          return;
+        }
+        if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error("Storage inventory unavailable");
+        const data: StorageInventory = await response.json();
+        if (!data || !Array.isArray(data.drives) || !Array.isArray(data.volumes) || !Array.isArray(data.arrays) || typeof data.systemIdentified !== "boolean") throw new Error("Invalid storage inventory");
+        if (!stopped) { setInventory(data); setState("ready"); }
+      } catch {
+        if (!stopped) { setInventory(null); setState("unavailable"); }
+      } finally { clearTimeout(timeout); }
+    }
+    void load();
+    return () => { stopped = true; controller.abort(); clearTimeout(timeout); };
+  }, [page, attempt, onSessionExpired]);
+  return { state, inventory, refresh: () => setAttempt((value) => value + 1) };
+}
+
+function RoleBadge({ role, volume = false }: { role: StorageRole; volume?: boolean }) {
+  const label = role === "system" ? (volume ? ko.systemVolume : ko.systemDisk) : role === "data" ? (volume ? ko.dataVolume : ko.dataDisk) : ko.unknownDisk;
+  return <Badge variant={role === "system" ? "info" : role === "data" ? "outline" : "warning"}>{label}</Badge>;
+}
+
+const values = (items: string[]) => items.length ? items.join(", ") : "—";
+const gb = (bytes: number | null) => formatCapacity(bytes, "GB");
+function MountList({ mounts }: { mounts: string[] }) {
+  return mounts.length ? <div className="storage-mount-list">{mounts.map((mount) => <span key={mount}>{mount}</span>)}</div> : "—";
+}
+
+function RefreshStorage({ storage }: { storage: StorageView }) {
+  return <Button size="lg" variant="outline" loading={storage.state === "pending"} onClick={storage.refresh}><RefreshCw size={16} />{ko.refreshStorage}</Button>;
+}
+
+function StorageCard({ title, children }: { title: string; children: ReactNode }) {
+  return <Card className="info-card storage-card"><CardHeader><CardTitle render={<h2 />}>{title}</CardTitle></CardHeader><CardPanel>{children}</CardPanel></Card>;
+}
+
+type TableRow = { key: string; cells: ReactNode[] };
+function StorageTable({ columns, rows, empty }: { columns: string[]; rows: TableRow[]; empty: string }) {
+  return <div className="table-scroll"><table className="data-table storage-table"><thead><tr>{columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead><tbody>
+    {rows.length ? rows.map(({ key, cells }) => <tr key={key}>{cells.map((cell, index) => <td key={columns[index]}>{cell}</td>)}</tr>) : <tr><td className="table-empty" colSpan={columns.length}>{empty}</td></tr>}
+  </tbody></table></div>;
+}
+
+function DeviceName({ drive }: { drive: Drive }) {
+  return <div className="storage-device"><HardDrive size={18} aria-hidden="true" /><div><strong>{drive.device}</strong><small>{drive.majorMinor}</small></div></div>;
+}
+
+function DriveTable({ drives }: { drives: Drive[] }) {
+  return <StorageTable columns={[ko.driveId, ko.diskRole, ko.driveSizeGB, ko.model, ko.partitionCount, ko.status, ko.temperature]} empty={ko.noDrives} rows={drives.map((drive) => ({ key: drive.device, cells: [
+    <DeviceName drive={drive} />,
+    <RoleBadge role={drive.role} />,
+    gb(drive.sizeBytes),
+    <div className="storage-cell-stack"><strong>{drive.model || ko.unavailable}</strong>{drive.transport && <small>{drive.transport.toUpperCase()}</small>}{drive.serial && <small>{ko.serialNumber} {drive.serial}</small>}</div>,
+    <div className="storage-cell-stack"><span>{drive.partitions.length}{ko.itemCount}</span>{drive.partitionTable && <small>{drive.partitionTable.toUpperCase()}</small>}{drive.filesystem && <small>{drive.filesystem}</small>}</div>,
+    <div className="storage-cell-stack"><span>{drive.inUse ? ko.diskInUse : ko.diskUnmounted}</span>{drive.readOnly && <Badge variant="warning">{ko.diskReadOnly}</Badge>}{drive.role === "system" && <small>{ko.systemProtected}</small>}</div>,
+    <span className="storage-muted">{ko.unavailable}</span>,
+  ] }))} />;
+}
+
+function PartitionTable({ drives }: { drives: Drive[] }) {
+  const rows = drives.flatMap((drive) => drive.partitions.map((partition) => ({ key: `${drive.device}:${partition.device}`, cells: [partition.device, <RoleBadge role={drive.role} />, gb(partition.sizeBytes), drive.device, partition.filesystem || "—", <MountList mounts={partition.mountPoints} />] })));
+  return <StorageTable columns={[ko.partition, ko.diskRole, ko.capacityGB, ko.driveId, ko.filesystem, ko.mountPoint]} rows={rows} empty={ko.noPartitions} />;
+}
+
+function VolumeTable({ volumes }: { volumes: Volume[] }) {
+  return <StorageTable columns={[ko.volumeDevice, ko.volumeRole, ko.capacityGB, ko.usageGB, ko.filesystem, ko.mountPoint]} empty={ko.noVolumes} rows={volumes.map((volume) => ({ key: volume.device, cells: [
+    <strong>{volume.device}</strong>, <RoleBadge role={volume.role} volume />, gb(volume.sizeBytes),
+    <div className="storage-cell-stack"><strong>{gb(volume.usedBytes)}</strong>{volume.sizeBytes != null && volume.sizeBytes > 0 && volume.usedBytes != null && <div className="metric-track storage-usage" aria-label={`${ko.usageGB} ${gb(volume.usedBytes)}`}><span style={{ width: `${Math.min(100, Math.max(0, volume.usedBytes / volume.sizeBytes * 100))}%` }} /></div>}</div>,
+    volume.filesystem || "—", <MountList mounts={volume.mountPoints} />,
+  ] }))} />;
+}
+
+function RaidTable({ arrays }: { arrays: StorageArray[] }) {
+  return <StorageTable columns={[ko.driveId, ko.raidLevel, ko.capacityGB, ko.raidMembers]} empty={ko.noRaidArrays} rows={arrays.map((array) => ({ key: array.device, cells: [array.device, array.level.toUpperCase(), gb(array.sizeBytes), values(array.members)] }))} />;
+}
+
+function InventoryNotice({ storage }: { storage: StorageView }) {
+  if (storage.state === "pending" && !storage.inventory) return <StorageCard title={ko.storage}><p className="storage-message" role="status">{ko.storageLoading}</p></StorageCard>;
+  if (storage.state === "unavailable" || !storage.inventory) return <StorageCard title={ko.storage}><div className="storage-message" role="status"><p>{ko.storageUnavailable}</p><Button variant="outline" onClick={storage.refresh}>{ko.retry}</Button></div></StorageCard>;
+  if (!storage.inventory.systemIdentified) return <div className="notice" role="status"><strong>{ko.storageUncertain}</strong><span>{ko.storageUncertainDescription}</span></div>;
+  return null;
+}
+
+export function StorageOverview({ storage }: { storage: StorageView }) {
+  return <div className="info-stack">
+    <div className="storage-toolbar"><RefreshStorage storage={storage} /></div>
+    <InventoryNotice storage={storage} />
+    {storage.inventory && <><StorageCard title={ko.volumes}><VolumeTable volumes={storage.inventory.volumes} /></StorageCard><StorageCard title={ko.drives}><DriveTable drives={storage.inventory.drives} /></StorageCard></>}
+  </div>;
+}
+
+export type StoragePageName = "disks" | "volumes" | "raid";
+const pageText = {
+  disks: { title: ko.diskManagement, description: ko.diskManagementDescription },
+  volumes: { title: ko.volumeManagement, description: ko.volumeManagementDescription },
+  raid: { title: ko.raidManagement, description: ko.raidManagementDescription },
+};
+
+export function StoragePage({ page, storage }: { page: StoragePageName; storage: StorageView }) {
+  const { title, description } = pageText[page];
+  const inventory = storage.inventory;
+  return <>
+    <div className="page-heading"><div><h1>{title}</h1><p>{description}</p></div><RefreshStorage storage={storage} /></div>
+    <div className="info-stack">
+      <InventoryNotice storage={storage} />
+      {inventory && page === "disks" && <>
+        <div className="storage-summary">
+          <span><strong>{inventory.drives.length}</strong> {ko.driveCount}</span>
+          <span><RoleBadge role="system" /> <strong>{inventory.drives.filter((drive) => drive.role === "system").length}</strong></span>
+          <span><RoleBadge role="data" /> <strong>{inventory.drives.filter((drive) => drive.role === "data").length}</strong></span>
+          {inventory.drives.some((drive) => drive.role === "unknown") && <span><RoleBadge role="unknown" /> <strong>{inventory.drives.filter((drive) => drive.role === "unknown").length}</strong></span>}
+        </div>
+        <StorageCard title={ko.drives}><DriveTable drives={inventory.drives} /><p className="empty-copy">{ko.diskManagementNote}</p></StorageCard>
+        <StorageCard title={ko.partitions}><PartitionTable drives={inventory.drives} /></StorageCard>
+      </>}
+      {inventory && page === "volumes" && <StorageCard title={ko.volumes}><VolumeTable volumes={inventory.volumes} /><div className="action-row"><Button disabled><Plus size={16} />{ko.createVolume}</Button><p className="empty-copy">{ko.volumeCreationPending}</p></div></StorageCard>}
+      {inventory && page === "raid" && <StorageCard title={ko.raidArrays}><RaidTable arrays={inventory.arrays} /><div className="action-row"><Button disabled><Plus size={16} />{ko.createRaid}</Button><p className="empty-copy">{ko.raidCreationPending}</p></div></StorageCard>}
+    </div>
+  </>;
+}

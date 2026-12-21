@@ -7,6 +7,7 @@ import { formatCapacity } from "./capacity";
 import { ko } from "./messages";
 import type { ConnectionState, ServerStatus } from "./server-status";
 import { connectionLabels, formatNumber, formatUptime } from "./status-format";
+import { StorageOverview, type StorageView } from "./storage";
 
 export function InfoCard({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   return <Card className={`info-card ${className}`}><CardHeader><CardTitle render={<h2 />}>{title}</CardTitle></CardHeader><CardPanel>{children}</CardPanel></Card>;
@@ -115,13 +116,6 @@ export function EmptyTable({ columns, message = ko.featurePending }: { columns: 
   return <div className="table-scroll"><table className="data-table"><thead><tr>{columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead><tbody><tr><td className="table-empty" colSpan={columns.length}>{message}</td></tr></tbody></table></div>;
 }
 
-function StorageInformation() {
-  return <div className="info-stack">
-    <InfoCard title={ko.volumes}><EmptyTable columns={[ko.name, ko.description, ko.usageGB, ko.capacityGB]} message={ko.diskPending} /></InfoCard>
-    <InfoCard title={ko.drives}><EmptyTable columns={[ko.driveId, ko.model, ko.temperature, ko.driveSizeGB, ko.status]} message={ko.diskPending} /></InfoCard>
-  </div>;
-}
-
 function ServiceInformation() {
   return <div className="info-grid">
     <InfoCard title={ko.activeServices}><InfoRows rows={[{ label: ko.internalServices, value: ko.pendingData }, { label: ko.smb, value: ko.pendingData }]} /></InfoCard>
@@ -136,7 +130,7 @@ function BeepInformation() {
   </InfoCard>;
 }
 
-export function SystemInformation({ status, connection }: { status: ServerStatus | null; connection: ConnectionState }) {
+export function SystemInformation({ status, connection, storage }: { status: ServerStatus | null; connection: ConnectionState; storage: StorageView }) {
   return <>
     <div className="page-heading"><div><h1>{ko.systemInfo}</h1><p>{ko.serverInfoDescription}</p></div></div>
     <Tabs defaultValue="general" className="system-tabs">
@@ -145,7 +139,7 @@ export function SystemInformation({ status, connection }: { status: ServerStatus
       </TabsList></div>
       <TabsPanel value="general"><GeneralInformation status={status} connection={connection} /></TabsPanel>
       <TabsPanel value="network"><NetworkInformation status={status} /></TabsPanel>
-      <TabsPanel value="storage"><StorageInformation /></TabsPanel>
+      <TabsPanel value="storage"><StorageOverview storage={storage} /></TabsPanel>
       <TabsPanel value="services"><ServiceInformation /></TabsPanel>
       <TabsPanel value="beep"><BeepInformation /></TabsPanel>
     </Tabs>

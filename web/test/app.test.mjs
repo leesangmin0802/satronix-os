@@ -14,6 +14,7 @@ let capacity;
 let packages;
 let authentication;
 let root;
+let storageComponents;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -26,6 +27,7 @@ before(async () => {
   packages = await server.ssrLoadModule("/src/packages.tsx");
   authentication = await server.ssrLoadModule("/src/auth.tsx");
   root = await server.ssrLoadModule("/src/auth-root.tsx");
+  storageComponents = await server.ssrLoadModule("/src/storage.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -49,6 +51,18 @@ const admin = {
   onLogout: async () => {},
 };
 
+const storage = {
+  state: "ready", refresh: () => {}, inventory: {
+    systemIdentified: true,
+    drives: [
+      {device: "/dev/vda", majorMinor: "254:0", model: "System Fixture", serial: "fixture-system", wwn: "", transport: "virtio", sizeBytes: 32_000_000_000, role: "system", readOnly: false, removable: false, inUse: true, partitionTable: "gpt", filesystem: "", mountPoints: ["/"], partitions: [{device: "/dev/vda1", sizeBytes: 31_000_000_000, filesystem: "ext4", mountPoints: ["/"]}]},
+      {device: "/dev/vdb", majorMinor: "254:16", model: "Data Fixture", serial: "fixture-data", wwn: "", transport: "virtio", sizeBytes: 20_000_000_000, role: "data", readOnly: false, removable: false, inUse: false, partitionTable: "", filesystem: "", mountPoints: [], partitions: []},
+    ],
+    volumes: [{device: "/dev/vda1", filesystem: "ext4", mountPoints: ["/"], role: "system", sizeBytes: 31_000_000_000, usedBytes: 1_200_000_000, availableBytes: 28_000_000_000}],
+    arrays: [],
+  },
+};
+
 test("compact navigation retains its logo and all new menu groups", () => {
   const markup = renderToStaticMarkup(createElement(app.App, { admin, onSessionExpired: () => {} }));
   const sidebar = markup.match(/<aside[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
@@ -57,8 +71,8 @@ test("compact navigation retains its logo and all new menu groups", () => {
   assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=|brand-wordmark/);
   assert.doesNotMatch(markup, /class="topbar"|class="breadcrumbs"/);
   assert.match(markup, /aria-expanded="false"/);
-  for (const label of ["대시보드", "패키지", "파일 공유", "연결성", "시스템", "업데이트 및 백업", "시스템 정보", "관리자 설정"]) assert.ok(sidebar.includes(label), label);
-  assert.equal(Object.keys(navigation.pages).length, 19);
+  for (const label of ["대시보드", "패키지", "저장소", "디스크 관리", "볼륨 관리", "RAID 관리", "파일 공유", "연결성", "시스템", "업데이트 및 백업", "시스템 정보", "관리자 설정"]) assert.ok(sidebar.includes(label), label);
+  assert.equal(Object.keys(navigation.pages).length, 22);
   for (const [page, { path }] of Object.entries(navigation.pages)) {
     assert.ok(sidebar.includes(path), path);
     assert.equal(navigation.pageFromHash(path), page);
@@ -90,7 +104,7 @@ test("live dashboard displays memory in MB, storage in GB and measured charts", 
     { timestamp: 1_800_000_005_000, cpuPercent: 15.2, memoryMB: 1200, receiveKB: 1.25, transmitKB: 0 },
   ];
   const markup = renderToStaticMarkup(createElement(dashboard.Dashboard, {
-    insecure: false, connection: "connected", status, samples, storageBytes: 20_000_000_000,
+    insecure: false, connection: "connected", status, samples, storage,
   }));
   assert.match(markup, /서버 연결됨/);
   assert.match(markup, /15.2<span>%<\/span>/);
@@ -105,7 +119,7 @@ test("live dashboard displays memory in MB, storage in GB and measured charts", 
 });
 
 test("system information renders measured hardware and time with the requested tabs", () => {
-  const markup = renderToStaticMarkup(createElement(information.SystemInformation, { status, connection: "connected" }));
+  const markup = renderToStaticMarkup(createElement(information.SystemInformation, { status, connection: "connected", storage }));
   for (const field of ["satronix-test", "0.1.0-dev", "Debian GNU/Linux 13", "arm64", "Test processor", "2,400 MHz", "4,000 MB", "time.example", "Asia/Seoul", "1시간 1분", "일반", "네트워크", "저장소", "서비스", "신호음 제어", "핑 테스트"]) assert.ok(markup.includes(field), field);
   const network = renderToStaticMarkup(createElement(information.NetworkInformation, { status }));
   for (const field of ["192.168.64.2", "192.168.64.1", "enp0s1", "02:00:00:00:00:01", "255.255.255.0", "1000 Mbps"]) assert.ok(network.includes(field), field);
@@ -114,7 +128,7 @@ test("system information renders measured hardware and time with the requested t
 test("all settings routes have a rendered page", () => {
   for (const [page, { label }] of Object.entries(navigation.pages)) {
     if (page === "dashboard" || page === "system-info") continue;
-    const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page, status, connection: "connected", admin }));
+    const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page, status, connection: "connected", admin, storage }));
     assert.ok(markup.includes(`<h1>${label}</h1>`), page);
   }
 });
@@ -141,7 +155,7 @@ test("catalog contains selectable application descriptions, marks Docker install
 
 test("administrator settings provide active password and logout controls", () => {
   assert.equal(navigation.pageFromHash("#/system/admin"), "admin-settings");
-  const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "admin-settings", status, connection: "connected", admin }));
+  const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "admin-settings", status, connection: "connected", admin, storage }));
   for (const field of ["관리자 설정", "관리자 계정", "관리자 ID", "admin", "인증됨", "비밀번호 변경", "현재 비밀번호", "새 비밀번호 확인", "로그인 보안", "첫 로그인 시 비밀번호 변경", "반복 로그인 실패 차단", "로그아웃"]) assert.ok(markup.includes(field), field);
   const passwordFields = markup.match(/<input[^>]*type="password"[^>]*>/g) ?? [];
   assert.equal(passwordFields.length, 3);
@@ -161,4 +175,21 @@ test("initial application and first login screens do not render management data"
   assert.match(forced, /비밀번호 변경 및 시작/);
   assert.match(forced, /로그아웃/);
   assert.doesNotMatch(forced, /id="sidebar"/);
+});
+
+
+test("storage management renders system and data disks, partitions, mounted volumes and RAID controls", () => {
+  const disks = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage }));
+  for (const field of ["/dev/vda", "/dev/vdb", "System Fixture", "Data Fixture", "시스템 디스크", "데이터 디스크", "보호 대상", "파티션 목록", "/dev/vda1", "마운트 없음"]) assert.ok(disks.includes(field), field);
+  const volumes = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "volumes", storage }));
+  for (const field of ["볼륨 관리", "/dev/vda1", "ext4", "시스템 볼륨", "사용량 (GB)", "총 용량 (GB)", "볼륨 생성"]) assert.ok(volumes.includes(field), field);
+  assert.match(volumes, /<button[^>]*disabled=""[^>]*>[\s\S]*?볼륨 생성<\/button>/);
+  const raid = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "raid", storage }));
+  assert.match(raid, /구성된 RAID 배열이 없습니다/);
+  const unknown = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage: {...storage, inventory: {...storage.inventory, systemIdentified: false, drives: [{...storage.inventory.drives[0],role:"unknown"}]}} }));
+  assert.match(unknown, /시스템 디스크 구분 확인 필요/);
+  assert.match(unknown, /구분 확인 필요/);
+  const missing = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage: {...storage, state:"unavailable", inventory:null} }));
+  assert.match(missing, /저장소 정보를 조회할 수 없습니다/);
+  assert.doesNotMatch(missing, /조회된 디스크가 없습니다/);
 });

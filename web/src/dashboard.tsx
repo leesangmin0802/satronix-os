@@ -6,6 +6,7 @@ import { LiveChart } from "./live-chart";
 import { ko } from "./messages";
 import { connectionLabels, formatNetworkRate, formatNumber } from "./status-format";
 import type { ConnectionState, ServerStatus, StatusSample } from "./server-status";
+import type { StorageView } from "./storage";
 
 function Metric({ title, value, unit, icon: Icon, detail, percent }: {
   title: string; value: string; unit: string; icon: LucideIcon; detail?: string; percent?: number | null;
@@ -24,12 +25,12 @@ function Metric({ title, value, unit, icon: Icon, detail, percent }: {
 
 const timeFormatter = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-export function Dashboard({ insecure, connection = "pending", status = null, samples = [], storageBytes = null }: {
+export function Dashboard({ insecure, connection = "pending", status = null, samples = [], storage }: {
   insecure: boolean;
   connection?: ConnectionState;
   status?: ServerStatus | null;
   samples?: StatusSample[];
-  storageBytes?: number | null;
+  storage?: StorageView;
 }) {
   const cpu = status?.cpu;
   const memory = status?.memory;
@@ -37,6 +38,11 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
   const percent = memory && memory.totalBytes > 0 ? 100 * memory.usedBytes / memory.totalBytes : null;
   const timestamps = samples.map((sample) => sample.timestamp);
   const lastSample = samples.at(-1);
+  const inventory = storage?.inventory;
+  const dataDrives = inventory?.drives.filter((drive) => drive.role === "data") ?? [];
+  const rawCapacity = inventory?.systemIdentified && dataDrives.every((drive) => drive.sizeBytes != null) && (dataDrives.length > 0 || !inventory.drives.some((drive) => drive.role === "unknown"))
+    ? dataDrives.reduce((total, drive) => total + (drive.sizeBytes ?? 0), 0) : null;
+  const dataVolumeCount = inventory?.volumes.filter((volume) => volume.role === "data").length ?? 0;
 
   return (
     <>
@@ -64,8 +70,9 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
       </section>
       <div className="dashboard-bottom">
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><HardDrive size={18} />{ko.storage}</CardTitle></CardHeader><CardPanel>
-          <p className="metric-detail">{ko.storageSpace}</p><div className="metric-value">{formatCapacity(storageBytes, "GB")}<span>GB</span></div>
-          <div className="metric-track" /><p className="empty-copy">{ko.diskPending}</p>
+          <p className="metric-detail">{ko.dataDiskCapacity}</p><div className="metric-value">{formatCapacity(rawCapacity, "GB")}<span>GB</span></div>
+          <p className="empty-copy">{inventory ? `${ko.mountedDataVolumes} ${dataVolumeCount}${ko.itemCount}` : storage?.state === "unavailable" ? ko.storageUnavailable : ko.storageLoading}</p>
+          <a className="storage-dashboard-link" href="#/storage/disks">{ko.manageStorage}</a>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Server size={18} />{ko.services}</CardTitle></CardHeader><CardPanel>
           <ul className="service-list">{[ko.smb, ko.docker, ko.webFiles, ko.dataBackup].map((name) => <li key={name}><span>{name}</span><Badge variant="outline">{ko.pendingData}</Badge></li>)}</ul>

@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Package, FolderOpen, Network, Settings, RefreshCw,
   Folder, Files, Users, Globe, Shield, Terminal, Info, Clock, Bell,
-  HardDrive, Usb, Download, Save, RotateCcw, LifeBuoy, ChevronDown, UserCog,
+  HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, LifeBuoy, ChevronDown, UserCog,
   type LucideIcon,
 } from "lucide-react";
 import { useState, useEffect, type RefObject } from "react";
@@ -11,6 +11,9 @@ import { ko } from "./messages";
 export const pages = {
   dashboard: { label: ko.dashboard, path: "#/dashboard", icon: LayoutDashboard },
   packages: { label: ko.packages, path: "#/packages", icon: Package },
+  disks: { label: ko.diskManagement, path: "#/storage/disks", icon: HardDrive },
+  volumes: { label: ko.volumeManagement, path: "#/storage/volumes", icon: Database },
+  raid: { label: ko.raidManagement, path: "#/storage/raid", icon: Layers },
   shares: { label: ko.shares, path: "#/files/shares", icon: Folder },
   "file-services": { label: ko.fileServices, path: "#/files/services", icon: Files },
   users: { label: ko.users, path: "#/files/users", icon: Users },
@@ -33,6 +36,7 @@ export type Page = keyof typeof pages;
 
 type MenuGroup = { id: string; label: string; icon: LucideIcon; children: Page[] };
 const menuGroups: MenuGroup[] = [
+  { id: "storage", label: ko.storage, icon: Server, children: ["disks", "volumes", "raid"] },
   { id: "files", label: ko.fileSharing, icon: FolderOpen, children: ["shares", "file-services", "users"] },
   { id: "connectivity", label: ko.connectivity, icon: Network, children: ["external-access", "network", "security", "terminal"] },
   { id: "system", label: ko.system, icon: Settings, children: ["system-info", "admin-settings", "region", "notifications", "drive-standby", "external-devices"] },

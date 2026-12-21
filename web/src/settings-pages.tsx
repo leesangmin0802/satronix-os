@@ -6,11 +6,12 @@ import { InfoCard, InfoRows, EmptyTable, NetworkInformation } from "./system-inf
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
 import { PackagesPage } from "./packages";
+import { StoragePage, type StorageView, type StoragePageName } from "./storage";
 import { LogoutButton, PasswordForm, type AdminActions } from "./auth";
 import type { ServerStatus, ConnectionState } from "./server-status";
 
 type SettingsPage = Exclude<Page, "dashboard" | "system-info">;
-const descriptions: Record<Exclude<SettingsPage, "packages">, string> = {
+const descriptions: Record<Exclude<SettingsPage, "packages" | StoragePageName>, string> = {
   shares: ko.shareDescription,
   "file-services": ko.fileServiceDescription,
   users: ko.usersDescription,
@@ -57,8 +58,9 @@ function AdminSettings({ session, onPasswordChange, onLogout }: AdminActions) {
   </div>;
 }
 
-export function SettingsPage({ page, status, connection, admin }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState; admin: AdminActions }) {
+export function SettingsPage({ page, status, connection, admin, storage }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState; admin: AdminActions; storage: StorageView }) {
   if (page === "packages") return <PackagesPage />;
+  if (page === "disks" || page === "volumes" || page === "raid") return <StoragePage page={page} storage={storage} />;
   let content: ReactNode;
   switch (page) {
     case "shares": content = <InfoCard title={ko.shares}><EmptyTable columns={[ko.name, ko.path, ko.permissions, ko.status]} /><div className="action-row"><Button disabled>{ko.add}</Button></div></InfoCard>; break;

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/leesangmin0802/satronix-os/internal/auth"
 	"github.com/leesangmin0802/satronix-os/internal/status"
+	"github.com/leesangmin0802/satronix-os/internal/storage"
 )
 
 const fixturePassword = "test-fixture-password-only"
@@ -78,8 +80,12 @@ func testPackages() ([]status.InstalledPackage, error) {
 	return []status.InstalledPackage{{Application: "docker", Name: "docker.io", Version: "28.0.0"}}, nil
 }
 
+func testStorage(context.Context) (storage.Inventory, error) {
+	return storage.Inventory{Drives: []storage.Drive{{Device: "/dev/vda", Role: storage.System}, {Device: "/dev/vdb", Role: storage.Data}}, Volumes: []storage.Volume{}, Arrays: []storage.Array{}, SystemIdentified: true}, nil
+}
+
 func TestHealth(t *testing.T) {
-	handler := newHandler(testStatus, testPackages, "", authenticationForTest(t))
+	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t))
 	recorder := request(handler, http.MethodGet, "/api/health", "", nil)
 	assertCode(t, recorder, http.StatusOK)
 	if recorder.Header().Get("Content-Type") != "application/json" {
@@ -99,9 +105,9 @@ func TestAdministratorFlow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<title>SatronixOS</title>"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler := newHandler(testStatus, testPackages, webRoot, authenticationForTest(t))
+	handler := newHandler(testStatus, testPackages, testStorage, webRoot, authenticationForTest(t))
 	assertCode(t, request(handler, http.MethodGet, "/", "", nil), http.StatusOK)
-	for _, path := range []string{"/api/status", "/api/packages", "/api/unknown"} {
+	for _, path := range []string{"/api/status", "/api/packages", "/api/storage", "/api/unknown"} {
 		assertCode(t, request(handler, http.MethodGet, path, "", nil), http.StatusUnauthorized)
 	}
 	initial := login(t, handler, "admin")
@@ -109,7 +115,7 @@ func TestAdministratorFlow(t *testing.T) {
 	if !strings.Contains(session.Body.String(), `"mustChangePassword":true`) {
 		t.Fatal("first login must require a password change")
 	}
-	for _, path := range []string{"/api/status", "/api/packages", "/api/unknown"} {
+	for _, path := range []string{"/api/status", "/api/packages", "/api/storage", "/api/unknown"} {
 		assertCode(t, request(handler, http.MethodGet, path, "", initial), http.StatusForbidden)
 	}
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/password", `{"currentPassword":"admin","newPassword":"admin"}`, initial), http.StatusForbidden)
@@ -132,6 +138,7 @@ func TestAdministratorFlow(t *testing.T) {
 	}{
 		{"/api/status", 200, `"hostname":"satronix-test"`},
 		{"/api/packages", 200, `"name":"docker.io"`},
+		{"/api/storage", 200, `"role":"system"`},
 		{"/api/unknown", 404, "404"},
 	} {
 		recorder := request(handler, http.MethodGet, tc.path, "", ready)
@@ -141,12 +148,13 @@ func TestAdministratorFlow(t *testing.T) {
 		}
 	}
 	assertCode(t, request(handler, http.MethodPost, "/api/packages", "{}", ready), http.StatusMethodNotAllowed)
+	assertCode(t, request(handler, http.MethodPost, "/api/storage", "{}", ready), http.StatusMethodNotAllowed)
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/logout", "{}", ready), http.StatusOK)
 	assertCode(t, request(handler, http.MethodGet, "/api/status", "", ready), http.StatusUnauthorized)
 }
 
 func TestAuthenticationRejectsCrossOriginAndMalformedRequests(t *testing.T) {
-	handler := newHandler(testStatus, testPackages, "", authenticationForTest(t))
+	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t))
 	for _, tc := range []struct {
 		origin, header, body string
 		want                 int
@@ -176,7 +184,7 @@ func TestAuthenticationRejectsCrossOriginAndMalformedRequests(t *testing.T) {
 func TestPackageInventoryUnavailable(t *testing.T) {
 	handler := newHandler(testStatus, func() ([]status.InstalledPackage, error) {
 		return nil, errors.New("unreadable status database")
-	}, "", authenticationForTest(t))
+	}, testStorage, "", authenticationForTest(t))
 	ready := rotate(t, handler, login(t, handler, "admin"))
 	assertCode(t, request(handler, http.MethodGet, "/api/packages", "", ready), http.StatusServiceUnavailable)
 }
@@ -187,7 +195,7 @@ func TestInitialPasswordEndpointStaysClosedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := newHandler(testStatus, testPackages, "", service)
+	handler := newHandler(testStatus, testPackages, testStorage, "", service)
 	rotate(t, handler, login(t, handler, "admin"))
 	if err := service.Close(); err != nil {
 		t.Fatal(err)
@@ -197,11 +205,19 @@ func TestInitialPasswordEndpointStaysClosedAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Close()
-	handler = newHandler(testStatus, testPackages, "", service)
+	handler = newHandler(testStatus, testPackages, testStorage, "", service)
 	cookie := login(t, handler, fixturePassword)
 	body, _ := json.Marshal(map[string]string{"currentPassword": fixturePassword, "newPassword": "second-fixture-password-only"})
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", string(body), cookie), http.StatusForbidden)
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/password", string(body), cookie), http.StatusOK)
 	relogged := login(t, handler, "second-fixture-password-only")
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", string(body), relogged), http.StatusForbidden)
+}
+
+func TestStorageInventoryUnavailable(t *testing.T) {
+	handler := newHandler(testStatus, testPackages, func(context.Context) (storage.Inventory, error) {
+		return storage.Inventory{}, errors.New("inventory unavailable")
+	}, "", authenticationForTest(t))
+	ready := rotate(t, handler, login(t, handler, "admin"))
+	assertCode(t, request(handler, http.MethodGet, "/api/storage", "", ready), http.StatusServiceUnavailable)
 }

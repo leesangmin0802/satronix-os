@@ -1,0 +1,23 @@
+[Unit]
+Description=Moa Server OS API and web interface
+After=network.target
+
+[Service]
+Type=exec
+User=moa-api
+Group=moa-api
+ExecStart=/opt/moa-server-os/current/moa-api -listen 0.0.0.0:8080 -web-root /opt/moa-server-os/current/web
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -41,7 +41,7 @@ test("the dashboard shows pending data and the HTTP warning only on HTTP", () =>
   assert.match(http, /조회 대기/);
   assert.match(http, /HTTP 연결/);
   assert.match(http, /<h2 id="notifications-heading">알림<\/h2>/);
-  assert.match(http, /서버 연결 후 시스템 알림이 표시됩니다/);
+  assert.match(http, /시스템 알림 수집 기능을 준비 중입니다/);
   assert.doesNotMatch(https, /HTTP 연결/);
 });
 
@@ -79,4 +79,27 @@ test("the dashboard converts memory and storage without changing network units",
   assert.match(markup, /4,800 <span>MB<\/span>/);
   assert.match(markup, /20,000 <span>MB<\/span>/);
   assert.equal((markup.match(/<span>KB\/s<\/span>/g) ?? []).length, 2);
+});
+
+
+test("connected server statistics and system information are rendered", () => {
+  const serverStatus = {
+    hostname: "moa-test", operatingSystem: "Debian GNU/Linux 13 (trixie)", architecture: "arm64",
+    uptimeSeconds: 3660, ipAddresses: ["192.168.64.2"],
+    cpu: { cores: 2, usagePercent: 15.2 }, memory: { totalBytes: 4_000_000_000, usedBytes: 1_200_000_000 },
+    network: { receiveBytesPerSecond: 1250, transmitBytesPerSecond: 0 },
+  };
+  const dashboard = renderToStaticMarkup(createElement(components.Dashboard, {
+    insecure: true, capacityUnit: "GB", connection: "connected", serverStatus,
+  }));
+  assert.match(dashboard, /서버 연결됨/);
+  assert.match(dashboard, /15.2 <span>%<\/span>/);
+  assert.match(dashboard, /1.2 <span>GB<\/span>/);
+  assert.match(dashboard, /1.3 <span>KB\/s<\/span>/);
+  const settings = renderToStaticMarkup(createElement(components.SystemSettings, {
+    page: "system-info", capacityUnit: "GB", onCapacityUnitChange: () => {}, connection: "connected", serverStatus,
+  }));
+  for (const field of ["moa-test", "Debian GNU/Linux 13", "arm64", "192.168.64.2", "1시간 1분"]) {
+    assert.ok(settings.includes(field), `Missing ${field}`);
+  }
 });

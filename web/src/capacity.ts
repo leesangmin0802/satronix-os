@@ -8,7 +8,7 @@ const bytesPerUnit: Record<CapacityUnit, number> = {
   GB: 1_000_000_000,
   TB: 1_000_000_000_000,
 };
-const formatter = new Intl.NumberFormat("ko-KR", { maximumSignificantDigits: 6 });
+const formatter = new Intl.NumberFormat("ko-KR", { maximumSignificantDigits: 4 });
 
 export function formatCapacity(bytes: number | null, unit: CapacityUnit): string {
   if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return "—";

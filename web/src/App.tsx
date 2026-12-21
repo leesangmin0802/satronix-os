@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { brandLogoUrl } from "./brand";
 import { capacityUnits, formatCapacity, loadCapacityUnit, saveCapacityUnit, type CapacityUnit } from "./capacity";
 import { ko } from "./messages";
+import { useServerStatus, type ConnectionState, type ServerStatus } from "./server-status";
 
 type Page = "dashboard" | "system-info" | "display-settings";
 type SettingsPage = Exclude<Page, "dashboard">;
@@ -128,24 +129,73 @@ function Sidebar({ page, expanded, brandButton, onToggle, onHoverChange, onNavig
   );
 }
 
-function Metric({ label, unit, value = "—" }: { label: string; unit: string; value?: string }) {
+const connectionLabels: Record<ConnectionState, string> = {
+  pending: ko.connectionPending,
+  connected: ko.connectionReady,
+  unavailable: ko.connectionUnavailable,
+};
+
+const numberFormatter = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 1 });
+
+function formatNumber(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value) ? "—" : numberFormatter.format(value);
+}
+
+function formatUptime(seconds: number | null | undefined): string {
+  if (seconds == null) return ko.pending;
+  const minutes = Math.floor(seconds / 60);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const parts = [];
+  if (days > 0) parts.push(`${days}${ko.uptimeDays}`);
+  if (hours > 0) parts.push(`${hours}${ko.uptimeHours}`);
+  parts.push(`${minutes % 60}${ko.uptimeMinutes}`);
+  return parts.join(" ");
+}
+
+function formatNetworkRate(bytes: number | null | undefined): string {
+  return bytes == null ? "—" : formatNumber(bytes / 1000);
+}
+
+function Metric({ label, unit, value = "—", detail, percent }: {
+  label: string;
+  unit: string;
+  value?: string;
+  detail?: string;
+  percent?: number | null;
+}) {
   return (
     <article className="metric">
       <h3>{label}</h3>
       <div className="metric-value">{value} <span>{unit}</span></div>
-      <div className="metric-track" aria-hidden="true" />
-      {value === "—" && <p className="metric-detail">{ko.pending}</p>}
+      <div className="metric-track" aria-hidden="true">
+        {percent != null && <span style={{ width: `${Math.max(0, Math.min(percent, 100))}%` }} />}
+      </div>
+      {(detail || value === "—") && <p className="metric-detail">{detail ?? ko.pending}</p>}
     </article>
   );
 }
 
-export function Dashboard({ insecure, capacityUnit, memoryBytes = null, storageBytes = null }: {
+export function Dashboard({
+  insecure,
+  capacityUnit,
+  connection = "pending",
+  serverStatus = null,
+  memoryBytes = serverStatus?.memory?.usedBytes ?? null,
+  storageBytes = null,
+}: {
   insecure: boolean;
   capacityUnit: CapacityUnit;
+  connection?: ConnectionState;
+  serverStatus?: ServerStatus | null;
   memoryBytes?: number | null;
   storageBytes?: number | null;
 }) {
   const storageValue = formatCapacity(storageBytes, capacityUnit);
+  const memory = serverStatus?.memory;
+  const cpu = serverStatus?.cpu;
+  const network = serverStatus?.network;
+  const memoryPercent = memory && memory.totalBytes > 0 ? 100 * memory.usedBytes / memory.totalBytes : null;
   const services = [
     { name: ko.smb, icon: "▤" },
     { name: ko.docker, icon: "▧" },
@@ -160,7 +210,7 @@ export function Dashboard({ insecure, capacityUnit, memoryBytes = null, storageB
           <h1>{ko.dashboard}</h1>
           <p>{ko.dashboardDescription}</p>
         </div>
-        <span className="status-pill"><span className="status-dot" />{ko.connectionPending}</span>
+        <span className={`status-pill ${connection}`}><span className="status-dot" />{connectionLabels[connection]}</span>
       </div>
       {insecure && (
         <div className="notice">
@@ -169,10 +219,10 @@ export function Dashboard({ insecure, capacityUnit, memoryBytes = null, storageB
         </div>
       )}
       <section className="metrics" aria-label={ko.resources}>
-        <Metric label={ko.cpu} unit="%" />
-        <Metric label={ko.memory} unit={capacityUnit} value={formatCapacity(memoryBytes, capacityUnit)} />
-        <Metric label={ko.networkRx} unit="KB/s" />
-        <Metric label={ko.networkTx} unit="KB/s" />
+        <Metric label={ko.cpu} unit="%" value={formatNumber(cpu?.usagePercent)} percent={cpu?.usagePercent} detail={cpu ? `${cpu.cores}${ko.cpuCores}` : undefined} />
+        <Metric label={ko.memory} unit={capacityUnit} value={formatCapacity(memoryBytes, capacityUnit)} percent={memoryPercent} detail={memory ? `${ko.totalMemory} ${formatCapacity(memory.totalBytes, capacityUnit)} ${capacityUnit}` : undefined} />
+        <Metric label={ko.networkRx} unit="KB/s" value={formatNetworkRate(network?.receiveBytesPerSecond)} />
+        <Metric label={ko.networkTx} unit="KB/s" value={formatNetworkRate(network?.transmitBytesPerSecond)} />
       </section>
       <div className="overview">
         <section className="panel" aria-labelledby="storage-heading">
@@ -201,20 +251,20 @@ export function Dashboard({ insecure, capacityUnit, memoryBytes = null, storageB
       </div>
       <section className="panel notifications" aria-labelledby="notifications-heading">
         <div className="panel-heading"><h2 id="notifications-heading">{ko.notifications}</h2></div>
-        <p className="notifications-empty">{ko.notificationsPending}</p>
+        <p className="notifications-empty">{connection === "unavailable" ? ko.connectionAlert : ko.notificationsPending}</p>
       </section>
     </>
   );
 }
 
-function SystemInformation() {
+function SystemInformation({ connection, serverStatus }: { connection: ConnectionState; serverStatus: ServerStatus | null }) {
   const information = [
-    { label: ko.connection, value: ko.pending },
-    { label: ko.hostname, value: ko.pending },
-    { label: ko.os, value: ko.pending },
-    { label: ko.architecture, value: ko.pending },
-    { label: ko.ipAddress, value: ko.pending },
-    { label: ko.uptime, value: ko.pending },
+    { label: ko.connection, value: connectionLabels[connection] },
+    { label: ko.hostname, value: serverStatus?.hostname || ko.pending },
+    { label: ko.os, value: serverStatus?.operatingSystem || ko.pending },
+    { label: ko.architecture, value: serverStatus?.architecture || ko.pending },
+    { label: ko.ipAddress, value: serverStatus?.ipAddresses.join(", ") || ko.pending },
+    { label: ko.uptime, value: formatUptime(serverStatus?.uptimeSeconds) },
     { label: ko.targetPlatform, value: "Debian 13 · amd64 / arm64" },
   ];
 
@@ -234,10 +284,12 @@ function SystemInformation() {
   );
 }
 
-export function SystemSettings({ page, capacityUnit, onCapacityUnitChange }: {
+export function SystemSettings({ page, capacityUnit, onCapacityUnitChange, connection = "pending", serverStatus = null }: {
   page: SettingsPage;
   capacityUnit: CapacityUnit;
   onCapacityUnitChange: (unit: CapacityUnit) => void;
+  connection?: ConnectionState;
+  serverStatus?: ServerStatus | null;
 }) {
   return (
     <>
@@ -249,7 +301,7 @@ export function SystemSettings({ page, capacityUnit, onCapacityUnitChange }: {
         <a href={routes["display-settings"]} aria-current={page === "display-settings" ? "page" : undefined}>{ko.displaySettings}</a>
       </nav>
       {page === "system-info" ? (
-        <SystemInformation />
+        <SystemInformation connection={connection} serverStatus={serverStatus} />
       ) : (
         <section className="panel system-panel" aria-labelledby="display-settings-heading">
           <div className="panel-heading"><h2 id="display-settings-heading">{ko.displaySettings}</h2></div>
@@ -277,6 +329,7 @@ export function App() {
   const [pointerInside, setPointerInside] = useState(false);
   const [manualExpanded, setManualExpanded] = useState(false);
   const [capacityUnit, setCapacityUnit] = useState(loadCapacityUnit);
+  const { connection, status } = useServerStatus();
   const brandButton = useRef<HTMLButtonElement>(null);
   const sidebarExpanded = pointerInside || manualExpanded;
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
@@ -326,9 +379,9 @@ export function App() {
       <main className="workspace" inert={narrow && sidebarExpanded}>
         <div className="content" key={page}>
           {page === "dashboard" ? (
-            <Dashboard insecure={insecure} capacityUnit={capacityUnit} />
+            <Dashboard insecure={insecure} capacityUnit={capacityUnit} connection={connection} serverStatus={status} />
           ) : (
-            <SystemSettings page={page} capacityUnit={capacityUnit} onCapacityUnitChange={changeCapacityUnit} />
+            <SystemSettings page={page} capacityUnit={capacityUnit} onCapacityUnitChange={changeCapacityUnit} connection={connection} serverStatus={status} />
           )}
         </div>
       </main>

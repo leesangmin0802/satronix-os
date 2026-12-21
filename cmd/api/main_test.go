@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/leesangmin0802/moa-server-os/internal/status"
 )
 
 func TestHealth(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	newHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	newHandler(testStatus, "").ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/health", nil))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
@@ -40,10 +45,37 @@ func TestUndefinedRouteAndMethod(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			newHandler().ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, nil))
+			newHandler(testStatus, "").ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, nil))
 			if recorder.Code != tc.want {
 				t.Errorf("status = %d, want %d", recorder.Code, tc.want)
 			}
 		})
+	}
+}
+
+func testStatus() status.Snapshot {
+	return status.Snapshot{Hostname: "moa-test", Architecture: "arm64", OperatingSystem: "Debian 13"}
+}
+
+func TestStatusAndWebRoutes(t *testing.T) {
+	webRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<title>Moa Server OS</title>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler := newHandler(testStatus, webRoot)
+	for _, tc := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/", 200, "Moa Server OS"},
+		{"/api/status", 200, `"hostname":"moa-test"`},
+		{"/api/unknown", 404, "404"},
+	} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if recorder.Code != tc.code || !strings.Contains(recorder.Body.String(), tc.body) {
+			t.Errorf("%s: status %d, body %s", tc.path, recorder.Code, recorder.Body.String())
+		}
 	}
 }

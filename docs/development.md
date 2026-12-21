@@ -29,7 +29,25 @@ API는 기본적으로 `127.0.0.1:8080`에서 실행되며 `GET /api/health`에 
 npm --prefix web run preview -- --host 127.0.0.1
 ```
 
-브라우저에서 `http://127.0.0.1:4173`에 접속하세요. 이 단계의 UI는 서버 상태를 조회하기 전의 기본 화면입니다.
+브라우저에서 `http://127.0.0.1:4173`에 접속하면 웹 UI만 별도로 확인할 수 있습니다. API와 웹 UI를 같은 주소에서 제공하려면 `./build/moa-api -web-root web/dist`로 실행하고 기본 주소인 `http://127.0.0.1:8080`에 접속합니다. Linux 시스템 데이터는 Debian 시험 VM에서 확인합니다.
+
+### Debian 시험 서버 배포
+
+개발 장비에서 대상 아키텍처의 시험 패키지를 생성합니다. `ARCH`는 `amd64` 또는 `arm64`를 사용할 수 있습니다.
+
+```sh
+make package ARCH=arm64
+```
+
+`build/moa-test-arm64.tar.gz`를 Debian 13 arm64 시험 VM으로 전송한 뒤 VM 안에서 압축을 해제하고 설치합니다.
+
+```sh
+tar -xzf moa-test-arm64.tar.gz
+sudo ./moa-test-arm64/install-test-server.sh
+systemctl status moa-api.service
+```
+
+설치 스크립트는 전용 일반 권한 계정 `moa-api`와 systemd 서비스로 API 및 웹 UI를 실행합니다. 시험 VM의 주소와 포트 `8080`을 사용해 브라우저에서 접속합니다. `GET /api/health`와 `GET /api/status`에서 API 상태 및 읽기 전용 시스템 정보를 확인할 수 있습니다. 관리자 인증이 구현되기 전까지 이 배포 방식은 격리된 시험 환경에서 사용합니다.
 
 ### 프런트엔드 설정
 

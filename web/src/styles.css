@@ -39,8 +39,9 @@ button { cursor: pointer; }
 .sidebar :focus-visible { outline-color: #fff; }
 .sidebar-navigation { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #4e4e4e transparent; }
 .sidebar-footer { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-start; padding: 12px 3px 0; }
-.brand { display: flex; align-items: center; min-width: 0; }
-.brand-image { display: block; width: auto; max-width: 166px; height: 40px; object-fit: contain; object-position: left center; }
+.sidebar-brand { flex: 0 0 auto; padding: 0 11px; margin-bottom: 30px; }
+.brand { display: flex; align-items: center; width: 100%; min-width: 0; }
+.brand-image { display: block; width: auto; max-width: 100%; height: 40px; object-fit: contain; object-position: left center; }
 .menu-group { margin-bottom: 26px; }
 .menu-group-label { color: #a2a2a2; margin: 0 12px 11px; font-size: 11px; font-weight: 650; }
 .menu-list { list-style: none; padding: 0; margin: 0; }
@@ -64,6 +65,9 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
 .nav-item.unavailable .nav-icon { color: #858585; }
 
 .sidebar.compact { padding: 30px 10px 20px; }
+.sidebar.compact .sidebar-brand { padding: 0; margin-bottom: 24px; }
+.sidebar.compact .brand { justify-content: center; }
+.sidebar.compact .brand-image { max-width: 40px; max-height: 40px; object-position: center; }
 .sidebar.compact .sidebar-footer { justify-content: center; padding-inline: 0; }
 .sidebar.compact .menu-group-label,
 .sidebar.compact .nav-label {
@@ -105,14 +109,6 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
 .sidebar-backdrop { display: none; }
 
 .workspace { min-width: 0; }
-.topbar {
-  display: flex;
-  align-items: center;
-  min-height: 72px;
-  padding: 0 36px;
-  background: #fff;
-  border-bottom: 1px solid #e5e5e5;
-}
 .menu-toggle {
   display: grid;
   place-items: center;
@@ -234,7 +230,6 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
   .layout.sidebar-expanded { grid-template-columns: 196px minmax(0, 1fr); }
   .sidebar { padding-inline: 12px; }
   .content { padding: 24px; }
-  .topbar { padding: 0 24px; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric:nth-child(2) { border-right: 0; }
   .metric:nth-child(-n+2) { border-bottom: 1px solid #e9e9e9; }
@@ -254,7 +249,6 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
   }
   .sidebar.compact { padding: 18px 6px; }
   .sidebar-backdrop { position: fixed; inset: 0; z-index: 15; display: block; border: 0; background: #0008; }
-  .topbar { min-height: 58px; padding: 0 16px; }
   .content { padding: 24px 12px; }
   .page-heading h1 { font-size: 26px; }
   .page-heading p { font-size: 13px; }

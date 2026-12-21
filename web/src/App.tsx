@@ -102,6 +102,7 @@ function Sidebar({ page, expanded, narrow, menuButton, onToggle, onNavigate }: {
       className={`sidebar${expanded ? "" : " compact"}`}
       aria-label={ko.navigation}
     >
+      <div className="sidebar-brand"><Brand /></div>
       <nav className="sidebar-navigation" aria-label={ko.navigation} onScroll={() => setTooltip(null)}>
         {menuGroups.map((group) => (
           <div className="menu-group" key={group.label}>
@@ -347,9 +348,6 @@ export function App() {
         onNavigate={() => { if (narrow && mobileExpanded) closeMobileSidebar(); }}
       />
       <main className="workspace" inert={narrow && sidebarExpanded}>
-        <header className="topbar">
-          <Brand />
-        </header>
         <div className="content">
           {page === "dashboard" ? (
             <Dashboard insecure={insecure} capacityUnit={capacityUnit} />

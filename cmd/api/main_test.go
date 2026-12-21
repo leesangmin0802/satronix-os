@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leesangmin0802/moa-server-os/internal/status"
+	"github.com/leesangmin0802/satronix-os/internal/status"
 )
 
 func TestHealth(t *testing.T) {
@@ -54,12 +54,12 @@ func TestUndefinedRouteAndMethod(t *testing.T) {
 }
 
 func testStatus() status.Snapshot {
-	return status.Snapshot{Hostname: "moa-test", Architecture: "arm64", OperatingSystem: "Debian 13"}
+	return status.Snapshot{Hostname: "satronix-test", Architecture: "arm64", OperatingSystem: "Debian 13"}
 }
 
 func TestStatusAndWebRoutes(t *testing.T) {
 	webRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<title>Moa Server OS</title>"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<title>SatronixOS</title>"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	handler := newHandler(testStatus, webRoot)
@@ -68,8 +68,8 @@ func TestStatusAndWebRoutes(t *testing.T) {
 		code int
 		body string
 	}{
-		{"/", 200, "Moa Server OS"},
-		{"/api/status", 200, `"hostname":"moa-test"`},
+		{"/", 200, "SatronixOS"},
+		{"/api/status", 200, `"hostname":"satronix-test"`},
 		{"/api/unknown", 404, "404"},
 	} {
 		recorder := httptest.NewRecorder()

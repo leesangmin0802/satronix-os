@@ -1,4 +1,4 @@
-# AGENTS.md: Moa Server OS
+# AGENTS.md: SatronixOS
 
 ## 프로젝트
 Debian 13(trixie) 기반의 가벼운 서버 OS. 웹 UI로 파일 서버와 Docker를 관리한다.
@@ -52,7 +52,7 @@ Debian 13(trixie) 기반의 가벼운 서버 OS. 웹 UI로 파일 서버와 Dock
 - UI 관리 파일이 밖에서 바뀌었으면 적용을 멈추고 차이를 보여준다.
 
 ## 첫 출시(P1) 범위
-- 설치 ISO, `moa.local` 접속, 초기 설정 마법사
+- 설치 ISO, `satronix.local` 접속, 초기 설정 마법사
 - 대시보드, SMART 디스크 상태
 - 디스크 관리, 저장 공간, RAID, 디스크 교체
 - 공유 폴더(휴지통 포함), SMB, 사용자와 그룹

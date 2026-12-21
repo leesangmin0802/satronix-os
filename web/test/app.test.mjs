@@ -5,101 +5,105 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
 let server;
-let components;
+let app;
+let dashboard;
+let information;
+let settings;
+let navigation;
 let capacity;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
-  components = await server.ssrLoadModule("/src/App.tsx");
+  app = await server.ssrLoadModule("/src/App.tsx");
+  dashboard = await server.ssrLoadModule("/src/dashboard.tsx");
+  information = await server.ssrLoadModule("/src/system-information.tsx");
+  settings = await server.ssrLoadModule("/src/settings-pages.tsx");
+  navigation = await server.ssrLoadModule("/src/navigation.tsx");
   capacity = await server.ssrLoadModule("/src/capacity.ts");
 });
 
-after(async () => {
-  await server?.close();
-});
+after(async () => { await server?.close(); });
 
-test("the dashboard initially has an icon sidebar with a touch and keyboard logo control", () => {
-  const markup = renderToStaticMarkup(createElement(components.App));
+const status = {
+  hostname: "satronix-test", operatingSystem: "Debian GNU/Linux 13 (trixie)", architecture: "arm64",
+  uptimeSeconds: 3660, ipAddresses: ["192.168.64.2"],
+  cpu: { cores: 2, usagePercent: 15.2 }, memory: { totalBytes: 4_000_000_000, usedBytes: 1_200_000_000 },
+  network: { receiveBytesPerSecond: 1250, transmitBytesPerSecond: 0 },
+  details: {
+    productVersion: "0.1.0-dev",
+    hardware: { cpuModel: "Test processor", cpuClockMHz: 2400, physicalCores: 2, logicalThreads: 2, cpuTemperatureC: null, pcieSlots: [] },
+    time: { systemTime: "2026-12-21T05:30:00Z", timezone: "Asia/Seoul", ntpServers: ["time.example"] },
+    network: { dnsServers: ["192.168.64.1"], defaultGateway: "192.168.64.1", interfaces: [{ name: "enp0s1", up: true, macAddress: "02:00:00:00:00:01", addresses: [{ address: "192.168.64.2", subnetMask: "255.255.255.0" }], state: "up", speedMbps: 1000 }] },
+  },
+};
+
+test("compact navigation retains its logo and all new menu groups", () => {
+  const markup = renderToStaticMarkup(createElement(app.App));
   const sidebar = markup.match(/<aside[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
   assert.match(sidebar, /class="sidebar compact"/);
   assert.match(sidebar, /class="sidebar-brand"[\s\S]*?<button[^>]*class="brand"[\s\S]*?<img[^>]*class="brand-image"/);
-  assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=/);
-  assert.doesNotMatch(sidebar, /brand-wordmark|SERVER OS|moa\./);
-  assert.doesNotMatch(markup, /class="topbar"/);
-  assert.match(markup, /aria-controls="sidebar"/);
+  assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=|brand-wordmark/);
+  assert.doesNotMatch(markup, /class="topbar"|class="breadcrumbs"/);
   assert.match(markup, /aria-expanded="false"/);
-  assert.match(markup, /사이드바 펼치기/);
-  assert.match(markup, /href="#\/settings\/system-info"/);
-  assert.match(markup, /대시보드/);
-  assert.doesNotMatch(markup, /class="breadcrumbs"/);
-  assert.doesNotMatch(markup, /Debian 13/);
+  for (const label of ["대시보드", "패키지", "파일 공유", "연결성", "시스템", "업데이트 및 백업", "시스템 정보"]) assert.ok(sidebar.includes(label), label);
+  assert.equal(Object.keys(navigation.pages).length, 18);
+  for (const [page, { path }] of Object.entries(navigation.pages)) {
+    assert.ok(sidebar.includes(path), path);
+    assert.equal(navigation.pageFromHash(path), page);
+  }
+  assert.equal(navigation.pageFromHash("#/settings/system-info"), "system-info");
 });
 
-test("the dashboard shows pending data and the HTTP warning only on HTTP", () => {
-  const http = renderToStaticMarkup(createElement(components.Dashboard, { insecure: true, capacityUnit: "GB" }));
-  const https = renderToStaticMarkup(createElement(components.Dashboard, { insecure: false, capacityUnit: "GB" }));
+test("the HTTP warning is conditional and the notification panel remains present", () => {
+  const http = renderToStaticMarkup(createElement(dashboard.Dashboard, { insecure: true }));
+  const https = renderToStaticMarkup(createElement(dashboard.Dashboard, { insecure: false }));
   assert.match(http, /조회 대기/);
   assert.match(http, /HTTP 연결/);
-  assert.match(http, /<h2 id="notifications-heading">알림<\/h2>/);
+  assert.match(http, /알림/);
   assert.match(http, /시스템 알림 수집 기능을 준비 중입니다/);
   assert.doesNotMatch(https, /HTTP 연결/);
 });
 
-test("the system information tab contains connection and platform details", () => {
-  const markup = renderToStaticMarkup(createElement(components.SystemSettings, {
-    page: "system-info", capacityUnit: "GB", onCapacityUnitChange: () => {},
-  }));
-  for (const value of ["시스템 정보", "표시 설정", "연결 상태", "운영 체제", "아키텍처", "Debian 13", "amd64", "arm64"]) {
-    assert.ok(markup.includes(value), `Missing ${value}`);
-  }
-});
-
-test("the display settings offer three capacity units with the chosen unit selected", () => {
-  const markup = renderToStaticMarkup(createElement(components.SystemSettings, {
-    page: "display-settings", capacityUnit: "TB", onCapacityUnitChange: () => {},
-  }));
-  assert.match(markup, /용량 단위/);
-  assert.match(markup, /value="MB"/);
-  assert.match(markup, /value="GB"/);
-  assert.match(markup, /checked="" value="TB"|value="TB" checked=""/);
-});
-
-test("capacity conversion preserves small values across all three units", () => {
+test("capacity uses decimal MB and GB", () => {
   assert.equal(capacity.formatCapacity(4_800_000_000, "MB"), "4,800");
   assert.equal(capacity.formatCapacity(4_800_000_000, "GB"), "4.8");
-  assert.equal(capacity.formatCapacity(4_800_000_000, "TB"), "0.0048");
-  assert.equal(capacity.formatCapacity(0, "TB"), "0");
+  assert.equal(capacity.formatCapacity(0, "GB"), "0");
   assert.equal(capacity.formatCapacity(null, "GB"), "—");
 });
 
-test("the dashboard converts memory and storage without changing network units", () => {
-  const markup = renderToStaticMarkup(createElement(components.Dashboard, {
-    insecure: false, capacityUnit: "MB", memoryBytes: 4_800_000_000, storageBytes: 20_000_000_000,
+test("live dashboard displays memory in MB, storage in GB and measured charts", () => {
+  const samples = [
+    { timestamp: 1_800_000_000_000, cpuPercent: 10, memoryMB: 1100, receiveKB: 0.3, transmitKB: 0.5 },
+    { timestamp: 1_800_000_005_000, cpuPercent: 15.2, memoryMB: 1200, receiveKB: 1.25, transmitKB: 0 },
+  ];
+  const markup = renderToStaticMarkup(createElement(dashboard.Dashboard, {
+    insecure: false, connection: "connected", status, samples, storageBytes: 20_000_000_000,
   }));
-  assert.match(markup, /4,800 <span>MB<\/span>/);
-  assert.match(markup, /20,000 <span>MB<\/span>/);
-  assert.equal((markup.match(/<span>KB\/s<\/span>/g) ?? []).length, 2);
+  assert.match(markup, /서버 연결됨/);
+  assert.match(markup, /15.2<span>%<\/span>/);
+  assert.match(markup, /1,200<span>MB<\/span>/);
+  assert.match(markup, /20<span>GB<\/span>/);
+  assert.match(markup, /1.3<span>KB\/s<\/span>/);
+  assert.match(markup, /aria-label="CPU 사용량 \(%\)"/);
+  assert.match(markup, /aria-label="메모리 사용량 \(MB\)"/);
+  assert.match(markup, /aria-label="네트워크 트래픽 \(KB\/s\)"/);
+  assert.match(markup, /class="chart-plot"[\s\S]*?<path d="M[^" ]+ L/);
+  assert.doesNotMatch(markup, /value="TB"|용량 단위/);
 });
 
+test("system information renders measured hardware and time with the requested tabs", () => {
+  const markup = renderToStaticMarkup(createElement(information.SystemInformation, { status, connection: "connected" }));
+  for (const field of ["satronix-test", "0.1.0-dev", "Debian GNU/Linux 13", "arm64", "Test processor", "2,400 MHz", "4,000 MB", "time.example", "Asia/Seoul", "1시간 1분", "일반", "네트워크", "저장소", "서비스", "신호음 제어", "핑 테스트"]) assert.ok(markup.includes(field), field);
+  const network = renderToStaticMarkup(createElement(information.NetworkInformation, { status }));
+  for (const field of ["192.168.64.2", "192.168.64.1", "enp0s1", "02:00:00:00:00:01", "255.255.255.0", "1000 Mbps"]) assert.ok(network.includes(field), field);
+});
 
-test("connected server statistics and system information are rendered", () => {
-  const serverStatus = {
-    hostname: "moa-test", operatingSystem: "Debian GNU/Linux 13 (trixie)", architecture: "arm64",
-    uptimeSeconds: 3660, ipAddresses: ["192.168.64.2"],
-    cpu: { cores: 2, usagePercent: 15.2 }, memory: { totalBytes: 4_000_000_000, usedBytes: 1_200_000_000 },
-    network: { receiveBytesPerSecond: 1250, transmitBytesPerSecond: 0 },
-  };
-  const dashboard = renderToStaticMarkup(createElement(components.Dashboard, {
-    insecure: true, capacityUnit: "GB", connection: "connected", serverStatus,
-  }));
-  assert.match(dashboard, /서버 연결됨/);
-  assert.match(dashboard, /15.2 <span>%<\/span>/);
-  assert.match(dashboard, /1.2 <span>GB<\/span>/);
-  assert.match(dashboard, /1.3 <span>KB\/s<\/span>/);
-  const settings = renderToStaticMarkup(createElement(components.SystemSettings, {
-    page: "system-info", capacityUnit: "GB", onCapacityUnitChange: () => {}, connection: "connected", serverStatus,
-  }));
-  for (const field of ["moa-test", "Debian GNU/Linux 13", "arm64", "192.168.64.2", "1시간 1분"]) {
-    assert.ok(settings.includes(field), `Missing ${field}`);
+test("all settings routes have a rendered page and the package catalog distinguishes Docker", () => {
+  for (const [page, { label }] of Object.entries(navigation.pages)) {
+    if (page === "dashboard" || page === "system-info") continue;
+    const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page, status, connection: "connected" }));
+    assert.ok(markup.includes(`<h1>${label}</h1>`), page);
   }
+  const catalog = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "packages", status, connection: "connected" }));
+  for (const field of ["Docker", "기본 패키지", "Plex Media Server", "Java Runtime", "PHP", "Web Server", "개발 예정"]) assert.ok(catalog.includes(field), field);
 });

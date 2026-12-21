@@ -4,7 +4,6 @@ package status
 import (
 	"io/fs"
 	"math"
-	"net"
 	"os"
 	"runtime"
 	"sort"
@@ -15,14 +14,15 @@ import (
 )
 
 type Snapshot struct {
-	Hostname        string   `json:"hostname"`
-	OperatingSystem string   `json:"operatingSystem"`
-	Architecture    string   `json:"architecture"`
-	UptimeSeconds   *uint64  `json:"uptimeSeconds"`
-	IPAddresses     []string `json:"ipAddresses"`
-	CPU             CPU      `json:"cpu"`
-	Memory          *Memory  `json:"memory"`
-	Network         *Network `json:"network"`
+	Hostname        string        `json:"hostname"`
+	OperatingSystem string        `json:"operatingSystem"`
+	Architecture    string        `json:"architecture"`
+	UptimeSeconds   *uint64       `json:"uptimeSeconds"`
+	IPAddresses     []string      `json:"ipAddresses"`
+	CPU             CPU           `json:"cpu"`
+	Memory          *Memory       `json:"memory"`
+	Network         *Network      `json:"network"`
+	Details         SystemDetails `json:"details"`
 }
 
 type CPU struct {
@@ -78,15 +78,17 @@ func (s *Sampler) Snapshot() Snapshot {
 	defer s.mu.Unlock()
 
 	hostname, _ := os.Hostname()
+	details := s.details()
 	return Snapshot{
 		Hostname:        hostname,
 		OperatingSystem: osName(s.read("etc/os-release")),
 		Architecture:    runtime.GOARCH,
 		UptimeSeconds:   parseUptime(s.read("proc/uptime")),
-		IPAddresses:     ipAddresses(),
+		IPAddresses:     ipAddresses(details.Network.Interfaces),
 		CPU:             s.cpu(),
 		Memory:          parseMemory(s.read("proc/meminfo")),
 		Network:         s.network(),
+		Details:         details,
 	}
 }
 
@@ -218,28 +220,18 @@ func (s *Sampler) network() *Network {
 	return result
 }
 
-func ipAddresses() []string {
+func ipAddresses(interfaces []LANInterface) []string {
 	addresses := make([]string, 0)
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return addresses
-	}
 	seen := make(map[string]bool)
 	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		if !iface.Up {
 			continue
 		}
-		interfaceAddresses, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range interfaceAddresses {
-			ip, _, err := net.ParseCIDR(addr.String())
-			if err != nil || !ip.IsGlobalUnicast() || seen[ip.String()] {
-				continue
+		for _, addr := range iface.Addresses {
+			if !seen[addr.Address] {
+				seen[addr.Address] = true
+				addresses = append(addresses, addr.Address)
 			}
-			seen[ip.String()] = true
-			addresses = append(addresses, ip.String())
 		}
 	}
 	sort.Strings(addresses)

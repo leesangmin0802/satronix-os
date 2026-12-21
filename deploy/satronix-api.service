@@ -1,12 +1,12 @@
 [Unit]
-Description=Moa Server OS API and web interface
+Description=SatronixOS API and web interface
 After=network.target
 
 [Service]
 Type=exec
-User=moa-api
-Group=moa-api
-ExecStart=/opt/moa-server-os/current/moa-api -listen 0.0.0.0:8080 -web-root /opt/moa-server-os/current/web
+User=satronix-api
+Group=satronix-api
+ExecStart=/opt/satronix-os/current/satronix-api -listen 0.0.0.0:8080 -web-root /opt/satronix-os/current/web
 Restart=on-failure
 RestartSec=2s
 NoNewPrivileges=true

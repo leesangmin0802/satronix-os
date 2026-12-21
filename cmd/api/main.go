@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/leesangmin0802/moa-server-os/internal/status"
+	"github.com/leesangmin0802/satronix-os/internal/status"
 )
 
 func writeJSON(w http.ResponseWriter, value any) {
@@ -41,7 +41,7 @@ func main() {
 	flag.Parse()
 
 	if os.Geteuid() == 0 {
-		log.Fatal("moa-api must run as an unprivileged user")
+		log.Fatal("satronix-api must run as an unprivileged user")
 	}
 	if *webRoot != "" {
 		index, err := os.Stat(filepath.Join(*webRoot, "index.html"))
@@ -56,6 +56,6 @@ func main() {
 		Handler:           newHandler(sampler.Snapshot, *webRoot),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	log.Printf("moa-api listening on %s", server.Addr)
+	log.Printf("satronix-api listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

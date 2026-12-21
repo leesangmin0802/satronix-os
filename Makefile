@@ -8,7 +8,7 @@ build: build-api build-web
 
 build-api:
 	mkdir -p build
-	$(GO) build -o build/moa-api ./cmd/api
+	$(GO) build -o build/satronix-api ./cmd/api
 
 build-web: web/node_modules/.package-lock.json
 	$(NPM) --prefix web run build
@@ -26,13 +26,13 @@ web/node_modules/.package-lock.json: web/package.json web/package-lock.json
 
 package: build-web
 	@case "$(ARCH)" in amd64|arm64) ;; *) echo "Unsupported ARCH: $(ARCH)" >&2; exit 1 ;; esac
-	rm -rf "build/moa-test-$(ARCH)"
-	mkdir -p "build/moa-test-$(ARCH)/web"
-	CGO_ENABLED=0 GOOS=linux GOARCH="$(ARCH)" $(GO) build -trimpath -o "build/moa-test-$(ARCH)/moa-api" ./cmd/api
-	cp -R web/dist/. "build/moa-test-$(ARCH)/web/"
-	cp deploy/moa-api.service deploy/install-test-server.sh "build/moa-test-$(ARCH)/"
-	printf '%s\n' "$(ARCH)" > "build/moa-test-$(ARCH)/architecture"
-	COPYFILE_DISABLE=1 tar --no-xattrs --no-acls -czf "build/moa-test-$(ARCH).tar.gz" -C build "moa-test-$(ARCH)"
+	rm -rf "build/satronix-test-$(ARCH)"
+	mkdir -p "build/satronix-test-$(ARCH)/web"
+	CGO_ENABLED=0 GOOS=linux GOARCH="$(ARCH)" $(GO) build -trimpath -o "build/satronix-test-$(ARCH)/satronix-api" ./cmd/api
+	cp -R web/dist/. "build/satronix-test-$(ARCH)/web/"
+	cp deploy/satronix-api.service deploy/install-test-server.sh "build/satronix-test-$(ARCH)/"
+	printf '%s\n' "$(ARCH)" > "build/satronix-test-$(ARCH)/architecture"
+	COPYFILE_DISABLE=1 tar --no-xattrs --no-acls -czf "build/satronix-test-$(ARCH).tar.gz" -C build "satronix-test-$(ARCH)"
 
 clean:
 	rm -rf build web/dist

@@ -55,3 +55,25 @@ func TestMissingSystemFiles(t *testing.T) {
 		t.Fatalf("missing data must remain unknown: %+v", result)
 	}
 }
+
+func TestSystemDetails(t *testing.T) {
+	root := fstest.MapFS{
+		"proc/cpuinfo": {Data: []byte("model name : Test CPU\ncpu MHz : 2400.0\n")},
+		"sys/devices/system/cpu/cpu0/topology/core_id": {Data: []byte("0\n")},
+		"sys/devices/system/cpu/cpu1/topology/core_id": {Data: []byte("1\n")},
+		"etc/timezone":               {Data: []byte("Etc/UTC\n")},
+		"etc/systemd/timesyncd.conf": {Data: []byte("[Time]\nNTP=ntp.example.test\n")},
+		"etc/resolv.conf":            {Data: []byte("nameserver 192.168.64.1\n")},
+		"proc/net/route":             {Data: []byte("eth0 00000000 0140A8C0 0003\n")},
+	}
+	details := NewSampler(root).Snapshot().Details
+	if details.Hardware.CPUModel != "Test CPU" || details.Hardware.CPUClockMHz == nil || *details.Hardware.CPUClockMHz != 2400 || details.Hardware.PhysicalCores == nil || *details.Hardware.PhysicalCores != 2 {
+		t.Fatalf("unexpected hardware: %+v", details.Hardware)
+	}
+	if details.Time.Timezone != "Etc/UTC" || len(details.Time.NTPServers) != 1 || details.Time.NTPServers[0] != "ntp.example.test" {
+		t.Fatalf("unexpected time settings: %+v", details.Time)
+	}
+	if details.Network.DefaultGateway != "192.168.64.1" || len(details.Network.DNSServers) != 1 || details.Network.DNSServers[0] != "192.168.64.1" {
+		t.Fatalf("unexpected network settings: %+v", details.Network)
+	}
+}

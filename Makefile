@@ -9,6 +9,7 @@ build: build-api build-web
 build-api:
 	mkdir -p build
 	$(GO) build -o build/satronix-api ./cmd/api
+	$(GO) build -o build/satronix-agent ./cmd/agent
 
 build-web: web/node_modules/.package-lock.json
 	$(NPM) --prefix web run build
@@ -29,8 +30,9 @@ package: build-web
 	rm -rf "build/satronix-test-$(ARCH)"
 	mkdir -p "build/satronix-test-$(ARCH)/web"
 	CGO_ENABLED=0 GOOS=linux GOARCH="$(ARCH)" $(GO) build -trimpath -o "build/satronix-test-$(ARCH)/satronix-api" ./cmd/api
+	CGO_ENABLED=0 GOOS=linux GOARCH="$(ARCH)" $(GO) build -trimpath -o "build/satronix-test-$(ARCH)/satronix-agent" ./cmd/agent
 	cp -R web/dist/. "build/satronix-test-$(ARCH)/web/"
-	cp deploy/satronix-api.service deploy/install-test-server.sh LICENSE "build/satronix-test-$(ARCH)/"
+	cp deploy/satronix-api.service deploy/satronix-agent.service deploy/install-test-server.sh LICENSE "build/satronix-test-$(ARCH)/"
 	cp -R deploy/licenses "build/satronix-test-$(ARCH)/"
 	printf '%s\n' "$(ARCH)" > "build/satronix-test-$(ARCH)/architecture"
 	COPYFILE_DISABLE=1 tar --no-xattrs --no-acls -czf "build/satronix-test-$(ARCH).tar.gz" -C build "satronix-test-$(ARCH)"

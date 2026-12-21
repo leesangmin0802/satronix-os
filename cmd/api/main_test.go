@@ -85,7 +85,7 @@ func testStorage(context.Context) (storage.Inventory, error) {
 }
 
 func TestHealth(t *testing.T) {
-	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t))
+	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t), nil)
 	recorder := request(handler, http.MethodGet, "/api/health", "", nil)
 	assertCode(t, recorder, http.StatusOK)
 	if recorder.Header().Get("Content-Type") != "application/json" {
@@ -105,7 +105,7 @@ func TestAdministratorFlow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webRoot, "index.html"), []byte("<title>SatronixOS</title>"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler := newHandler(testStatus, testPackages, testStorage, webRoot, authenticationForTest(t))
+	handler := newHandler(testStatus, testPackages, testStorage, webRoot, authenticationForTest(t), nil)
 	assertCode(t, request(handler, http.MethodGet, "/", "", nil), http.StatusOK)
 	for _, path := range []string{"/api/status", "/api/packages", "/api/storage", "/api/unknown"} {
 		assertCode(t, request(handler, http.MethodGet, path, "", nil), http.StatusUnauthorized)
@@ -154,7 +154,7 @@ func TestAdministratorFlow(t *testing.T) {
 }
 
 func TestAuthenticationRejectsCrossOriginAndMalformedRequests(t *testing.T) {
-	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t))
+	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t), nil)
 	for _, tc := range []struct {
 		origin, header, body string
 		want                 int
@@ -184,7 +184,7 @@ func TestAuthenticationRejectsCrossOriginAndMalformedRequests(t *testing.T) {
 func TestPackageInventoryUnavailable(t *testing.T) {
 	handler := newHandler(testStatus, func() ([]status.InstalledPackage, error) {
 		return nil, errors.New("unreadable status database")
-	}, testStorage, "", authenticationForTest(t))
+	}, testStorage, "", authenticationForTest(t), nil)
 	ready := rotate(t, handler, login(t, handler, "admin"))
 	assertCode(t, request(handler, http.MethodGet, "/api/packages", "", ready), http.StatusServiceUnavailable)
 }
@@ -195,7 +195,7 @@ func TestInitialPasswordEndpointStaysClosedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := newHandler(testStatus, testPackages, testStorage, "", service)
+	handler := newHandler(testStatus, testPackages, testStorage, "", service, nil)
 	rotate(t, handler, login(t, handler, "admin"))
 	if err := service.Close(); err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestInitialPasswordEndpointStaysClosedAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Close()
-	handler = newHandler(testStatus, testPackages, testStorage, "", service)
+	handler = newHandler(testStatus, testPackages, testStorage, "", service, nil)
 	cookie := login(t, handler, fixturePassword)
 	body, _ := json.Marshal(map[string]string{"currentPassword": fixturePassword, "newPassword": "second-fixture-password-only"})
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", string(body), cookie), http.StatusForbidden)
@@ -217,7 +217,7 @@ func TestInitialPasswordEndpointStaysClosedAfterRestart(t *testing.T) {
 func TestStorageInventoryUnavailable(t *testing.T) {
 	handler := newHandler(testStatus, testPackages, func(context.Context) (storage.Inventory, error) {
 		return storage.Inventory{}, errors.New("inventory unavailable")
-	}, "", authenticationForTest(t))
+	}, "", authenticationForTest(t), nil)
 	ready := rotate(t, handler, login(t, handler, "admin"))
 	assertCode(t, request(handler, http.MethodGet, "/api/storage", "", ready), http.StatusServiceUnavailable)
 }

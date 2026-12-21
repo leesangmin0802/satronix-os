@@ -13,6 +13,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/auth"
 	"github.com/leesangmin0802/satronix-os/internal/status"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
+	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 )
 
 func writeJSON(w http.ResponseWriter, value any) {
@@ -21,7 +22,7 @@ func writeJSON(w http.ResponseWriter, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), readStorage func(context.Context) (storage.Inventory, error), webRoot string, authentication *auth.Service) http.Handler {
+func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), readStorage func(context.Context) (storage.Inventory, error), webRoot string, authentication *auth.Service, volumes volumeService) http.Handler {
 	mux := http.NewServeMux()
 	authentication.Register(mux)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +51,7 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 		}
 		writeJSON(w, inventory)
 	})
+	registerVolumes(mux, readStorage, authentication, volumes)
 	mux.HandleFunc("GET /api/", http.NotFound)
 	if webRoot != "" {
 		mux.Handle("GET /", http.FileServer(http.Dir(webRoot)))
@@ -65,6 +67,7 @@ func main() {
 		defaultStateDir = "state"
 	}
 	stateDir := flag.String("state-dir", defaultStateDir, "Private directory for persistent server settings")
+	agentSocket := flag.String("agent-socket", volumeagent.SocketPath, "Privileged volume agent Unix socket")
 	flag.Parse()
 
 	if os.Geteuid() == 0 {
@@ -88,7 +91,7 @@ func main() {
 		Addr: *address,
 		Handler: newHandler(sampler.Snapshot, func() ([]status.InstalledPackage, error) {
 			return status.ReadInstalledPackages(root)
-		}, storage.Read, *webRoot, authentication),
+		}, storage.Read, *webRoot, authentication, volumeagent.NewClient(*agentSocket)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

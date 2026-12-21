@@ -1,19 +1,20 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { HardDrive, RefreshCw, Plus } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { formatCapacity } from "./capacity";
 import { ko } from "./messages";
+import { VolumeCreation } from "./volume-jobs";
 
 export type StorageRole = "system" | "data" | "unknown";
 export type Partition = { device: string; sizeBytes: number | null; filesystem: string; mountPoints: string[] };
 export type Drive = {
-  device: string; majorMinor: string; model: string; serial: string; wwn: string; transport: string;
+  device: string; majorMinor: string; diskSequence: string; model: string; serial: string; wwn: string; transport: string;
   sizeBytes: number | null; role: StorageRole; readOnly: boolean; removable: boolean; inUse: boolean;
   partitionTable: string; filesystem: string; partitions: Partition[]; mountPoints: string[];
 };
-export type Volume = { device: string; filesystem: string; mountPoints: string[]; role: StorageRole; sizeBytes: number | null; usedBytes: number | null; availableBytes: number | null };
+export type Volume = { device: string; label: string; filesystem: string; mountPoints: string[]; role: StorageRole; sizeBytes: number | null; usedBytes: number | null; availableBytes: number | null };
 export type StorageArray = { device: string; level: string; sizeBytes: number | null; members: string[] };
 export type StorageInventory = { drives: Drive[]; volumes: Volume[]; arrays: StorageArray[]; systemIdentified: boolean };
 export type StorageView = { state: "pending" | "ready" | "unavailable"; inventory: StorageInventory | null; refresh: () => void };
@@ -46,7 +47,8 @@ export function useStorageInventory(page: string | null, onSessionExpired: () =>
     void load();
     return () => { stopped = true; controller.abort(); clearTimeout(timeout); };
   }, [page, attempt, onSessionExpired]);
-  return { state, inventory, refresh: () => setAttempt((value) => value + 1) };
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
+  return { state, inventory, refresh };
 }
 
 function RoleBadge({ role, volume = false }: { role: StorageRole; volume?: boolean }) {
@@ -98,7 +100,7 @@ function PartitionTable({ drives }: { drives: Drive[] }) {
 
 function VolumeTable({ volumes }: { volumes: Volume[] }) {
   return <StorageTable columns={[ko.volumeDevice, ko.volumeRole, ko.capacityGB, ko.usageGB, ko.filesystem, ko.mountPoint]} empty={ko.noVolumes} rows={volumes.map((volume) => ({ key: volume.device, cells: [
-    <strong>{volume.device}</strong>, <RoleBadge role={volume.role} volume />, gb(volume.sizeBytes),
+    <div className="storage-cell-stack"><strong>{volume.label || volume.device}</strong>{volume.label && <small>{volume.device}</small>}</div>, <RoleBadge role={volume.role} volume />, gb(volume.sizeBytes),
     <div className="storage-cell-stack"><strong>{gb(volume.usedBytes)}</strong>{volume.sizeBytes != null && volume.sizeBytes > 0 && volume.usedBytes != null && <div className="metric-track storage-usage" aria-label={`${ko.usageGB} ${gb(volume.usedBytes)}`}><span style={{ width: `${Math.min(100, Math.max(0, volume.usedBytes / volume.sizeBytes * 100))}%` }} /></div>}</div>,
     volume.filesystem || "—", <MountList mounts={volume.mountPoints} />,
   ] }))} />;
@@ -147,7 +149,7 @@ export function StoragePage({ page, storage }: { page: StoragePageName; storage:
         <StorageCard title={ko.drives}><DriveTable drives={inventory.drives} /><p className="empty-copy">{ko.diskManagementNote}</p></StorageCard>
         <StorageCard title={ko.partitions}><PartitionTable drives={inventory.drives} /></StorageCard>
       </>}
-      {inventory && page === "volumes" && <StorageCard title={ko.volumes}><VolumeTable volumes={inventory.volumes} /><div className="action-row"><Button disabled><Plus size={16} />{ko.createVolume}</Button><p className="empty-copy">{ko.volumeCreationPending}</p></div></StorageCard>}
+      {inventory && page === "volumes" && <StorageCard title={ko.volumes}><VolumeTable volumes={inventory.volumes} /><VolumeCreation storage={storage} /></StorageCard>}
       {inventory && page === "raid" && <StorageCard title={ko.raidArrays}><RaidTable arrays={inventory.arrays} /><div className="action-row"><Button disabled><Plus size={16} />{ko.createRaid}</Button><p className="empty-copy">{ko.raidCreationPending}</p></div></StorageCard>}
     </div>
   </>;

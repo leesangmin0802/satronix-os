@@ -18,7 +18,7 @@ if [ "${ID:-}" != debian ] || [ "${VERSION_ID:-}" != 13 ]; then
 fi
 
 source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ ! -x "$source_dir/satronix-api" ] || [ ! -f "$source_dir/web/index.html" ] || [ ! -f "$source_dir/satronix-api.service" ] || [ ! -f "$source_dir/architecture" ] || [ ! -f "$source_dir/LICENSE" ] || [ ! -f "$source_dir/licenses/backend-dependencies.txt" ]; then
+if [ ! -x "$source_dir/satronix-agent" ] || [ ! -f "$source_dir/satronix-agent.service" ] || [ ! -x "$source_dir/satronix-api" ] || [ ! -f "$source_dir/web/index.html" ] || [ ! -f "$source_dir/satronix-api.service" ] || [ ! -f "$source_dir/architecture" ] || [ ! -f "$source_dir/LICENSE" ] || [ ! -f "$source_dir/licenses/backend-dependencies.txt" ]; then
     echo "Incomplete SatronixOS test-server package." >&2
     exit 1
 fi
@@ -32,7 +32,7 @@ if [ "$(cat "$source_dir/architecture")" != "$host_arch" ]; then
     exit 1
 fi
 
-for tool in systemctl flock curl lsblk; do
+for tool in systemctl flock curl lsblk mkfs.btrfs blkid wipefs findmnt udevadm; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Missing dependency: $tool" >&2
         exit 1
@@ -64,12 +64,48 @@ elif [ -e "$current" ]; then
     exit 1
 fi
 
+# Managed mount paths must be real root-owned directories.
+for mount_dir in /srv /srv/satronix /srv/satronix/volumes; do
+    if [ -L "$mount_dir" ]; then
+        echo "Unsafe mount directory: $mount_dir" >&2
+        exit 1
+    fi
+    if [ ! -e "$mount_dir" ]; then
+        install -d -m 0755 "$mount_dir"
+    fi
+    if [ ! -d "$mount_dir" ] || [ "$(stat -c %u "$mount_dir")" != 0 ] || [ -n "$(find "$mount_dir" -maxdepth 0 -perm /022 -print)" ]; then
+        echo "Unsafe mount directory: $mount_dir" >&2
+        exit 1
+    fi
+done
+vendor=/usr/local/lib/systemd/system
+install -d -m 0755 "$vendor"
 release=$(mktemp -d "$base/release.XXXXXX")
 tmp_link="$base/.current.$$"
+unit_backup=$(mktemp -d "$base/.units.XXXXXX")
+units_changed=false
+for unit in satronix-api.service satronix-agent.service; do
+    if [ -f "$vendor/$unit" ]; then
+        cp -p "$vendor/$unit" "$unit_backup/$unit"
+    fi
+done
 cleanup() {
     rm -f -- "$tmp_link"
     if [ -z "$release" ]; then
+        rm -rf -- "$unit_backup"
         return
+    fi
+    if [ "$units_changed" = true ]; then
+        systemctl stop satronix-agent.service || true
+        systemctl disable satronix-agent.service || true
+        for unit in satronix-api.service satronix-agent.service; do
+            if [ -f "$unit_backup/$unit" ]; then
+                cp -p "$unit_backup/$unit" "$vendor/$unit"
+            else
+                rm -f -- "$vendor/$unit"
+            fi
+        done
+        systemctl daemon-reload || true
     fi
     # Roll back even if the installer is interrupted after switching the link.
     if [ "$(readlink "$current" 2>/dev/null || true)" = "$release" ]; then
@@ -77,6 +113,9 @@ cleanup() {
             if ! ln -s "$previous" "$tmp_link" || ! mv -Tf "$tmp_link" "$current"; then
                 echo "Rollback failed; the active release has been retained." >&2
                 return
+            fi
+            if [ -x "$previous/satronix-agent" ] && [ -f "$vendor/satronix-agent.service" ]; then
+                systemctl enable --now satronix-agent.service || true
             fi
             systemctl reset-failed satronix-api.service || true
             systemctl restart satronix-api.service || true
@@ -89,12 +128,16 @@ cleanup() {
         fi
     fi
     rm -f -- "$tmp_link"
-    rm -rf -- "$release"
+    if [ "$units_changed" = true ] && [ -n "$previous" ] && [ -x "$previous/satronix-agent" ] && [ -f "$vendor/satronix-agent.service" ]; then
+        systemctl enable --now satronix-agent.service || true
+    fi
+    rm -rf -- "$release" "$unit_backup"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 chmod 0755 "$release"
 install -m 0755 "$source_dir/satronix-api" "$release/satronix-api"
+install -m 0755 "$source_dir/satronix-agent" "$release/satronix-agent"
 install -d -m 0755 "$release/web"
 cp -R "$source_dir/web/." "$release/web/"
 chmod -R a+rX,go-w "$release/web"
@@ -103,17 +146,21 @@ install -d -m 0755 "$release/licenses"
 install -m 0644 "$source_dir/licenses/backend-dependencies.txt" "$release/licenses/backend-dependencies.txt"
 
 # Use a vendor unit so administrator overrides in /etc/systemd/system remain available.
-install -d -m 0755 /usr/local/lib/systemd/system
-install -m 0644 "$source_dir/satronix-api.service" /usr/local/lib/systemd/system/satronix-api.service
+units_changed=true
+if [ -f "$vendor/satronix-agent.service" ]; then
+    systemctl stop satronix-agent.service
+fi
+install -m 0644 "$source_dir/satronix-api.service" "$vendor/satronix-api.service"
+install -m 0644 "$source_dir/satronix-agent.service" "$vendor/satronix-agent.service"
 systemctl daemon-reload
 ln -s "$release" "$tmp_link"
 mv -Tf "$tmp_link" "$current"
 
 healthy=false
-if systemctl enable satronix-api.service && systemctl restart satronix-api.service; then
+if systemctl enable satronix-agent.service satronix-api.service && systemctl restart satronix-agent.service && systemctl restart satronix-api.service; then
     attempt=0
     while [ "$attempt" -lt 10 ]; do
-        if systemctl is-active --quiet satronix-api.service && curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null; then
+        if systemctl is-active --quiet satronix-agent.service && [ -S /run/satronix-agent/agent.sock ] && systemctl is-active --quiet satronix-api.service && curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null; then
             healthy=true
             break
         fi

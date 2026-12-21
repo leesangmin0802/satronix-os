@@ -1,6 +1,7 @@
 [Unit]
 Description=SatronixOS API and web interface
-After=network.target
+After=network.target satronix-agent.service
+Wants=satronix-agent.service
 
 [Service]
 Type=exec

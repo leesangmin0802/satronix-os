@@ -45,7 +45,9 @@ systemctl status satronix-api.service
 
 ### 저장소 조회
 
-Debian의 `util-linux` 패키지에 포함된 `lsblk`를 일반 권한 계정으로 실행하여 명시한 JSON 항목을 읽고, `/proc/self/mountinfo` 및 Btrfs sysfs 멤버 목록으로 시스템 디스크의 물리 디스크 의존 관계를 구분합니다. 시스템 디스크를 확실히 확인할 수 없는 경우 나머지 디스크의 용도를 확인 필요로 표시합니다. 이 단계는 읽기 전용으로, Btrfs 포맷과 RAID 생성은 각 후속 단계에서 별도의 권한 제한 에이전트 및 검증을 통해 개발합니다.
+Debian의 `util-linux` 패키지에 포함된 `lsblk`를 일반 권한 계정으로 실행하여 명시한 JSON 항목을 읽고, `/proc/self/mountinfo` 및 Btrfs sysfs 멤버 목록으로 시스템 디스크의 물리 디스크 의존 관계를 구분합니다. 시스템 디스크를 확실히 확인할 수 없는 경우 나머지 디스크의 용도를 확인 필요로 표시합니다. 단일 디스크 Btrfs 볼륨 생성은 `satronix-agent.service`에서 처리합니다. 시험 VM에 `btrfs-progs`와 `util-linux`, systemd 및 udev가 필요합니다. API 계정 전용 Unix 소켓과 Linux 피어 UID 검증으로 통신하며, API와 에이전트 양쪽에서 시스템 디스크, 마운트 및 디스크 식별 정보를 다시 확인합니다. 빈 데이터 디스크만 허용하며 기존 파티션, 파일 시스템 및 `wipefs` 시그니처가 있는 디스크는 거부합니다. 생성 대화 상자에서 볼륨 이름과 디스크 장치 경로를 입력하여 확인합니다.
+
+`POST /api/storage/volumes`는 비동기 작업을 생성합니다. `GET /api/storage/jobs`와 `GET /api/storage/jobs/{id}/events`를 사용하여 작업 상태를 조회하고 WebSocket으로 진행 단계를 확인할 수 있습니다. 작업 상태는 루트 전용 `/var/lib/satronix-agent/jobs`에 보존합니다. 작업 UUID를 Btrfs 파일 시스템 UUID로 사용하고 `/srv/satronix/volumes/<UUID>`(하이픈 제외)에 마운트합니다. UUID 기반 systemd 마운트 유닛으로 재부팅 후 자동 마운트합니다. 포맷 완료 후 마운트에 실패하면 기존 UUID를 검증한 후 마운트만 다시 시도할 수 있습니다. RAID 생성은 후속 단계에서 구현합니다.
 
 ### 관리자 인증
 
@@ -68,4 +70,4 @@ Debian의 `util-linux` 패키지에 포함된 `lsblk`를 일반 권한 계정으
 
 [Mosaic](https://cruip.com/demos/mosaic/)은 레이아웃 설계 참고용입니다. 해당 템플릿의 소스 코드와 디자인 자산은 프로젝트에 포함하지 않습니다.
 
-Go API의 관리자 인증에는 `golang.org/x/crypto`(BSD-3-Clause), SQLite 설정 저장에는 `modernc.org/sqlite`(BSD-3-Clause, SQLite는 퍼블릭 도메인)를 사용합니다. 컴파일되는 의존성의 MIT, BSD 및 관련 제3자 라이선스 고지는 [`deploy/licenses/backend-dependencies.txt`](../deploy/licenses/backend-dependencies.txt)에 포함하며, 배포 패키지에도 함께 제공합니다.
+볼륨 작업 WebSocket은 `github.com/coder/websocket`(MIT)을 사용합니다. Go API의 관리자 인증에는 `golang.org/x/crypto`(BSD-3-Clause), SQLite 설정 저장에는 `modernc.org/sqlite`(BSD-3-Clause, SQLite는 퍼블릭 도메인)를 사용합니다. 컴파일되는 의존성의 MIT, BSD 및 관련 제3자 라이선스 고지는 [`deploy/licenses/backend-dependencies.txt`](../deploy/licenses/backend-dependencies.txt)에 포함하며, 배포 패키지에도 함께 제공합니다.

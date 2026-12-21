@@ -33,6 +33,7 @@ type Inventory struct {
 type Drive struct {
 	Device         string      `json:"device"`
 	MajorMinor     string      `json:"majorMinor"`
+	DiskSequence   string      `json:"diskSequence"`
 	Model          string      `json:"model"`
 	Serial         string      `json:"serial"`
 	WWN            string      `json:"wwn"`
@@ -57,6 +58,7 @@ type Partition struct {
 
 type Volume struct {
 	Device         string   `json:"device"`
+	Label          string   `json:"label"`
 	Filesystem     string   `json:"filesystem"`
 	MountPoints    []string `json:"mountPoints"`
 	Role           Role     `json:"role"`
@@ -74,7 +76,7 @@ type Array struct {
 
 // Explicit columns keep JSON stable across util-linux releases. Properties are
 // read from udev rather than probing unmounted devices for filesystem signatures.
-var lsblkArgs = []string{"--bytes", "--json", "--tree", "--properties-by", "udev,none", "--output", "NAME,KNAME,TYPE,MAJ:MIN,SIZE,MODEL,SERIAL,WWN,TRAN,RM,RO,FSTYPE,UUID,MOUNTPOINTS,PKNAME,FSSIZE,FSUSED,FSAVAIL,PARTTYPE,PTTYPE"}
+var lsblkArgs = []string{"--bytes", "--json", "--tree", "--properties-by", "udev,none", "--output", "NAME,KNAME,TYPE,MAJ:MIN,SIZE,MODEL,SERIAL,WWN,TRAN,RM,RO,FSTYPE,LABEL,UUID,MOUNTPOINTS,PKNAME,FSSIZE,FSUSED,FSAVAIL,PARTTYPE,PTTYPE"}
 
 type runner func(context.Context, string, ...string) ([]byte, error)
 
@@ -122,6 +124,7 @@ type blockDevice struct {
 	Removable   bool          `json:"rm"`
 	ReadOnly    bool          `json:"ro"`
 	Filesystem  string        `json:"fstype"`
+	Label       string        `json:"label"`
 	UUID        string        `json:"uuid"`
 	MountPoints []string      `json:"mountpoints"`
 	Parent      string        `json:"pkname"`
@@ -151,6 +154,9 @@ func newGraph(devices []blockDevice) deviceGraph {
 			node.MountPoints = append(node.MountPoints, earlier.MountPoints...)
 			if node.Filesystem == "" {
 				node.Filesystem = earlier.Filesystem
+			}
+			if node.Label == "" {
+				node.Label = earlier.Label
 			}
 			if node.UUID == "" {
 				node.UUID = earlier.UUID
@@ -297,7 +303,8 @@ func (g deviceGraph) inventory(root fs.FS) Inventory {
 			role = Data
 		}
 		roles[name] = role
-		drive := Drive{Device: devicePath(name), MajorMinor: node.MajorMinor, Model: node.Model, Serial: node.Serial, WWN: node.WWN, Transport: node.Transport, SizeBytes: node.Size, Role: role, ReadOnly: node.ReadOnly, Removable: node.Removable, PartitionTable: node.PartTable, Filesystem: node.Filesystem, Partitions: []Partition{}, MountPoints: []string{}}
+		sequence, _ := fs.ReadFile(root, path.Join("sys/class/block", name, "diskseq"))
+		drive := Drive{Device: devicePath(name), MajorMinor: node.MajorMinor, DiskSequence: strings.TrimSpace(string(sequence)), Model: node.Model, Serial: node.Serial, WWN: node.WWN, Transport: node.Transport, SizeBytes: node.Size, Role: role, ReadOnly: node.ReadOnly, Removable: node.Removable, PartitionTable: node.PartTable, Filesystem: node.Filesystem, Partitions: []Partition{}, MountPoints: []string{}}
 		for _, child := range g.descendants(name) {
 			child.MountPoints = namedMounts(append(append([]string{}, child.MountPoints...), btrfsMounts[child.KName]...))
 			drive.MountPoints = append(drive.MountPoints, child.MountPoints...)
@@ -352,7 +359,7 @@ func (g deviceGraph) inventory(root fs.FS) Inventory {
 				if node.Filesystem == "btrfs" && node.UUID != "" {
 					key = "btrfs:" + node.UUID
 				}
-				volume := Volume{Device: devicePath(name), Filesystem: node.Filesystem, MountPoints: mounts, Role: role, SizeBytes: node.FSSize, UsedBytes: node.FSUsed, AvailableBytes: node.FSAvailable}
+				volume := Volume{Device: devicePath(name), Label: node.Label, Filesystem: node.Filesystem, MountPoints: mounts, Role: role, SizeBytes: node.FSSize, UsedBytes: node.FSUsed, AvailableBytes: node.FSAvailable}
 				if previous, ok := volumes[key]; ok {
 					volume.MountPoints = namedMounts(append(volume.MountPoints, previous.MountPoints...))
 					if previous.Device < volume.Device {

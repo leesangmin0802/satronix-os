@@ -55,10 +55,10 @@ const storage = {
   state: "ready", refresh: () => {}, inventory: {
     systemIdentified: true,
     drives: [
-      {device: "/dev/vda", majorMinor: "254:0", model: "System Fixture", serial: "fixture-system", wwn: "", transport: "virtio", sizeBytes: 32_000_000_000, role: "system", readOnly: false, removable: false, inUse: true, partitionTable: "gpt", filesystem: "", mountPoints: ["/"], partitions: [{device: "/dev/vda1", sizeBytes: 31_000_000_000, filesystem: "ext4", mountPoints: ["/"]}]},
-      {device: "/dev/vdb", majorMinor: "254:16", model: "Data Fixture", serial: "fixture-data", wwn: "", transport: "virtio", sizeBytes: 20_000_000_000, role: "data", readOnly: false, removable: false, inUse: false, partitionTable: "", filesystem: "", mountPoints: [], partitions: []},
+      {device: "/dev/vda", diskSequence: "1", majorMinor: "254:0", model: "System Fixture", serial: "fixture-system", wwn: "", transport: "virtio", sizeBytes: 32_000_000_000, role: "system", readOnly: false, removable: false, inUse: true, partitionTable: "gpt", filesystem: "", mountPoints: ["/"], partitions: [{device: "/dev/vda1", sizeBytes: 31_000_000_000, filesystem: "ext4", mountPoints: ["/"]}]},
+      {device: "/dev/vdb", diskSequence: "2", majorMinor: "254:16", model: "Data Fixture", serial: "fixture-data", wwn: "", transport: "virtio", sizeBytes: 20_000_000_000, role: "data", readOnly: false, removable: false, inUse: false, partitionTable: "", filesystem: "", mountPoints: [], partitions: []},
     ],
-    volumes: [{device: "/dev/vda1", filesystem: "ext4", mountPoints: ["/"], role: "system", sizeBytes: 31_000_000_000, usedBytes: 1_200_000_000, availableBytes: 28_000_000_000}],
+    volumes: [{device: "/dev/vda1", label: "", filesystem: "ext4", mountPoints: ["/"], role: "system", sizeBytes: 31_000_000_000, usedBytes: 1_200_000_000, availableBytes: 28_000_000_000}],
     arrays: [],
   },
 };

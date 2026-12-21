@@ -1,0 +1,94 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"flag"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"os/user"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
+	"golang.org/x/sys/unix"
+)
+
+type peerListener struct {
+	*net.UnixListener
+	uid uint32
+}
+
+func (listener peerListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			return nil, err
+		}
+		raw, err := conn.SyscallConn()
+		if err == nil {
+			var allowed bool
+			err = raw.Control(func(fd uintptr) {
+				peer, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+				allowed = err == nil && peer.Uid == listener.uid
+			})
+			if err == nil && allowed {
+				return conn, nil
+			}
+		}
+		conn.Close()
+	}
+}
+
+func main() {
+	socket := flag.String("socket", volumeagent.SocketPath, "Private Unix socket")
+	defaultState := os.Getenv("STATE_DIRECTORY")
+	if defaultState == "" {
+		defaultState = "/var/lib/satronix-agent"
+	}
+	state := flag.String("state-dir", defaultState, "Private job state directory")
+	flag.Parse()
+	if os.Geteuid() != 0 {
+		log.Fatal("satronix-agent requires root on Linux")
+	}
+	account, err := user.Lookup("satronix-api")
+	if err != nil {
+		log.Fatal(err)
+	}
+	uid, err := strconv.ParseUint(account.Uid, 10, 32)
+	if err != nil || uid == 0 {
+		log.Fatal("invalid API account")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer cancel()
+	manager, err := volumeagent.NewManager(ctx, *state, volumeagent.LinuxBackend{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: *socket, Net: "unix"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.Chmod(*socket, 0660); err != nil {
+		log.Fatal(err)
+	}
+	server := &http.Server{Handler: volumeagent.Handler(manager), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
+	go func() {
+		<-ctx.Done()
+		shutdown, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		_ = server.Shutdown(shutdown)
+	}()
+	log.Print("satronix-agent listening on private Unix socket")
+	if err := server.Serve(peerListener{UnixListener: listener, uid: uint32(uid)}); err != nil && err != http.ErrServerClosed {
+		log.Print(err)
+		cancel()
+	}
+	manager.Wait()
+}

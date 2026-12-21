@@ -1,0 +1,26 @@
+[Unit]
+Description=SatronixOS restricted storage agent
+After=local-fs.target
+Before=satronix-api.service
+
+[Service]
+Type=exec
+User=root
+Group=satronix-api
+RuntimeDirectory=satronix-agent
+RuntimeDirectoryMode=0750
+StateDirectory=satronix-agent
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/satronix-os/current/satronix-agent
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/systemd/system /srv/satronix/volumes
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

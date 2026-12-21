@@ -66,7 +66,7 @@ func setCookie(w http.ResponseWriter, r *http.Request, value string) {
 
 // Require JSON and a custom request header. Normal cross-origin HTML forms
 // cannot send either; CrossOriginProtection also checks browser origin metadata.
-func readRequest(w http.ResponseWriter, r *http.Request, destination any) bool {
+func ReadJSONRequest(w http.ResponseWriter, r *http.Request, destination any) bool {
 	if r.Header.Get("X-Satronix-Request") != "1" {
 		respondError(w, http.StatusForbidden, "cross_origin_request")
 		return false
@@ -90,6 +90,10 @@ func readRequest(w http.ResponseWriter, r *http.Request, destination any) bool {
 	return true
 }
 
+func (s *Service) SessionForRequest(r *http.Request) SessionInfo {
+	return s.Session(token(r))
+}
+
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/session", func(w http.ResponseWriter, r *http.Request) { respond(w, http.StatusOK, s.Session(token(r))) })
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +101,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 			Username string `json:"username"`
 			Password string `json:"password"`
 		}
-		if !readRequest(w, r, &request) {
+		if !ReadJSONRequest(w, r, &request) {
 			return
 		}
 		state, value, err := s.Login(request.Username, request.Password, token(r))
@@ -112,7 +116,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/password", passwordHandler(s.ChangePassword))
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		var request struct{}
-		if !readRequest(w, r, &request) {
+		if !ReadJSONRequest(w, r, &request) {
 			return
 		}
 		s.Logout(token(r))
@@ -127,7 +131,7 @@ func passwordHandler(change func(string, string, string) (SessionInfo, string, e
 			CurrentPassword string `json:"currentPassword"`
 			NewPassword     string `json:"newPassword"`
 		}
-		if !readRequest(w, r, &request) {
+		if !ReadJSONRequest(w, r, &request) {
 			return
 		}
 		state, value, err := change(token(r), request.CurrentPassword, request.NewPassword)

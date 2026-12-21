@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import { brandLogoUrl } from "./brand";
 import { capacityUnits, formatCapacity, loadCapacityUnit, saveCapacityUnit, type CapacityUnit } from "./capacity";
 import { ko } from "./messages";
@@ -65,57 +64,44 @@ function isNarrowViewport(): boolean {
   return window.matchMedia(narrowQuery).matches;
 }
 
-function Brand() {
-  return (
-    <div className="brand">
-      <img className="brand-image" src={brandLogoUrl} alt={ko.product} />
-    </div>
-  );
-}
-
-type SidebarTooltip = { label: string; left: number; top: number };
-
-function Sidebar({ page, expanded, narrow, menuButton, onToggle, onNavigate }: {
+function Sidebar({ page, expanded, brandButton, onToggle, onHoverChange, onNavigate }: {
   page: Page;
   expanded: boolean;
-  narrow: boolean;
-  menuButton: RefObject<HTMLButtonElement | null>;
+  brandButton: RefObject<HTMLButtonElement | null>;
   onToggle: () => void;
+  onHoverChange: (inside: boolean) => void;
   onNavigate: () => void;
 }) {
-  const [tooltip, setTooltip] = useState<SidebarTooltip | null>(null);
   const activePage = page === "display-settings" ? "system-info" : page;
-
-  useEffect(() => {
-    setTooltip(null);
-  }, [narrow, expanded]);
-
-  function showTooltip(element: HTMLElement, label: string) {
-    if (expanded) return;
-    const bounds = element.getBoundingClientRect();
-    setTooltip({ label, left: bounds.right + 10, top: bounds.top + bounds.height / 2 });
-  }
 
   return (
     <aside
       id="sidebar"
       className={`sidebar${expanded ? "" : " compact"}`}
       aria-label={ko.navigation}
+      onPointerEnter={(event) => { if (event.pointerType === "mouse") onHoverChange(true); }}
+      onPointerLeave={(event) => { if (event.pointerType === "mouse") onHoverChange(false); }}
     >
-      <div className="sidebar-brand"><Brand /></div>
-      <nav className="sidebar-navigation" aria-label={ko.navigation} onScroll={() => setTooltip(null)}>
+      <div className="sidebar-brand">
+        <button
+          type="button"
+          className="brand"
+          ref={brandButton}
+          onClick={onToggle}
+          aria-controls="sidebar"
+          aria-expanded={expanded}
+          aria-label={expanded ? ko.closeSidebar : ko.openSidebar}
+        >
+          <img className="brand-image" src={brandLogoUrl} alt={ko.product} />
+        </button>
+      </div>
+      <nav className="sidebar-navigation" aria-label={ko.navigation}>
         {menuGroups.map((group) => (
           <div className="menu-group" key={group.label}>
             <p className="menu-group-label">{group.label}</p>
             <ul className="menu-list">
               {group.items.map((item) => (
-                <li
-                  key={item.label}
-                  onMouseEnter={(event) => showTooltip(event.currentTarget, item.label)}
-                  onMouseLeave={() => setTooltip(null)}
-                  onFocus={(event) => showTooltip(event.currentTarget, item.label)}
-                  onBlur={() => setTooltip(null)}
-                >
+                <li key={item.label}>
                   {item.page ? (
                     <a
                       className="nav-item"
@@ -127,7 +113,7 @@ function Sidebar({ page, expanded, narrow, menuButton, onToggle, onNavigate }: {
                       <span className="nav-label">{item.label}</span>
                     </a>
                   ) : (
-                    <span className="nav-item unavailable" aria-disabled="true" title={expanded ? ko.pendingFeature : undefined}>
+                    <span className="nav-item unavailable" aria-disabled="true">
                       <span className="nav-icon" aria-hidden="true">{item.icon}</span>
                       <span className="nav-label">{item.label}</span>
                     </span>
@@ -138,25 +124,6 @@ function Sidebar({ page, expanded, narrow, menuButton, onToggle, onNavigate }: {
           </div>
         ))}
       </nav>
-      <div className="sidebar-footer">
-        <button
-          type="button"
-          className="menu-toggle"
-          ref={menuButton}
-          onClick={onToggle}
-          aria-controls="sidebar"
-          aria-expanded={expanded}
-          aria-label={expanded ? ko.closeSidebar : ko.openSidebar}
-        >
-          <span className="menu-toggle-icon" aria-hidden="true"><span /><span /><span /></span>
-        </button>
-      </div>
-      {!expanded && tooltip && createPortal(
-        <span className="sidebar-tooltip" aria-hidden="true" style={{ left: tooltip.left, top: tooltip.top }}>
-          {tooltip.label}
-        </span>,
-        document.body,
-      )}
     </aside>
   );
 }
@@ -232,6 +199,10 @@ export function Dashboard({ insecure, capacityUnit, memoryBytes = null, storageB
           </ul>
         </section>
       </div>
+      <section className="panel notifications" aria-labelledby="notifications-heading">
+        <div className="panel-heading"><h2 id="notifications-heading">{ko.notifications}</h2></div>
+        <p className="notifications-empty">{ko.notificationsPending}</p>
+      </section>
     </>
   );
 }
@@ -303,30 +274,35 @@ export function SystemSettings({ page, capacityUnit, onCapacityUnitChange }: {
 export function App() {
   const page = useSyncExternalStore<Page>(subscribeToRoute, currentPage, () => "dashboard");
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, () => false);
-  const [desktopExpanded, setDesktopExpanded] = useState(true);
-  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [pointerInside, setPointerInside] = useState(false);
+  const [manualExpanded, setManualExpanded] = useState(false);
   const [capacityUnit, setCapacityUnit] = useState(loadCapacityUnit);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const sidebarExpanded = narrow ? mobileExpanded : desktopExpanded;
+  const brandButton = useRef<HTMLButtonElement>(null);
+  const sidebarExpanded = pointerInside || manualExpanded;
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
 
-  function closeMobileSidebar() {
-    setMobileExpanded(false);
-    window.requestAnimationFrame(() => menuButton.current?.focus());
+  function closeSidebar() {
+    setPointerInside(false);
+    setManualExpanded(false);
+    window.requestAnimationFrame(() => brandButton.current?.focus({ preventScroll: true }));
   }
 
   useEffect(() => {
-    if (!narrow || !mobileExpanded) return;
+    if (!sidebarExpanded) return;
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") closeMobileSidebar();
+      if (event.key === "Escape") closeSidebar();
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [narrow, mobileExpanded]);
+  }, [sidebarExpanded]);
+
+  function changeHover(inside: boolean) {
+    setPointerInside(inside);
+    if (!inside) setManualExpanded(false);
+  }
 
   function toggleSidebar() {
-    if (narrow) setMobileExpanded((expanded) => !expanded);
-    else setDesktopExpanded((expanded) => !expanded);
+    if (!pointerInside) setManualExpanded((expanded) => !expanded);
   }
 
   function changeCapacityUnit(unit: CapacityUnit) {
@@ -336,19 +312,19 @@ export function App() {
 
   return (
     <div className={`layout${sidebarExpanded ? " sidebar-expanded" : ""}`}>
-      {narrow && sidebarExpanded && (
-        <button className="sidebar-backdrop" tabIndex={-1} aria-label={ko.closeSidebar} onClick={closeMobileSidebar} />
+      {narrow && (
+        <button className="sidebar-backdrop" tabIndex={-1} aria-label={ko.closeSidebar} aria-hidden={!sidebarExpanded} onClick={closeSidebar} />
       )}
       <Sidebar
         page={page}
         expanded={sidebarExpanded}
-        narrow={narrow}
-        menuButton={menuButton}
+        brandButton={brandButton}
         onToggle={toggleSidebar}
-        onNavigate={() => { if (narrow && mobileExpanded) closeMobileSidebar(); }}
+        onHoverChange={changeHover}
+        onNavigate={() => { if (narrow && manualExpanded && !pointerInside) closeSidebar(); }}
       />
       <main className="workspace" inert={narrow && sidebarExpanded}>
-        <div className="content">
+        <div className="content" key={page}>
           {page === "dashboard" ? (
             <Dashboard insecure={insecure} capacityUnit={capacityUnit} />
           ) : (

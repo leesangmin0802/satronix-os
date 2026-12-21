@@ -18,16 +18,17 @@ after(async () => {
   await server?.close();
 });
 
-test("the dashboard includes the sidebar toggle and system settings entry", () => {
+test("the dashboard initially has an icon sidebar with a touch and keyboard logo control", () => {
   const markup = renderToStaticMarkup(createElement(components.App));
   const sidebar = markup.match(/<aside[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
-  assert.match(sidebar, /<\/nav><div class="sidebar-footer"><button[^>]*class="menu-toggle"/);
-  assert.match(sidebar, /class="sidebar-brand"[\s\S]*?<img[^>]*class="brand-image"/);
+  assert.match(sidebar, /class="sidebar compact"/);
+  assert.match(sidebar, /class="sidebar-brand"[\s\S]*?<button[^>]*class="brand"[\s\S]*?<img[^>]*class="brand-image"/);
+  assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=/);
   assert.doesNotMatch(sidebar, /brand-wordmark|SERVER OS|moa\./);
   assert.doesNotMatch(markup, /class="topbar"/);
   assert.match(markup, /aria-controls="sidebar"/);
-  assert.match(markup, /aria-expanded="true"/);
-  assert.match(markup, /사이드바 최소화/);
+  assert.match(markup, /aria-expanded="false"/);
+  assert.match(markup, /사이드바 펼치기/);
   assert.match(markup, /href="#\/settings\/system-info"/);
   assert.match(markup, /대시보드/);
   assert.doesNotMatch(markup, /class="breadcrumbs"/);
@@ -39,6 +40,8 @@ test("the dashboard shows pending data and the HTTP warning only on HTTP", () =>
   const https = renderToStaticMarkup(createElement(components.Dashboard, { insecure: false, capacityUnit: "GB" }));
   assert.match(http, /조회 대기/);
   assert.match(http, /HTTP 연결/);
+  assert.match(http, /<h2 id="notifications-heading">알림<\/h2>/);
+  assert.match(http, /서버 연결 후 시스템 알림이 표시됩니다/);
   assert.doesNotMatch(https, /HTTP 연결/);
 });
 

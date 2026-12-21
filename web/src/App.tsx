@@ -312,7 +312,6 @@ export function App() {
   const [capacityUnit, setCapacityUnit] = useState(loadCapacityUnit);
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebarExpanded = narrow ? mobileExpanded : desktopExpanded;
-  const pageTitle = page === "dashboard" ? ko.dashboard : ko.settings;
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
 
   function closeMobileSidebar() {
@@ -364,7 +363,6 @@ export function App() {
           >
             <span className="menu-toggle-icon" aria-hidden="true"><span /><span /><span /></span>
           </button>
-          <div className="breadcrumbs"><span>{ko.product}</span><span aria-hidden="true">/</span><strong>{pageTitle}</strong></div>
         </header>
         <div className="content">
           {page === "dashboard" ? (

@@ -143,9 +143,6 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
 .menu-toggle:hover { background: #f1f1f1; }
 .menu-toggle-icon { display: grid; gap: 3px; width: 15px; }
 .menu-toggle-icon span { display: block; height: 1.5px; background: #262626; border-radius: 1px; }
-.breadcrumbs { display: flex; align-items: center; gap: 10px; color: #727272; font-size: 13px; min-width: 0; }
-.breadcrumbs span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.breadcrumbs strong { color: #242424; font-weight: 650; white-space: nowrap; }
 .content { padding: 29px 36px 40px; max-width: 1460px; margin: auto; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 20px; }
 .page-heading h1 { font-size: 30px; font-weight: 730; letter-spacing: -0.052em; margin: 0 0 6px; }
@@ -304,7 +301,6 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
 @media (max-width: 400px) {
   .page-heading { align-items: flex-start; flex-wrap: wrap; }
   .notice { flex-direction: column; gap: 5px; }
-  .breadcrumbs { gap: 7px; font-size: 12px; }
 }
 
 @media (max-width: 340px) {

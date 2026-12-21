@@ -25,6 +25,7 @@ test("the dashboard includes the sidebar toggle and system settings entry", () =
   assert.match(markup, /사이드바 최소화/);
   assert.match(markup, /href="#\/settings\/system-info"/);
   assert.match(markup, /대시보드/);
+  assert.doesNotMatch(markup, /class="breadcrumbs"/);
   assert.doesNotMatch(markup, /Debian 13/);
 });
 

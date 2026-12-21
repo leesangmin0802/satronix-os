@@ -31,6 +31,10 @@ npm --prefix web run preview -- --host 127.0.0.1
 
 브라우저에서 `http://127.0.0.1:4173`에 접속하세요. 이 단계의 UI는 서버 상태를 조회하기 전의 기본 화면입니다.
 
+### 화면 설정
+
+시스템 설정의 표시 설정에서 대시보드 메모리와 저장 공간의 단위를 MB, GB, TB로 선택합니다. 단위는 1,000배씩 환산되며 브라우저에 저장됩니다. 사이드바는 메뉴 버튼으로 전체 메뉴와 아이콘 메뉴를 전환할 수 있습니다.
+
 ### 로고 교체
 
 최종 로고 이미지를 `web/public/brand/`에 추가한 뒤 `web/src/brand.ts`의 `brandLogoUrl`에 URL을 지정합니다. 예를 들어 `web/public/brand/moa-logo.png`를 추가했다면 `"/brand/moa-logo.png"`로 설정합니다.

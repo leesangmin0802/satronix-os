@@ -6,10 +6,12 @@ import { createServer } from "vite";
 
 let server;
 let components;
+let capacity;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
   components = await server.ssrLoadModule("/src/App.tsx");
+  capacity = await server.ssrLoadModule("/src/capacity.ts");
 });
 
 after(async () => {
@@ -20,22 +22,52 @@ test("the dashboard includes the sidebar toggle and system settings entry", () =
   const markup = renderToStaticMarkup(createElement(components.App));
   assert.match(markup, /aria-controls="sidebar"/);
   assert.match(markup, /aria-expanded="true"/);
+  assert.match(markup, /사이드바 최소화/);
   assert.match(markup, /href="#\/settings\/system-info"/);
   assert.match(markup, /대시보드/);
   assert.doesNotMatch(markup, /Debian 13/);
 });
 
 test("the dashboard shows pending data and the HTTP warning only on HTTP", () => {
-  const http = renderToStaticMarkup(createElement(components.Dashboard, { insecure: true }));
-  const https = renderToStaticMarkup(createElement(components.Dashboard, { insecure: false }));
+  const http = renderToStaticMarkup(createElement(components.Dashboard, { insecure: true, capacityUnit: "GB" }));
+  const https = renderToStaticMarkup(createElement(components.Dashboard, { insecure: false, capacityUnit: "GB" }));
   assert.match(http, /조회 대기/);
   assert.match(http, /HTTP 연결/);
   assert.doesNotMatch(https, /HTTP 연결/);
 });
 
 test("the system information tab contains connection and platform details", () => {
-  const markup = renderToStaticMarkup(createElement(components.SystemSettings));
-  for (const value of ["시스템 정보", "연결 상태", "운영 체제", "아키텍처", "Debian 13", "amd64", "arm64"]) {
+  const markup = renderToStaticMarkup(createElement(components.SystemSettings, {
+    page: "system-info", capacityUnit: "GB", onCapacityUnitChange: () => {},
+  }));
+  for (const value of ["시스템 정보", "표시 설정", "연결 상태", "운영 체제", "아키텍처", "Debian 13", "amd64", "arm64"]) {
     assert.ok(markup.includes(value), `Missing ${value}`);
   }
+});
+
+test("the display settings offer three capacity units with the chosen unit selected", () => {
+  const markup = renderToStaticMarkup(createElement(components.SystemSettings, {
+    page: "display-settings", capacityUnit: "TB", onCapacityUnitChange: () => {},
+  }));
+  assert.match(markup, /용량 단위/);
+  assert.match(markup, /value="MB"/);
+  assert.match(markup, /value="GB"/);
+  assert.match(markup, /checked="" value="TB"|value="TB" checked=""/);
+});
+
+test("capacity conversion preserves small values across all three units", () => {
+  assert.equal(capacity.formatCapacity(4_800_000_000, "MB"), "4,800");
+  assert.equal(capacity.formatCapacity(4_800_000_000, "GB"), "4.8");
+  assert.equal(capacity.formatCapacity(4_800_000_000, "TB"), "0.0048");
+  assert.equal(capacity.formatCapacity(0, "TB"), "0");
+  assert.equal(capacity.formatCapacity(null, "GB"), "—");
+});
+
+test("the dashboard converts memory and storage without changing network units", () => {
+  const markup = renderToStaticMarkup(createElement(components.Dashboard, {
+    insecure: false, capacityUnit: "MB", memoryBytes: 4_800_000_000, storageBytes: 20_000_000_000,
+  }));
+  assert.match(markup, /4,800 <span>MB<\/span>/);
+  assert.match(markup, /20,000 <span>MB<\/span>/);
+  assert.equal((markup.match(/<span>KB\/s<\/span>/g) ?? []).length, 2);
 });

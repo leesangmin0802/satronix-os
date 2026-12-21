@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { brandLogoUrl } from "./brand";
+import { capacityUnits, formatCapacity, loadCapacityUnit, saveCapacityUnit, type CapacityUnit } from "./capacity";
 import { ko } from "./messages";
 
-type Page = "dashboard" | "system-info";
+type Page = "dashboard" | "system-info" | "display-settings";
+type SettingsPage = Exclude<Page, "dashboard">;
 
 type MenuItem = {
   label: string;
@@ -13,6 +16,7 @@ type MenuItem = {
 const routes: Record<Page, string> = {
   dashboard: "#/dashboard",
   "system-info": "#/settings/system-info",
+  "display-settings": "#/settings/display",
 };
 
 const menuGroups: { label: string; items: MenuItem[] }[] = [
@@ -45,7 +49,10 @@ function subscribeToRoute(callback: () => void) {
 }
 
 function currentPage(): Page {
-  return window.location.hash === routes["system-info"] ? "system-info" : "dashboard";
+  const hash = window.location.hash;
+  if (hash === routes["display-settings"]) return "display-settings";
+  if (hash === routes["system-info"]) return "system-info";
+  return "dashboard";
 }
 
 function subscribeToViewport(callback: () => void) {
@@ -76,23 +83,40 @@ function Brand() {
   );
 }
 
-function Sidebar({ page, open, narrow, onNavigate, onClose }: {
+type SidebarTooltip = { label: string; left: number; top: number };
+
+function Sidebar({ page, expanded, narrow, onNavigate, onClose }: {
   page: Page;
-  open: boolean;
+  expanded: boolean;
   narrow: boolean;
   onNavigate: () => void;
   onClose: () => void;
 }) {
   const closeButton = useRef<HTMLButtonElement>(null);
+  const [tooltip, setTooltip] = useState<SidebarTooltip | null>(null);
+  const activePage = page === "display-settings" ? "system-info" : page;
+
   useEffect(() => {
-    if (narrow && open) closeButton.current?.focus();
-  }, [narrow, open]);
+    if (narrow && expanded) closeButton.current?.focus();
+    setTooltip(null);
+  }, [narrow, expanded]);
+
+  function showTooltip(element: HTMLElement, label: string) {
+    if (expanded) return;
+    const bounds = element.getBoundingClientRect();
+    setTooltip({ label, left: bounds.right + 10, top: bounds.top + bounds.height / 2 });
+  }
 
   return (
-    <aside id="sidebar" className="sidebar" hidden={!open} aria-label={ko.navigation}>
+    <aside
+      id="sidebar"
+      className={`sidebar${expanded ? "" : " compact"}`}
+      aria-label={ko.navigation}
+      onScroll={() => setTooltip(null)}
+    >
       <div className="sidebar-header">
         <Brand />
-        {narrow && (
+        {narrow && expanded && (
           <button className="sidebar-close" ref={closeButton} onClick={onClose} aria-label={ko.closeSidebar}>×</button>
         )}
       </div>
@@ -102,21 +126,27 @@ function Sidebar({ page, open, narrow, onNavigate, onClose }: {
             <p className="menu-group-label">{group.label}</p>
             <ul className="menu-list">
               {group.items.map((item) => (
-                <li key={item.label}>
+                <li
+                  key={item.label}
+                  onMouseEnter={(event) => showTooltip(event.currentTarget, item.label)}
+                  onMouseLeave={() => setTooltip(null)}
+                  onFocus={(event) => showTooltip(event.currentTarget, item.label)}
+                  onBlur={() => setTooltip(null)}
+                >
                   {item.page ? (
                     <a
                       className="nav-item"
                       href={routes[item.page]}
-                      aria-current={page === item.page ? "page" : undefined}
+                      aria-current={activePage === item.page ? "page" : undefined}
                       onClick={onNavigate}
                     >
                       <span className="nav-icon" aria-hidden="true">{item.icon}</span>
-                      {item.label}
+                      <span className="nav-label">{item.label}</span>
                     </a>
                   ) : (
-                    <span className="nav-item unavailable" aria-disabled="true" title={ko.pendingFeature}>
+                    <span className="nav-item unavailable" aria-disabled="true" title={expanded ? ko.pendingFeature : undefined}>
                       <span className="nav-icon" aria-hidden="true">{item.icon}</span>
-                      {item.label}
+                      <span className="nav-label">{item.label}</span>
                     </span>
                   )}
                 </li>
@@ -125,22 +155,34 @@ function Sidebar({ page, open, narrow, onNavigate, onClose }: {
           </div>
         ))}
       </nav>
+      {!expanded && tooltip && createPortal(
+        <span className="sidebar-tooltip" aria-hidden="true" style={{ left: tooltip.left, top: tooltip.top }}>
+          {tooltip.label}
+        </span>,
+        document.body,
+      )}
     </aside>
   );
 }
 
-function Metric({ label, unit }: { label: string; unit: string }) {
+function Metric({ label, unit, value = "—" }: { label: string; unit: string; value?: string }) {
   return (
     <article className="metric">
       <h3>{label}</h3>
-      <div className="metric-value">— <span>{unit}</span></div>
+      <div className="metric-value">{value} <span>{unit}</span></div>
       <div className="metric-track" aria-hidden="true" />
-      <p className="metric-detail">{ko.pending}</p>
+      {value === "—" && <p className="metric-detail">{ko.pending}</p>}
     </article>
   );
 }
 
-export function Dashboard({ insecure }: { insecure: boolean }) {
+export function Dashboard({ insecure, capacityUnit, memoryBytes = null, storageBytes = null }: {
+  insecure: boolean;
+  capacityUnit: CapacityUnit;
+  memoryBytes?: number | null;
+  storageBytes?: number | null;
+}) {
+  const storageValue = formatCapacity(storageBytes, capacityUnit);
   const services = [
     { name: ko.smb, icon: "▤" },
     { name: ko.docker, icon: "▧" },
@@ -165,7 +207,7 @@ export function Dashboard({ insecure }: { insecure: boolean }) {
       )}
       <section className="metrics" aria-label={ko.resources}>
         <Metric label={ko.cpu} unit="%" />
-        <Metric label={ko.memory} unit="GB" />
+        <Metric label={ko.memory} unit={capacityUnit} value={formatCapacity(memoryBytes, capacityUnit)} />
         <Metric label={ko.networkRx} unit="KB/s" />
         <Metric label={ko.networkTx} unit="KB/s" />
       </section>
@@ -176,8 +218,8 @@ export function Dashboard({ insecure }: { insecure: boolean }) {
             <div className="storage-ring" aria-hidden="true"><span>—</span></div>
             <div>
               <p className="storage-label">{ko.storageSpace}</p>
-              <div className="storage-value">— <span>GB</span></div>
-              <p className="storage-detail">{ko.pending}</p>
+              <div className="storage-value">{storageValue} <span>{capacityUnit}</span></div>
+              {storageValue === "—" && <p className="storage-detail">{ko.pending}</p>}
             </div>
           </div>
           <p className="empty-message">{ko.diskPending}</p>
@@ -198,7 +240,7 @@ export function Dashboard({ insecure }: { insecure: boolean }) {
   );
 }
 
-export function SystemSettings() {
+function SystemInformation() {
   const information = [
     { label: ko.connection, value: ko.pending },
     { label: ko.hostname, value: ko.pending },
@@ -210,25 +252,54 @@ export function SystemSettings() {
   ];
 
   return (
+    <section className="panel system-panel" aria-labelledby="system-info-heading">
+      <div className="panel-heading"><h2 id="system-info-heading">{ko.systemInfo}</h2></div>
+      <p className="system-note">{ko.systemInfoDescription}</p>
+      <dl className="system-information">
+        {information.map(({ label, value }) => (
+          <div className="info-row" key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+export function SystemSettings({ page, capacityUnit, onCapacityUnitChange }: {
+  page: SettingsPage;
+  capacityUnit: CapacityUnit;
+  onCapacityUnitChange: (unit: CapacityUnit) => void;
+}) {
+  return (
     <>
       <div className="page-heading">
         <div><h1>{ko.settings}</h1><p>{ko.settingsDescription}</p></div>
       </div>
       <nav className="settings-tabs" aria-label={ko.settings}>
-        <a href={routes["system-info"]} aria-current="page">{ko.systemInfo}</a>
+        <a href={routes["system-info"]} aria-current={page === "system-info" ? "page" : undefined}>{ko.systemInfo}</a>
+        <a href={routes["display-settings"]} aria-current={page === "display-settings" ? "page" : undefined}>{ko.displaySettings}</a>
       </nav>
-      <section className="panel system-panel" aria-labelledby="system-info-heading">
-        <div className="panel-heading"><h2 id="system-info-heading">{ko.systemInfo}</h2></div>
-        <p className="system-note">{ko.systemInfoDescription}</p>
-        <dl className="system-information">
-          {information.map(({ label, value }) => (
-            <div className="info-row" key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
+      {page === "system-info" ? (
+        <SystemInformation />
+      ) : (
+        <section className="panel system-panel" aria-labelledby="display-settings-heading">
+          <div className="panel-heading"><h2 id="display-settings-heading">{ko.displaySettings}</h2></div>
+          <fieldset className="unit-setting" aria-describedby="capacity-unit-description">
+            <legend>{ko.capacityUnit}</legend>
+            <p className="system-note" id="capacity-unit-description">{ko.capacityUnitDescription}</p>
+            <div className="unit-options">
+              {capacityUnits.map((unit) => (
+                <label className="unit-option" key={unit}>
+                  <input type="radio" name="capacity-unit" value={unit} checked={capacityUnit === unit} onChange={() => onCapacityUnitChange(unit)} />
+                  <span>{unit}</span>
+                </label>
+              ))}
             </div>
-          ))}
-        </dl>
-      </section>
+          </fieldset>
+        </section>
+      )}
     </>
   );
 }
@@ -236,45 +307,51 @@ export function SystemSettings() {
 export function App() {
   const page = useSyncExternalStore<Page>(subscribeToRoute, currentPage, () => "dashboard");
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, () => false);
-  const [desktopOpen, setDesktopOpen] = useState(true);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopExpanded, setDesktopExpanded] = useState(true);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [capacityUnit, setCapacityUnit] = useState(loadCapacityUnit);
   const menuButton = useRef<HTMLButtonElement>(null);
-  const sidebarOpen = narrow ? mobileOpen : desktopOpen;
+  const sidebarExpanded = narrow ? mobileExpanded : desktopExpanded;
   const pageTitle = page === "dashboard" ? ko.dashboard : ko.settings;
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
 
   function closeMobileSidebar() {
-    setMobileOpen(false);
+    setMobileExpanded(false);
     window.requestAnimationFrame(() => menuButton.current?.focus());
   }
 
   useEffect(() => {
-    if (!narrow || !mobileOpen) return;
+    if (!narrow || !mobileExpanded) return;
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") closeMobileSidebar();
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [narrow, mobileOpen]);
+  }, [narrow, mobileExpanded]);
 
   function toggleSidebar() {
-    if (narrow) setMobileOpen((open) => !open);
-    else setDesktopOpen((open) => !open);
+    if (narrow) setMobileExpanded((expanded) => !expanded);
+    else setDesktopExpanded((expanded) => !expanded);
+  }
+
+  function changeCapacityUnit(unit: CapacityUnit) {
+    setCapacityUnit(unit);
+    saveCapacityUnit(unit);
   }
 
   return (
-    <div className={`layout${sidebarOpen ? " sidebar-open" : ""}`}>
-      {narrow && sidebarOpen && (
+    <div className={`layout${sidebarExpanded ? " sidebar-expanded" : ""}`}>
+      {narrow && sidebarExpanded && (
         <button className="sidebar-backdrop" tabIndex={-1} aria-label={ko.closeSidebar} onClick={closeMobileSidebar} />
       )}
       <Sidebar
         page={page}
-        open={sidebarOpen}
+        expanded={sidebarExpanded}
         narrow={narrow}
-        onNavigate={() => narrow && closeMobileSidebar()}
+        onNavigate={() => { if (narrow && mobileExpanded) closeMobileSidebar(); }}
         onClose={closeMobileSidebar}
       />
-      <main className="workspace" inert={narrow && sidebarOpen}>
+      <main className="workspace" inert={narrow && sidebarExpanded}>
         <header className="topbar">
           <button
             type="button"
@@ -282,15 +359,19 @@ export function App() {
             ref={menuButton}
             onClick={toggleSidebar}
             aria-controls="sidebar"
-            aria-expanded={sidebarOpen}
-            aria-label={sidebarOpen ? ko.closeSidebar : ko.openSidebar}
+            aria-expanded={sidebarExpanded}
+            aria-label={sidebarExpanded ? ko.closeSidebar : ko.openSidebar}
           >
             <span className="menu-toggle-icon" aria-hidden="true"><span /><span /><span /></span>
           </button>
           <div className="breadcrumbs"><span>{ko.product}</span><span aria-hidden="true">/</span><strong>{pageTitle}</strong></div>
         </header>
         <div className="content">
-          {page === "dashboard" ? <Dashboard insecure={insecure} /> : <SystemSettings />}
+          {page === "dashboard" ? (
+            <Dashboard insecure={insecure} capacityUnit={capacityUnit} />
+          ) : (
+            <SystemSettings page={page} capacityUnit={capacityUnit} onCapacityUnitChange={changeCapacityUnit} />
+          )}
         </div>
       </main>
     </div>

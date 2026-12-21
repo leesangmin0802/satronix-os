@@ -20,6 +20,11 @@ after(async () => {
 
 test("the dashboard includes the sidebar toggle and system settings entry", () => {
   const markup = renderToStaticMarkup(createElement(components.App));
+  const sidebar = markup.match(/<aside[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
+  const topbar = markup.match(/<header class="topbar">[\s\S]*?<\/header>/)?.[0] ?? "";
+  assert.match(sidebar, /class="menu-toggle"/);
+  assert.match(topbar, /class="brand"/);
+  assert.doesNotMatch(topbar, /class="menu-toggle"/);
   assert.match(markup, /aria-controls="sidebar"/);
   assert.match(markup, /aria-expanded="true"/);
   assert.match(markup, /사이드바 최소화/);

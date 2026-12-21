@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { brandLogoUrl } from "./brand";
 import { capacityUnits, formatCapacity, loadCapacityUnit, saveCapacityUnit, type CapacityUnit } from "./capacity";
@@ -85,19 +85,18 @@ function Brand() {
 
 type SidebarTooltip = { label: string; left: number; top: number };
 
-function Sidebar({ page, expanded, narrow, onNavigate, onClose }: {
+function Sidebar({ page, expanded, narrow, menuButton, onToggle, onNavigate }: {
   page: Page;
   expanded: boolean;
   narrow: boolean;
+  menuButton: RefObject<HTMLButtonElement | null>;
+  onToggle: () => void;
   onNavigate: () => void;
-  onClose: () => void;
 }) {
-  const closeButton = useRef<HTMLButtonElement>(null);
   const [tooltip, setTooltip] = useState<SidebarTooltip | null>(null);
   const activePage = page === "display-settings" ? "system-info" : page;
 
   useEffect(() => {
-    if (narrow && expanded) closeButton.current?.focus();
     setTooltip(null);
   }, [narrow, expanded]);
 
@@ -115,10 +114,17 @@ function Sidebar({ page, expanded, narrow, onNavigate, onClose }: {
       onScroll={() => setTooltip(null)}
     >
       <div className="sidebar-header">
-        <Brand />
-        {narrow && expanded && (
-          <button className="sidebar-close" ref={closeButton} onClick={onClose} aria-label={ko.closeSidebar}>×</button>
-        )}
+        <button
+          type="button"
+          className="menu-toggle"
+          ref={menuButton}
+          onClick={onToggle}
+          aria-controls="sidebar"
+          aria-expanded={expanded}
+          aria-label={expanded ? ko.closeSidebar : ko.openSidebar}
+        >
+          <span className="menu-toggle-icon" aria-hidden="true"><span /><span /><span /></span>
+        </button>
       </div>
       <nav aria-label={ko.navigation}>
         {menuGroups.map((group) => (
@@ -347,22 +353,13 @@ export function App() {
         page={page}
         expanded={sidebarExpanded}
         narrow={narrow}
+        menuButton={menuButton}
+        onToggle={toggleSidebar}
         onNavigate={() => { if (narrow && mobileExpanded) closeMobileSidebar(); }}
-        onClose={closeMobileSidebar}
       />
       <main className="workspace" inert={narrow && sidebarExpanded}>
         <header className="topbar">
-          <button
-            type="button"
-            className="menu-toggle"
-            ref={menuButton}
-            onClick={toggleSidebar}
-            aria-controls="sidebar"
-            aria-expanded={sidebarExpanded}
-            aria-label={sidebarExpanded ? ko.closeSidebar : ko.openSidebar}
-          >
-            <span className="menu-toggle-icon" aria-hidden="true"><span /><span /><span /></span>
-          </button>
+          <Brand />
         </header>
         <div className="content">
           {page === "dashboard" ? (

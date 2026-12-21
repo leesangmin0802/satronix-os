@@ -35,15 +35,15 @@ button { cursor: pointer; }
 }
 
 .sidebar :focus-visible { outline-color: #fff; }
-.sidebar-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 40px; }
-.brand { display: flex; align-items: center; gap: 12px; padding: 0 11px; min-width: 0; }
+.sidebar-header { display: flex; align-items: center; justify-content: flex-start; padding: 0 11px; margin-bottom: 40px; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand-mark {
   width: 37px;
   height: 37px;
   flex: 0 0 37px;
   display: grid;
   place-items: center;
-  border: 1.5px solid #fff;
+  border: 1.5px solid #191919;
   border-radius: 9px;
   font-size: 22px;
   font-weight: 780;
@@ -51,9 +51,8 @@ button { cursor: pointer; }
 }
 .brand-wordmark { display: grid; gap: 4px; }
 .brand-wordmark strong { font-size: 24px; line-height: 1; font-weight: 780; letter-spacing: -0.06em; }
-.brand-wordmark small { font-size: 10px; color: #b5b5b5; font-weight: 500; letter-spacing: 0.06em; }
+.brand-wordmark small { font-size: 10px; color: #676767; font-weight: 500; letter-spacing: 0.06em; }
 .brand-image { max-width: 166px; max-height: 48px; object-fit: contain; object-position: left center; }
-.sidebar-close { display: none; }
 .menu-group { margin-bottom: 26px; }
 .menu-group-label { color: #a2a2a2; margin: 0 12px 11px; font-size: 11px; font-weight: 650; }
 .menu-list { list-style: none; padding: 0; margin: 0; }
@@ -77,10 +76,7 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
 .nav-item.unavailable .nav-icon { color: #858585; }
 
 .sidebar.compact { padding: 30px 10px 20px; overflow-x: hidden; }
-.sidebar.compact .sidebar-header { justify-content: center; margin-bottom: 36px; }
-.sidebar.compact .brand { padding: 0; }
-.sidebar.compact .brand-image { width: 40px; max-height: 40px; object-position: center; }
-.sidebar.compact .brand-wordmark,
+.sidebar.compact .sidebar-header { justify-content: center; padding: 0; margin-bottom: 36px; }
 .sidebar.compact .menu-group-label,
 .sidebar.compact .nav-label {
   position: absolute;
@@ -124,7 +120,6 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
 .topbar {
   display: flex;
   align-items: center;
-  gap: 15px;
   min-height: 72px;
   padding: 0 36px;
   background: #fff;
@@ -135,14 +130,14 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
   place-items: center;
   width: 36px;
   height: 36px;
-  border: 1px solid #dedede;
-  background: #fff;
+  border: 1px solid #525252;
+  background: transparent;
   border-radius: 6px;
   flex: 0 0 36px;
 }
-.menu-toggle:hover { background: #f1f1f1; }
+.menu-toggle:hover { background: #303030; }
 .menu-toggle-icon { display: grid; gap: 3px; width: 15px; }
-.menu-toggle-icon span { display: block; height: 1.5px; background: #262626; border-radius: 1px; }
+.menu-toggle-icon span { display: block; height: 1.5px; background: #fff; border-radius: 1px; }
 .content { padding: 29px 36px 40px; max-width: 1460px; margin: auto; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 20px; }
 .page-heading h1 { font-size: 30px; font-weight: 730; letter-spacing: -0.052em; margin: 0 0 6px; }
@@ -272,9 +267,8 @@ a.nav-item:not([aria-current]):hover { background: #303030; }
   .sidebar.compact { padding: 18px 6px; }
   .sidebar.compact .sidebar-header { margin-bottom: 28px; }
   .sidebar-header { margin-bottom: 28px; }
-  .sidebar-close { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid #555; border-radius: 5px; background: none; color: #fff; font-size: 23px; line-height: 1; }
   .sidebar-backdrop { position: fixed; inset: 0; z-index: 15; display: block; border: 0; background: #0008; }
-  .topbar { min-height: 58px; padding: 0 16px; gap: 12px; }
+  .topbar { min-height: 58px; padding: 0 16px; }
   .content { padding: 24px 12px; }
   .page-heading h1 { font-size: 26px; }
   .page-heading p { font-size: 13px; }

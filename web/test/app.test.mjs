@@ -22,8 +22,9 @@ test("the dashboard includes the sidebar toggle and system settings entry", () =
   const markup = renderToStaticMarkup(createElement(components.App));
   const sidebar = markup.match(/<aside[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
   const topbar = markup.match(/<header class="topbar">[\s\S]*?<\/header>/)?.[0] ?? "";
-  assert.match(sidebar, /class="menu-toggle"/);
-  assert.match(topbar, /class="brand"/);
+  assert.match(sidebar, /<\/nav><div class="sidebar-footer"><button[^>]*class="menu-toggle"/);
+  assert.match(topbar, /<img[^>]*class="brand-image"/);
+  assert.doesNotMatch(topbar, /brand-wordmark|SERVER OS|moa\./);
   assert.doesNotMatch(topbar, /class="menu-toggle"/);
   assert.match(markup, /aria-controls="sidebar"/);
   assert.match(markup, /aria-expanded="true"/);

@@ -1,2 +1,2 @@
-// Set this to the URL of an image in public/brand when the final logo is ready.
-export const brandLogoUrl: string | null = null;
+// Replace this URL with the final logo image in public/brand when available.
+export const brandLogoUrl = "/brand/logo-placeholder.png";

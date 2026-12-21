@@ -68,17 +68,7 @@ function isNarrowViewport(): boolean {
 function Brand() {
   return (
     <div className="brand">
-      {brandLogoUrl ? (
-        <img className="brand-image" src={brandLogoUrl} alt={ko.product} />
-      ) : (
-        <>
-          <span className="brand-mark" aria-hidden="true">M</span>
-          <span className="brand-wordmark" aria-label={ko.product}>
-            <strong>moa.</strong>
-            <small>SERVER OS</small>
-          </span>
-        </>
-      )}
+      <img className="brand-image" src={brandLogoUrl} alt={ko.product} />
     </div>
   );
 }
@@ -111,22 +101,8 @@ function Sidebar({ page, expanded, narrow, menuButton, onToggle, onNavigate }: {
       id="sidebar"
       className={`sidebar${expanded ? "" : " compact"}`}
       aria-label={ko.navigation}
-      onScroll={() => setTooltip(null)}
     >
-      <div className="sidebar-header">
-        <button
-          type="button"
-          className="menu-toggle"
-          ref={menuButton}
-          onClick={onToggle}
-          aria-controls="sidebar"
-          aria-expanded={expanded}
-          aria-label={expanded ? ko.closeSidebar : ko.openSidebar}
-        >
-          <span className="menu-toggle-icon" aria-hidden="true"><span /><span /><span /></span>
-        </button>
-      </div>
-      <nav aria-label={ko.navigation}>
+      <nav className="sidebar-navigation" aria-label={ko.navigation} onScroll={() => setTooltip(null)}>
         {menuGroups.map((group) => (
           <div className="menu-group" key={group.label}>
             <p className="menu-group-label">{group.label}</p>
@@ -161,6 +137,19 @@ function Sidebar({ page, expanded, narrow, menuButton, onToggle, onNavigate }: {
           </div>
         ))}
       </nav>
+      <div className="sidebar-footer">
+        <button
+          type="button"
+          className="menu-toggle"
+          ref={menuButton}
+          onClick={onToggle}
+          aria-controls="sidebar"
+          aria-expanded={expanded}
+          aria-label={expanded ? ko.closeSidebar : ko.openSidebar}
+        >
+          <span className="menu-toggle-icon" aria-hidden="true"><span /><span /><span /></span>
+        </button>
+      </div>
       {!expanded && tooltip && createPortal(
         <span className="sidebar-tooltip" aria-hidden="true" style={{ left: tooltip.left, top: tooltip.top }}>
           {tooltip.label}

@@ -67,6 +67,10 @@ func setCookie(w http.ResponseWriter, r *http.Request, value string) {
 // Require JSON and a custom request header. Normal cross-origin HTML forms
 // cannot send either; CrossOriginProtection also checks browser origin metadata.
 func ReadJSONRequest(w http.ResponseWriter, r *http.Request, destination any) bool {
+	return ReadJSONRequestLimit(w, r, destination, 4096)
+}
+
+func ReadJSONRequestLimit(w http.ResponseWriter, r *http.Request, destination any, limit int64) bool {
 	if r.Header.Get("X-Satronix-Request") != "1" {
 		respondError(w, http.StatusForbidden, "cross_origin_request")
 		return false
@@ -76,7 +80,7 @@ func ReadJSONRequest(w http.ResponseWriter, r *http.Request, destination any) bo
 		respondError(w, http.StatusUnsupportedMediaType, "invalid_request")
 		return false
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {
 		respondError(w, http.StatusBadRequest, "invalid_request")

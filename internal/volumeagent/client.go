@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 )
@@ -89,5 +90,32 @@ func (c *Client) Sharing(ctx context.Context) (sharing.Snapshot, error) {
 func (c *Client) SharingAction(ctx context.Context, action sharing.Action) (sharing.Snapshot, error) {
 	var result sharing.Snapshot
 	err := c.request(ctx, http.MethodPost, "/sharing/actions", action, &result)
+	return result, err
+}
+
+func (c *Client) Docker(ctx context.Context) (dockeradmin.Snapshot, error) {
+	var result dockeradmin.Snapshot
+	err := c.request(ctx, http.MethodGet, "/docker", nil, &result)
+	return result, err
+}
+func (c *Client) DockerAction(ctx context.Context, action dockeradmin.Action) (dockeradmin.Job, error) {
+	var result dockeradmin.Job
+	err := c.request(ctx, http.MethodPost, "/docker/actions", action, &result)
+	return result, err
+}
+func (c *Client) DockerJob(ctx context.Context, id string) (dockeradmin.Job, error) {
+	if !storage.ValidJobID(id) {
+		return dockeradmin.Job{}, storage.Failed("job_not_found")
+	}
+	var result dockeradmin.Job
+	err := c.request(ctx, http.MethodGet, "/docker/jobs/"+id, nil, &result)
+	return result, err
+}
+func (c *Client) DockerLogs(ctx context.Context, id string) (dockeradmin.Logs, error) {
+	if !dockeradmin.ValidContainerID(id) {
+		return dockeradmin.Logs{}, storage.Failed("invalid_request")
+	}
+	var result dockeradmin.Logs
+	err := c.request(ctx, http.MethodGet, "/docker/containers/"+id+"/logs", nil, &result)
 	return result, err
 }

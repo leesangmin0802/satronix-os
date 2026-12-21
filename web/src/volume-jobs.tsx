@@ -1,5 +1,8 @@
+import { Radio, RadioGroup } from "./components/ui/radio-group";
+import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
+import { Input } from "./components/ui/input";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Dialog } from "@base-ui/react/dialog";
+import { Dialog, DialogTrigger, DialogClose, DialogPopup, DialogHeader, DialogFooter, DialogTitle, DialogDescription } from "./components/ui/dialog";
 import { AlertTriangle, Check, HardDrive, LoaderCircle, Plus, X } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -86,33 +89,31 @@ function CreateDialog({ storage, disabled, onJob }: { storage: StorageView; disa
       storage.refresh();
     } finally { setSubmitting(false); }
   }
-  return <Dialog.Root open={open} onOpenChange={changeOpen}>
-    <Dialog.Trigger render={<Button disabled={disabled} />}><Plus size={16} />{ko.createVolume}</Dialog.Trigger>
-    <Dialog.Portal>
-      <Dialog.Backdrop className="package-dialog-backdrop" />
-      <Dialog.Popup className="package-dialog volume-dialog">
-        <div className="package-dialog-heading"><div><Dialog.Title>{ko.createVolume}</Dialog.Title><Dialog.Description>{ko.volumeCreateDescription}</Dialog.Description></div><Dialog.Close render={<Button disabled={submitting} variant="ghost" size="icon" aria-label={ko.close} />}><X size={19} /></Dialog.Close></div>
+  return <Dialog open={open} onOpenChange={changeOpen}>
+    <DialogTrigger render={<Button disabled={disabled} />}><Plus size={16} />{ko.createVolume}</DialogTrigger>
+      <DialogPopup className="max-w-xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3"><div><DialogTitle>{ko.createVolume}</DialogTitle><DialogDescription>{ko.volumeCreateDescription}</DialogDescription></div><DialogClose render={<Button disabled={submitting} variant="ghost" size="icon" aria-label={ko.close} />}><X size={19} /></DialogClose></DialogHeader>
         <form className="volume-form" onSubmit={submit}>
           <div className="package-dialog-panel volume-fields">
-            <fieldset><legend>{ko.volumeSelectDisk}</legend><div className="volume-disk-list">
+            <fieldset><legend>{ko.volumeSelectDisk}</legend><RadioGroup className="volume-disk-list" value={device} onValueChange={(value)=>{setDevice(value);setConfirmation("");setError("");}}>
               {inventory?.drives.map((drive) => <label key={drive.device} className={`volume-disk-option${device === drive.device ? " selected" : ""}`}>
-                <input type="radio" name="volume-disk" value={drive.device} checked={device === drive.device} disabled={!eligible(drive, inventory.systemIdentified) || submitting} onChange={() => { setDevice(drive.device); setConfirmation(""); setError(""); }} />
+                <Radio value={drive.device} aria-label={`${drive.device} ${diskReason(drive,inventory.systemIdentified)}`} disabled={!eligible(drive, inventory.systemIdentified) || submitting} />
                 <HardDrive size={20} aria-hidden="true" />
                 <span><strong>{drive.device}</strong><small>{formatCapacity(drive.sizeBytes, "GB")} GB · {drive.model || (drive.role === "system" ? ko.systemDisk : ko.dataDisk)}</small></span>
                 <Badge variant={eligible(drive, inventory.systemIdentified) ? "outline" : "warning"}>{diskReason(drive, inventory.systemIdentified)}</Badge>
               </label>)}
-            </div></fieldset>
-            <label className="volume-field">{ko.volumeName}<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Data" maxLength={128} disabled={submitting} autoComplete="off" /><small>{ko.volumeNameHint}</small></label>
+            </RadioGroup></fieldset>
+            <label className="volume-field">{ko.volumeName}<Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Data" maxLength={128} disabled={submitting} autoComplete="off" /><small>{ko.volumeNameHint}</small></label>
             <div className="volume-filesystem"><span>{ko.filesystem}</span><strong>Btrfs</strong></div>
-            <div className="volume-warning"><AlertTriangle size={20} /><div><strong>{ko.volumeEraseWarning}</strong><p>{ko.volumeEraseDescription}</p></div></div>
-            <label className="volume-field">{ko.volumeConfirmDisk}<input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={selected?.device ?? ko.volumeSelectDisk} disabled={!selected || submitting} autoComplete="off" spellCheck={false} /><small>{selected ? `${ko.volumeTypeDevice} ${selected.device}` : ko.volumeConfirmationRequired}</small></label>
+            <Alert variant="warning"><AlertTriangle size={20}/><AlertTitle>{ko.volumeEraseWarning}</AlertTitle><AlertDescription>{ko.volumeEraseDescription}</AlertDescription></Alert>
+            <label className="volume-field">{ko.volumeConfirmDisk}<Input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={selected?.device ?? ko.volumeSelectDisk} disabled={!selected || submitting} autoComplete="off" spellCheck={false} /><small>{selected ? `${ko.volumeTypeDevice} ${selected.device}` : ko.volumeConfirmationRequired}</small></label>
             {error && <p role="alert" className="volume-error">{error}</p>}
           </div>
-          <div className="package-dialog-footer"><Dialog.Close render={<Button variant="outline" disabled={submitting} />}>{ko.close}</Dialog.Close><Button type="submit" disabled={!ready || submitting} loading={submitting}>{ko.createVolume}</Button></div>
+          <DialogFooter className="items-center justify-between"><DialogClose render={<Button variant="outline" disabled={submitting} />}>{ko.close}</DialogClose><Button type="submit" disabled={!ready || submitting} loading={submitting}>{ko.createVolume}</Button></DialogFooter>
         </form>
-      </Dialog.Popup>
-    </Dialog.Portal>
-  </Dialog.Root>;
+      </DialogPopup>
+
+  </Dialog>;
 }
 
 function JobCard({ job, busy, onJob }: { job: VolumeJob; busy: boolean; onJob: (job: VolumeJob) => void }) {

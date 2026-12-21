@@ -228,9 +228,9 @@ func (backend LinuxBackend) Apply(ctx context.Context, old, next State) error {
 				return storage.Failed("smb_account_failed")
 			}
 		}
-		if err := systemctl(ctx, "reset-failed"); err != nil {
-			return err
-		}
+		// An inactive, unloaded unit has no failed state to reset. Starting it
+		// remains the authoritative service readiness check.
+		_ = exec.CommandContext(ctx, "/usr/bin/systemctl", "reset-failed", serviceName).Run()
 		if err := systemctl(ctx, "enable", "--now"); err != nil {
 			return err
 		}

@@ -1,4 +1,5 @@
 import { Cpu, MemoryStick, ArrowDownToLine, ArrowUpFromLine, HardDrive, Bell, CircleAlert, Server, type LucideIcon } from "lucide-react";
+import { Progress } from "./components/ui/progress";
 import { Badge } from "./components/ui/badge";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { formatCapacity } from "./capacity";
@@ -8,6 +9,8 @@ import { connectionLabels, formatNetworkRate, formatNumber } from "./status-form
 import type { ConnectionState, ServerStatus, StatusSample } from "./server-status";
 import type { StorageView } from "./storage";
 import { useSharing } from "./sharing";
+import { useDockerStatus } from "./docker";
+import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
 
 function Metric({ title, value, unit, icon: Icon, detail, percent }: {
   title: string; value: string; unit: string; icon: LucideIcon; detail?: string; percent?: number | null;
@@ -17,7 +20,7 @@ function Metric({ title, value, unit, icon: Icon, detail, percent }: {
       <CardPanel className="metric-panel">
         <div className="metric-heading"><h2>{title}</h2><span className="metric-icon"><Icon size={19} strokeWidth={1.75} aria-hidden="true" /></span></div>
         <div className="metric-value">{value}<span>{unit}</span></div>
-        {percent != null && <div className="metric-track" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(percent, 100))}%` }} /></div>}
+        {percent != null && <Progress className="metric-track" value={Math.max(0, Math.min(percent, 100))} aria-label={title}/>}
         <p className="metric-detail">{detail ?? (value === "—" ? ko.pendingData : ko.live)}</p>
       </CardPanel>
     </Card>
@@ -34,6 +37,7 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
   storage?: StorageView;
 }) {
   const { data: sharing } = useSharing(true);
+  const { snapshot: docker } = useDockerStatus(true);
   const cpu = status?.cpu;
   const memory = status?.memory;
   const network = status?.network;
@@ -55,7 +59,7 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
           <Badge variant={connection === "connected" ? "success" : "secondary"} size="lg"><span className="status-dot" />{connectionLabels[connection]}</Badge>
         </div>
       </div>
-      {insecure && <div className="notice"><CircleAlert size={17} aria-hidden="true" /><strong>{ko.httpTitle}</strong><span>{ko.httpWarning}</span></div>}
+      {insecure && <Alert variant="warning" className="mb-5"><CircleAlert size={17} aria-hidden="true"/><AlertTitle>{ko.httpTitle}</AlertTitle><AlertDescription>{ko.httpWarning}</AlertDescription></Alert>}
       <section className="metrics" aria-label={ko.dashboard}>
         <Metric title={ko.cpu} value={formatNumber(cpu?.usagePercent)} unit="%" icon={Cpu} percent={cpu?.usagePercent} detail={cpu ? `${cpu.cores}${ko.cpuCores}` : undefined} />
         <Metric title={ko.memory} value={formatCapacity(memory?.usedBytes, "MB")} unit="MB" icon={MemoryStick} percent={percent} detail={memory ? `/ ${formatCapacity(memory.totalBytes, "MB")} MB` : undefined} />
@@ -77,7 +81,7 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
           <a className="storage-dashboard-link" href="#/storage/disks">{ko.manageStorage}</a>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Server size={18} />{ko.services}</CardTitle></CardHeader><CardPanel>
-          <ul className="service-list">{[ko.smb, ko.docker, ko.webFiles, ko.dataBackup].map((name) => <li key={name}><span>{name}</span><Badge variant={name===ko.smb&&sharing?.active?"success":"outline"}>{name===ko.smb&&sharing?(sharing.active?ko.active:ko.inactive):ko.pendingData}</Badge></li>)}</ul>
+          <ul className="service-list">{[ko.smb, ko.docker, ko.webFiles, ko.dataBackup].map((name) => <li key={name}><span>{name}</span><Badge variant={name===ko.smb&&sharing?.active||name===ko.docker&&docker?.available?"success":"outline"}>{name===ko.smb&&sharing?(sharing.active?ko.active:ko.inactive):name===ko.docker&&docker?(docker.available?ko.active:ko.inactive):ko.pendingData}</Badge></li>)}</ul>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Bell size={18} />{ko.notifications}</CardTitle></CardHeader><CardPanel>
           <p className="empty-copy">{connection === "unavailable" ? ko.connectionAlert : ko.notificationsPending}</p>

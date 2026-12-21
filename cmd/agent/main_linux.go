@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
@@ -77,7 +79,18 @@ func main() {
 	} else {
 		defer sharingManager.Close()
 	}
+	dockerBackend := dockeradmin.LinuxBackend{StateDir: filepath.Join(*state, "docker")}
+	if sharingManager != nil {
+		dockerBackend.Sharing = sharingManager.Snapshot
+	}
+	dockerManager, err := dockeradmin.Open(ctx, *state, dockerBackend)
+	if err != nil {
+		log.Printf("Docker management unavailable: %v", err)
+	}
 	mux := http.NewServeMux()
+	dockerHandler := dockeradmin.Handler(dockerManager)
+	mux.Handle("/docker", dockerHandler)
+	mux.Handle("/docker/", dockerHandler)
 	mux.Handle("/sharing", sharing.Handler(sharingManager))
 	mux.Handle("/sharing/", sharing.Handler(sharingManager))
 	mux.Handle("/", volumeagent.Handler(manager))
@@ -102,4 +115,7 @@ func main() {
 		cancel()
 	}
 	manager.Wait()
+	if dockerManager != nil {
+		dockerManager.Wait()
+	}
 }

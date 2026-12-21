@@ -1,3 +1,4 @@
+import { Input } from "./components/ui/input";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { CircleAlert, LockKeyhole } from "lucide-react";
 import { Button } from "./components/ui/button";
@@ -74,8 +75,8 @@ export function LoginScreen({ onLogin }: { onLogin: (username: string, password:
   return <AuthLayout><Card className="auth-card">
     <CardHeader><CardTitle render={<h1 />}>{ko.login}</CardTitle><p>{ko.loginDescription}</p></CardHeader>
     <CardPanel><form className="auth-form" onSubmit={submit}>
-      <label className="auth-field"><span>{ko.loginId}</span><input className="auth-input" type="text" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} maxLength={128} required disabled={busy} /></label>
-      <label className="auth-field"><span>{ko.password}</span><input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} maxLength={512} required disabled={busy} /></label>
+      <label className="auth-field"><span>{ko.loginId}</span><Input className="auth-input" type="text" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} maxLength={128} required disabled={busy} /></label>
+      <label className="auth-field"><span>{ko.password}</span><Input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} maxLength={512} required disabled={busy} /></label>
       <FormMessage error={error} />
       <Button type="submit" size="xl" loading={busy} className="auth-submit">{ko.login}</Button>
     </form></CardPanel>
@@ -101,9 +102,9 @@ export function PasswordForm({ onPasswordChange, firstLogin = false }: { onPassw
     finally { setCurrent(""); setReplacement(""); setConfirmation(""); setBusy(false); }
   }
   return <form className="auth-form password-form" onSubmit={submit}>
-    <label className="auth-field"><span>{ko.currentPassword}</span><input className="auth-input" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} required maxLength={512} disabled={busy} /></label>
-    <label className="auth-field"><span>{ko.newPassword}</span><input className="auth-input" type="password" autoComplete="new-password" value={replacement} onChange={(event) => setReplacement(event.target.value)} required maxLength={256} disabled={busy} aria-describedby="password-requirements" /></label>
-    <label className="auth-field"><span>{ko.confirmPassword}</span><input className="auth-input" type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required maxLength={256} disabled={busy} /></label>
+    <label className="auth-field"><span>{ko.currentPassword}</span><Input className="auth-input" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} required maxLength={512} disabled={busy} /></label>
+    <label className="auth-field"><span>{ko.newPassword}</span><Input className="auth-input" type="password" autoComplete="new-password" value={replacement} onChange={(event) => setReplacement(event.target.value)} required maxLength={256} disabled={busy} aria-describedby="password-requirements" /></label>
+    <label className="auth-field"><span>{ko.confirmPassword}</span><Input className="auth-input" type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required maxLength={256} disabled={busy} /></label>
     <p className="auth-password-hint" id="password-requirements">{ko.passwordRequirements}</p>
     <FormMessage error={error} success={success} />
     <Button type="submit" size={firstLogin ? "xl" : "lg"} loading={busy} className={firstLogin ? "auth-submit" : "password-submit"}>{firstLogin ? ko.changeAndContinue : ko.changePassword}</Button>

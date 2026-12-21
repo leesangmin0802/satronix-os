@@ -1,3 +1,6 @@
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
+import { Checkbox } from "./components/ui/checkbox";
+import { Input } from "./components/ui/input";
 import { useState, type ReactNode } from "react";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { Button } from "./components/ui/button";
@@ -82,8 +85,8 @@ function GeneralInformation({ status, connection }: { status: ServerStatus | nul
       { label: ko.pcieSlots, value: hardware?.pcieSlots == null ? ko.unavailable : hardware.pcieSlots.length ? hardware.pcieSlots.join(", ") : ko.noSlots },
     ]} /></InfoCard>
     <InfoCard title={ko.time}><InfoRows rows={[
-      { label: ko.ntpServer, value: <input className="field-input" aria-label={ko.ntpServer} value={time?.ntpServers?.join(", ") ?? ""} placeholder={ko.notConfigured} disabled /> },
-      { label: ko.timezone, value: <input className="field-input" aria-label={ko.timezone} value={time?.timezone ?? ""} placeholder={ko.pendingData} disabled /> },
+      { label: ko.ntpServer, value: <Input className="field-input" aria-label={ko.ntpServer} value={time?.ntpServers?.join(", ") ?? ""} placeholder={ko.notConfigured} disabled /> },
+      { label: ko.timezone, value: <Input className="field-input" aria-label={ko.timezone} value={time?.timezone ?? ""} placeholder={ko.pendingData} disabled /> },
       { label: ko.systemTime, value: systemTime(time?.systemTime, time?.timezone) },
       { label: ko.uptime, value: formatUptime(status?.uptimeSeconds) },
     ]} /><div className="action-row"><Button variant="outline" disabled>{ko.edit}</Button><span className="empty-copy">{ko.unavailableControl}</span></div></InfoCard>
@@ -113,7 +116,7 @@ export function NetworkInformation({ status }: { status: ServerStatus | null }) 
 }
 
 export function EmptyTable({ columns, message = ko.featurePending }: { columns: string[]; message?: string }) {
-  return <div className="table-scroll"><table className="data-table"><thead><tr>{columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead><tbody><tr><td className="table-empty" colSpan={columns.length}>{message}</td></tr></tbody></table></div>;
+  return <div className="table-scroll"><Table variant="card" className="data-table"><TableHeader><TableRow>{columns.map((column) => <TableHead key={column} scope="col">{column}</TableHead>)}</TableRow></TableHeader><TableBody><TableRow><TableCell className="table-empty" colSpan={columns.length}>{message}</TableCell></TableRow></TableBody></Table></div>;
 }
 
 function ServiceInformation() {
@@ -125,7 +128,7 @@ function ServiceInformation() {
 
 function BeepInformation() {
   return <InfoCard title={ko.beepControl}>
-    <div className="condition-list">{[ko.powerOn, ko.powerOff, ko.abnormalTemperature].map((label) => <label key={label}><input type="checkbox" disabled />{label}</label>)}</div>
+    <div className="condition-list">{[ko.powerOn, ko.powerOff, ko.abnormalTemperature].map((label) => <label key={label}><Checkbox disabled />{label}</label>)}</div>
     <div className="action-row"><Button variant="outline" disabled>{ko.beepTest}</Button><Button variant="outline" disabled>{ko.beepEdit}</Button></div><p className="empty-copy">{ko.unavailableControl}</p>
   </InfoCard>;
 }

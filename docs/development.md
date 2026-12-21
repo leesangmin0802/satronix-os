@@ -59,12 +59,19 @@ Debian의 `util-linux` 패키지에 포함된 `lsblk`를 일반 권한 계정으
 
 공유 폴더는 생성 완료한 관리형 Btrfs 볼륨의 `shares/<UUID>`에 위치합니다. 휴지통은 Samba `recycle` 모듈을 통해 공유 폴더의 `.recycle/<사용자>`에 파일을 보관합니다. 공유 해제는 데이터를 유지하며 SMB 게시를 중지하고, 복원은 기존 경로를 다시 게시합니다. 사용자 삭제는 파일 소유권과 UID 재사용을 고려하여 계정을 잠그고 공유 접근 권한을 제거합니다.
 
+### Docker 관리
+
+Debian 13 시험 서버에는 `docker.io`, `docker-cli`, `docker-compose` 패키지를 설치하고 Docker 서비스를 실행합니다. API 계정은 Docker 소켓 권한을 부여받지 않으며, root 에이전트가 지정된 Docker 명령을 통해 컨테이너 조회, 시작·중지·재시작·삭제 및 최근 로그를 처리합니다. 삭제는 중지된 컨테이너의 이름을 확인한 후 수행하며 데이터 볼륨은 유지됩니다.
+
+웹 UI의 Docker 메뉴에서 Compose 프로젝트 이름과 YAML을 입력합니다. 서비스 이미지, 명령, 명시적 환경 변수, 포트 매핑, 이름 있는 볼륨, 관리형 공유 폴더 경로, 재시작 정책 및 서비스 의존 순서를 지원합니다. 호스트 시스템 경로, Docker 소켓 마운트, 호스트 네트워크, 권한 상승, 빌드와 외부 설정 파일을 거부합니다. Compose 파일은 에이전트의 루트 전용 상태 디렉터리 `/var/lib/satronix-agent/docker/projects`에 저장하며 SQLite에서 프로젝트와 작업 상태를 관리합니다. 변경된 파일은 SHA-256 검증으로 확인하고 실행을 중단합니다. 배포는 이미지 다운로드와 컨테이너 실행을 작업 큐로 처리하며 WebSocket과 HTTP 상태 조회로 진행 단계를 제공합니다. 프로젝트 배포 중지는 컨테이너와 네트워크를 제거하고 이름 있는 볼륨을 유지합니다.
+
 ### 관리자 인증
 
 초기 웹 관리자 ID와 비밀번호는 각각 `admin`입니다. 첫 로그인에서 새로운 비밀번호(15자 이상 128자 이하)를 설정해야 관리 화면과 관리 API를 사용할 수 있습니다. 초기 변경은 `POST /api/auth/initial-password`에서만 허용하며, 완료 상태는 SQLite에 저장합니다. 이후 일반 비밀번호 변경은 `POST /api/auth/password`에서 처리하고 초기 변경 API는 재부팅이나 업데이트 이후에도 접근을 거부합니다. 시스템 재설정 기능이 추가되면 초기화 과정에서만 초기 변경 상태를 복원합니다. 비밀번호는 무작위 솔트와 Argon2id 해시로 저장됩니다. 시험 서버의 영구 설정은 systemd의 전용 상태 디렉터리 `/var/lib/satronix-os`에 저장되고 새 버전 설치와 재부팅 후에도 보존됩니다. 로그인 5회 실패 시 60초간 차단하며, 세션은 최대 12시간 또는 30분간 요청이 없는 경우 만료됩니다. 비밀번호 변경 시 이전 세션은 모두 무효화됩니다. 인증은 웹 관리 계정에만 적용됩니다. 개발용 HTTP 접속은 격리된 내부 시험망에서 사용합니다.
 
 ### 프런트엔드 설정
 
+- [Coss UI Neutral 테마](https://coss.com/ui/docs/styling), Base UI 프리미티브와 Tailwind CSS를 사용합니다. 공통 버튼, 카드, 표, 입력, 선택, 체크박스, 스위치, 라디오, 다이얼로그, 알림, 빈 화면과 진행률 컴포넌트를 `web/src/components/ui`에서 관리합니다. 검정 사이드바, 한국어 및 기존 자동 확장 동작을 유지하며 Inter 및 Geist Mono 글꼴을 로컬에 포함합니다. `web/components.json`의 `@coss` 레지스트리와 `@/` 경로 별칭으로 추가 컴포넌트도 같은 구조에 설치할 수 있습니다.
 - 메모리 용량은 MB, 저장소와 드라이브 용량은 GB로 고정합니다. 1 MB는 1,000,000바이트, 1 GB는 1,000,000,000바이트입니다.
 - 로고 이미지는 `web/public/brand/`에 추가하며 `web/src/brand.ts`의 `brandLogoUrl`에서 지정합니다.
 
@@ -79,5 +86,7 @@ Debian의 `util-linux` 패키지에 포함된 `lsblk`를 일반 권한 계정으
 - 웹 빌드 도구의 전이 의존성 — MIT, Apache-2.0, MPL-2.0(lightningcss), ISC, BSD-3-Clause, 0BSD, BlueOak-1.0.0
 
 [Mosaic](https://cruip.com/demos/mosaic/)은 레이아웃 설계 참고용입니다. 해당 템플릿의 소스 코드와 디자인 자산은 프로젝트에 포함하지 않습니다.
+
+Compose YAML 파싱 라이브러리 `go.yaml.in/yaml/v3`는 MIT 및 Apache-2.0 라이선스 고지를 제공합니다. Inter 및 Geist Mono 폰트는 SIL Open Font License 1.1, tw-animate-css는 MIT이며 웹 빌드의 라이선스 고지에 포함합니다.
 
 볼륨 작업 WebSocket은 `github.com/coder/websocket`(MIT)을 사용합니다. Go API의 관리자 인증에는 `golang.org/x/crypto`(BSD-3-Clause), SQLite 설정 저장에는 `modernc.org/sqlite`(BSD-3-Clause, SQLite는 퍼블릭 도메인)를 사용합니다. 컴파일되는 의존성의 MIT, BSD 및 관련 제3자 라이선스 고지는 [`deploy/licenses/backend-dependencies.txt`](../deploy/licenses/backend-dependencies.txt)에 포함하며, 배포 패키지에도 함께 제공합니다.

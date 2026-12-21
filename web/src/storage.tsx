@@ -1,3 +1,6 @@
+import { Progress } from "./components/ui/progress";
+import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { HardDrive, RefreshCw, Plus } from "lucide-react";
 import { Button } from "./components/ui/button";
@@ -72,9 +75,9 @@ function StorageCard({ title, children }: { title: string; children: ReactNode }
 
 type TableRow = { key: string; cells: ReactNode[] };
 function StorageTable({ columns, rows, empty }: { columns: string[]; rows: TableRow[]; empty: string }) {
-  return <div className="table-scroll"><table className="data-table storage-table"><thead><tr>{columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead><tbody>
-    {rows.length ? rows.map(({ key, cells }) => <tr key={key}>{cells.map((cell, index) => <td key={columns[index]}>{cell}</td>)}</tr>) : <tr><td className="table-empty" colSpan={columns.length}>{empty}</td></tr>}
-  </tbody></table></div>;
+  return <div className="table-scroll"><Table variant="card" className="data-table storage-table"><TableHeader><TableRow>{columns.map((column) => <TableHead key={column} scope="col">{column}</TableHead>)}</TableRow></TableHeader><TableBody>
+    {rows.length ? rows.map(({ key, cells }) => <TableRow key={key}>{cells.map((cell, index) => <TableCell key={columns[index]}>{cell}</TableCell>)}</TableRow>) : <TableRow><TableCell className="table-empty" colSpan={columns.length}>{empty}</TableCell></TableRow>}
+  </TableBody></Table></div>;
 }
 
 function DeviceName({ drive }: { drive: Drive }) {
@@ -101,7 +104,7 @@ function PartitionTable({ drives }: { drives: Drive[] }) {
 function VolumeTable({ volumes }: { volumes: Volume[] }) {
   return <StorageTable columns={[ko.volumeDevice, ko.volumeRole, ko.capacityGB, ko.usageGB, ko.filesystem, ko.mountPoint]} empty={ko.noVolumes} rows={volumes.map((volume) => ({ key: volume.device, cells: [
     <div className="storage-cell-stack"><strong>{volume.label || volume.device}</strong>{volume.label && <small>{volume.device}</small>}</div>, <RoleBadge role={volume.role} volume />, gb(volume.sizeBytes),
-    <div className="storage-cell-stack"><strong>{gb(volume.usedBytes)}</strong>{volume.sizeBytes != null && volume.sizeBytes > 0 && volume.usedBytes != null && <div className="metric-track storage-usage" aria-label={`${ko.usageGB} ${gb(volume.usedBytes)}`}><span style={{ width: `${Math.min(100, Math.max(0, volume.usedBytes / volume.sizeBytes * 100))}%` }} /></div>}</div>,
+    <div className="storage-cell-stack"><strong>{gb(volume.usedBytes)}</strong>{volume.sizeBytes != null && volume.sizeBytes > 0 && volume.usedBytes != null && <Progress className="metric-track storage-usage" value={Math.min(100, Math.max(0, volume.usedBytes / volume.sizeBytes * 100))} aria-label={`${ko.usageGB} ${gb(volume.usedBytes)}`}/>}</div>,
     volume.filesystem || "—", <MountList mounts={volume.mountPoints} />,
   ] }))} />;
 }
@@ -113,7 +116,7 @@ function RaidTable({ arrays }: { arrays: StorageArray[] }) {
 function InventoryNotice({ storage }: { storage: StorageView }) {
   if (storage.state === "pending" && !storage.inventory) return <StorageCard title={ko.storage}><p className="storage-message" role="status">{ko.storageLoading}</p></StorageCard>;
   if (storage.state === "unavailable" || !storage.inventory) return <StorageCard title={ko.storage}><div className="storage-message" role="status"><p>{ko.storageUnavailable}</p><Button variant="outline" onClick={storage.refresh}>{ko.retry}</Button></div></StorageCard>;
-  if (!storage.inventory.systemIdentified) return <div className="notice" role="status"><strong>{ko.storageUncertain}</strong><span>{ko.storageUncertainDescription}</span></div>;
+  if (!storage.inventory.systemIdentified) return <Alert variant="warning" role="status"><AlertTitle>{ko.storageUncertain}</AlertTitle><AlertDescription>{ko.storageUncertainDescription}</AlertDescription></Alert>;
   return null;
 }
 

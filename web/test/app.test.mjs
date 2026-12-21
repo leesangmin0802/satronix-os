@@ -71,8 +71,8 @@ test("compact navigation retains its logo and all new menu groups", () => {
   assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=|brand-wordmark/);
   assert.doesNotMatch(markup, /class="topbar"|class="breadcrumbs"/);
   assert.match(markup, /aria-expanded="false"/);
-  for (const label of ["대시보드", "패키지", "저장소", "디스크 관리", "볼륨 관리", "RAID 관리", "파일 공유", "연결성", "시스템", "업데이트 및 백업", "시스템 정보", "관리자 설정"]) assert.ok(sidebar.includes(label), label);
-  assert.equal(Object.keys(navigation.pages).length, 22);
+  for (const label of ["대시보드", "패키지", "Docker", "저장소", "디스크 관리", "볼륨 관리", "RAID 관리", "파일 공유", "연결성", "시스템", "업데이트 및 백업", "시스템 정보", "관리자 설정"]) assert.ok(sidebar.includes(label), label);
+  assert.equal(Object.keys(navigation.pages).length, 23);
   for (const [page, { path }] of Object.entries(navigation.pages)) {
     assert.ok(sidebar.includes(path), path);
     assert.equal(navigation.pageFromHash(path), page);

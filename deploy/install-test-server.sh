@@ -32,7 +32,7 @@ if [ "$(cat "$source_dir/architecture")" != "$host_arch" ]; then
     exit 1
 fi
 
-for tool in systemctl flock curl lsblk mkfs.btrfs blkid wipefs findmnt udevadm smbd smbpasswd testparm pdbedit useradd userdel runuser; do
+for tool in systemctl flock curl lsblk mkfs.btrfs blkid wipefs findmnt udevadm smbd smbpasswd testparm pdbedit useradd userdel runuser docker docker-compose; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Missing dependency: $tool" >&2
         exit 1
@@ -179,7 +179,7 @@ healthy=false
 if systemctl enable satronix-agent.service satronix-api.service && systemctl restart satronix-agent.service && systemctl restart satronix-api.service; then
     attempt=0
     while [ "$attempt" -lt 10 ]; do
-        if systemctl is-active --quiet satronix-agent.service && [ -S /run/satronix-agent/agent.sock ] && systemctl is-active --quiet satronix-api.service && curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null && runuser -u satronix-api -- curl -fsS --max-time 4 --unix-socket /run/satronix-agent/agent.sock http://localhost/sharing >/dev/null; then
+        if systemctl is-active --quiet satronix-agent.service && [ -S /run/satronix-agent/agent.sock ] && systemctl is-active --quiet satronix-api.service && curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null && runuser -u satronix-api -- curl -fsS --max-time 4 --unix-socket /run/satronix-agent/agent.sock http://localhost/sharing >/dev/null && runuser -u satronix-api -- curl -fsS --max-time 5 --unix-socket /run/satronix-agent/agent.sock http://localhost/docker >/dev/null; then
             healthy=true
             break
         fi

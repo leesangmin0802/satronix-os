@@ -1,3 +1,22 @@
+import { Checkbox } from "./components/ui/checkbox";
+import { Switch } from "./components/ui/switch";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectPopup,
+  SelectItem,
+} from "./components/ui/select";
+import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./components/ui/table";
+import { Input } from "./components/ui/input";
 import {
   useCallback,
   useEffect,
@@ -5,7 +24,16 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { Dialog } from "@base-ui/react/dialog";
+import {
+  Dialog,
+  DialogTrigger,
+  DialogClose,
+  DialogPopup,
+  DialogHeader,
+  DialogFooter,
+  DialogTitle,
+  DialogDescription,
+} from "./components/ui/dialog";
 import { Folder, Plus, RefreshCw, Server, Users, X } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -136,34 +164,34 @@ function GridTable({
 }) {
   return (
     <div className="table-scroll">
-      <table className="data-table storage-table">
-        <thead>
-          <tr>
+      <Table variant="card" className="data-table storage-table">
+        <TableHeader>
+          <TableRow>
             {columns.map((column) => (
-              <th key={column} scope="col">
+              <TableHead key={column} scope="col">
                 {column}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.length ? (
             rows.map((row) => (
-              <tr key={row.key}>
+              <TableRow key={row.key}>
                 {row.cells.map((cell, index) => (
-                  <td key={columns[index]}>{cell}</td>
+                  <TableCell key={columns[index]}>{cell}</TableCell>
                 ))}
-              </tr>
+              </TableRow>
             ))
           ) : (
-            <tr>
-              <td colSpan={columns.length} className="table-empty">
+            <TableRow>
+              <TableCell colSpan={columns.length} className="table-empty">
                 {empty}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           )}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }
@@ -211,7 +239,7 @@ function SharingDialog({
     }
   }
   return (
-    <Dialog.Root
+    <Dialog
       open={open}
       onOpenChange={(value) => {
         if (!busy) {
@@ -222,55 +250,85 @@ function SharingDialog({
         }
       }}
     >
-      <Dialog.Trigger render={<Button variant="outline" disabled={disabled} />}>
+      <DialogTrigger render={<Button variant="outline" disabled={disabled} />}>
         {trigger}
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="package-dialog-backdrop" />
-        <Dialog.Popup className="package-dialog volume-dialog">
-          <div className="package-dialog-heading">
-            <div>
-              <Dialog.Title>{title}</Dialog.Title>
-              {description && (
-                <Dialog.Description>{description}</Dialog.Description>
-              )}
-            </div>
-            <Dialog.Close
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  disabled={busy}
-                  aria-label={ko.close}
-                />
-              }
-            >
-              <X size={18} />
-            </Dialog.Close>
+      </DialogTrigger>
+      <DialogPopup className="max-w-xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle>{title}</DialogTitle>
+            {description && (
+              <DialogDescription>{description}</DialogDescription>
+            )}
           </div>
-          <form className="volume-form" onSubmit={submit}>
-            <div className="package-dialog-panel volume-fields sharing-fields">
-              {children}
-              {error && (
-                <p className="volume-error" role="alert">
-                  {error}
-                </p>
-              )}
-            </div>
-            <div className="package-dialog-footer">
-              <Dialog.Close
-                render={<Button variant="outline" disabled={busy} />}
-              >
-                {ko.close}
-              </Dialog.Close>
-              <Button type="submit" disabled={!valid || busy} loading={busy}>
-                {submitLabel}
-              </Button>
-            </div>
-          </form>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+          <DialogClose
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={busy}
+                aria-label={ko.close}
+              />
+            }
+          >
+            <X size={18} />
+          </DialogClose>
+        </DialogHeader>
+        <form className="volume-form" onSubmit={submit}>
+          <div className="package-dialog-panel volume-fields sharing-fields">
+            {children}
+            {error && (
+              <p className="volume-error" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          <DialogFooter className="items-center justify-between">
+            <DialogClose render={<Button variant="outline" disabled={busy} />}>
+              {ko.close}
+            </DialogClose>
+            <Button type="submit" disabled={!valid || busy} loading={busy}>
+              {submitLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+function ChoiceSelect({
+  label,
+  value,
+  onChange,
+  items,
+  disabled,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  items: { value: string; label: string }[];
+  disabled?: boolean;
+}) {
+  return (
+    <Select
+      items={items}
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+      disabled={disabled}
+    >
+      <SelectTrigger aria-label={label}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectPopup>
+        {items.map((item) => (
+          <SelectItem value={item.value} key={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 function Field({
@@ -291,7 +349,7 @@ function Field({
   return (
     <label className="volume-field">
       {label}
-      <input
+      <Input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -410,10 +468,10 @@ function AccountDialog({
       )}
       {user && (
         <label className="sharing-check">
-          <input
-            type="checkbox"
+          <Switch
             checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
+            onCheckedChange={setEnabled}
+            aria-label={ko.shareAccountEnabled}
           />
           {ko.shareAccountEnabled}
         </label>
@@ -423,12 +481,12 @@ function AccountDialog({
         {groups.length ? (
           groups.map((group) => (
             <label className="sharing-check" key={group.name}>
-              <input
-                type="checkbox"
+              <Checkbox
+                aria-label={group.name}
                 checked={selected.includes(group.name)}
-                onChange={(e) =>
+                onCheckedChange={(checked) =>
                   setSelected(
-                    e.target.checked
+                    checked
                       ? [...selected, group.name]
                       : selected.filter((name) => name !== group.name),
                   )
@@ -745,36 +803,37 @@ function ShareDialog({
       />
       <label className="volume-field">
         {ko.volumes}
-        <select
+        <ChoiceSelect
+          label={ko.volumes}
           value={volume}
-          onChange={(e) => setVolume(e.target.value)}
+          onChange={setVolume}
           disabled={!!share}
-        >
-          <option value="">{ko.shareSelectVolume}</option>
-          {data.volumes.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-          {share && !data.volumes.some((item) => item.id === volume) && (
-            <option value={volume}>{ko.shareNoVolume}</option>
-          )}
-        </select>
+          items={[
+            { value: "", label: ko.shareSelectVolume },
+            ...data.volumes.map((item) => ({
+              value: item.id,
+              label: item.name,
+            })),
+            ...(share && !data.volumes.some((item) => item.id === volume)
+              ? [{ value: volume, label: ko.shareNoVolume }]
+              : []),
+          ]}
+        />
       </label>
       {share && (
         <label className="volume-field">
           {ko.path}
-          <input
+          <Input
             readOnly
             value={`/srv/satronix/volumes/${share.volumeId.replaceAll("-", "")}/shares/${share.id.replaceAll("-", "")}`}
           />
         </label>
       )}
       <label className="sharing-check">
-        <input
-          type="checkbox"
+        <Switch
           checked={recycle}
-          onChange={(e) => setRecycle(e.target.checked)}
+          onCheckedChange={setRecycle}
+          aria-label={ko.shareRecycle}
         />
         {ko.shareRecycle}
       </label>
@@ -792,23 +851,26 @@ function ShareDialog({
                   {subject.kind === "group" ? ko.groups : ko.userAccounts}
                 </small>
               </span>
-              <select
-                aria-label={`${subject.name} ${ko.permissions}`}
+              <ChoiceSelect
+                label={`${subject.name} ${ko.permissions}`}
                 value={
                   grants.find(
                     (g) => g.kind === subject.kind && g.name === subject.name,
                   )?.access ?? "none"
                 }
-                onChange={(e) => grant(subject, e.target.value)}
-              >
-                <option value="none">
-                  {subject.kind === "user"
-                    ? ko.shareNoDirectAccess
-                    : ko.shareNoAccess}
-                </option>
-                <option value="read">{ko.shareRead}</option>
-                <option value="write">{ko.shareWrite}</option>
-              </select>
+                onChange={(value) => grant(subject, value)}
+                items={[
+                  {
+                    value: "none",
+                    label:
+                      subject.kind === "user"
+                        ? ko.shareNoDirectAccess
+                        : ko.shareNoAccess,
+                  },
+                  { value: "read", label: ko.shareRead },
+                  { value: "write", label: ko.shareWrite },
+                ]}
+              />
             </label>
           ))
         ) : (
@@ -1037,15 +1099,15 @@ export function SharingPage({
         </Button>
       </div>
       {error && (
-        <div className="notice" role="alert">
-          <strong>{error}</strong>
-        </div>
+        <Alert variant="error">
+          <AlertTitle>{error}</AlertTitle>
+        </Alert>
       )}
       {data?.configurationChanged && (
-        <div className="notice" role="alert">
-          <strong>{ko.shareConfigChanged}</strong>
-          <span>{data.configurationIssue}</span>
-        </div>
+        <Alert variant="warning">
+          <AlertTitle>{ko.shareConfigChanged}</AlertTitle>
+          <AlertDescription>{data.configurationIssue}</AlertDescription>
+        </Alert>
       )}
       {!data ? (
         <InfoCard

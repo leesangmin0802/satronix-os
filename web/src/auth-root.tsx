@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { App } from "./App";
 import { AuthError, AuthLayout, authRequest, FirstPasswordScreen, LoginScreen, type SessionInfo } from "./auth";
+import { Spinner } from "./components/ui/spinner";
 import { Button } from "./components/ui/button";
 import { Card, CardPanel } from "./components/ui/card";
 import { ko } from "./messages";
@@ -78,7 +79,7 @@ export function AuthRoot() {
     catch (error) { if (error instanceof AuthError && error.code === "authentication_required") setSession(signedOut); else throw error; }
   }
 
-  if (session == null) return <AuthLayout><Card className="auth-card"><CardPanel className="auth-status" role="status">{failed ? <><p>{ko.authUnavailable}</p><Button variant="outline" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>{ko.retry}</Button></> : <><span className="initial-spinner" aria-hidden="true" /><p>{ko.authChecking}</p></>}</CardPanel></Card></AuthLayout>;
+  if (session == null) return <AuthLayout><Card className="auth-card"><CardPanel className="auth-status" role="status">{failed ? <><p>{ko.authUnavailable}</p><Button variant="outline" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>{ko.retry}</Button></> : <><Spinner className="size-8" aria-hidden="true"/><p>{ko.authChecking}</p></>}</CardPanel></Card></AuthLayout>;
   if (!session.authenticated) return <LoginScreen onLogin={login} />;
   if (session.mustChangePassword) return <FirstPasswordScreen onPasswordChange={changePassword} onLogout={logout} />;
   return <App admin={{ session, onPasswordChange: changePassword, onLogout: logout }} onSessionExpired={expireSession} />;

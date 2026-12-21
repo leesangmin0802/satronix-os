@@ -1,5 +1,7 @@
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from "./components/ui/empty";
+import { Input } from "./components/ui/input";
 import { useEffect, useState, type ChangeEvent } from "react";
-import { Dialog } from "@base-ui/react/dialog";
+import { Dialog, DialogTrigger, DialogClose, DialogPopup, DialogHeader, DialogFooter, DialogTitle, DialogDescription } from "./components/ui/dialog";
 import { Code, Coffee, FileArchive, Globe, Package, Play, Plus, Search, X } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -27,12 +29,12 @@ function matches(query: string, ...values: string[]) {
 function SearchField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return <label className="package-search">
     <Search size={17} aria-hidden="true" />
-    <input type="search" aria-label={label} placeholder={label} value={value} onChange={(event) => onChange(event.target.value)} />
+    <Input unstyled type="search" aria-label={label} placeholder={label} value={value} onChange={(event) => onChange(event.target.value)} />
   </label>;
 }
 
 function PackageEmpty({ title, detail }: { title: string; detail?: string }) {
-  return <div className="package-empty" role="status"><Package size={30} strokeWidth={1.5} aria-hidden="true" /><strong>{title}</strong>{detail && <p>{detail}</p>}</div>;
+  return <Empty role="status"><EmptyHeader><EmptyMedia variant="icon"><Package size={24}/></EmptyMedia><EmptyTitle>{title}</EmptyTitle>{detail&&<EmptyDescription>{detail}</EmptyDescription>}</EmptyHeader></Empty>;
 }
 
 export function PackageCatalog({ installed }: { installed: InstalledPackage[] }) {
@@ -77,15 +79,13 @@ function ExternalPackage() {
 }
 
 function AddPackageDialog({ installed }: { installed: InstalledPackage[] }) {
-  return <Dialog.Root>
-    <Dialog.Trigger render={<Button size="lg" />}><Plus size={17} />{ko.add}</Dialog.Trigger>
-    <Dialog.Portal>
-      <Dialog.Backdrop className="package-dialog-backdrop" />
-      <Dialog.Popup className="package-dialog">
-        <div className="package-dialog-heading">
-          <div><Dialog.Title>{ko.addPackage}</Dialog.Title><Dialog.Description>{ko.addPackageDescription}</Dialog.Description></div>
-          <Dialog.Close render={<Button variant="ghost" size="icon" aria-label={ko.close} />}><X size={19} /></Dialog.Close>
-        </div>
+  return <Dialog>
+    <DialogTrigger render={<Button size="lg" />}><Plus size={17} />{ko.add}</DialogTrigger>
+      <DialogPopup className="max-w-2xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div><DialogTitle>{ko.addPackage}</DialogTitle><DialogDescription>{ko.addPackageDescription}</DialogDescription></div>
+          <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}><X size={19} /></DialogClose>
+        </DialogHeader>
         <Tabs defaultValue="catalog" className="package-dialog-tabs">
           <TabsList variant="underline" aria-label={ko.addPackage}>
             <TabsTab value="catalog">{ko.packageCatalog}</TabsTab><TabsTab value="external">{ko.installExternalPackage}</TabsTab>
@@ -93,10 +93,10 @@ function AddPackageDialog({ installed }: { installed: InstalledPackage[] }) {
           <TabsPanel value="catalog" className="package-dialog-panel"><PackageCatalog installed={installed} /></TabsPanel>
           <TabsPanel value="external" className="package-dialog-panel"><ExternalPackage /></TabsPanel>
         </Tabs>
-        <div className="package-dialog-footer"><p>{ko.packageInstallPending}</p><Dialog.Close render={<Button variant="outline" />}>{ko.close}</Dialog.Close></div>
-      </Dialog.Popup>
-    </Dialog.Portal>
-  </Dialog.Root>;
+        <DialogFooter className="items-center justify-between"><p>{ko.packageInstallPending}</p><DialogClose render={<Button variant="outline" />}>{ko.close}</DialogClose></DialogFooter>
+      </DialogPopup>
+
+  </Dialog>;
 }
 
 export function PackageManager({ inventory, onRetry }: { inventory: Inventory; onRetry: () => void }) {

@@ -8,8 +8,11 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -62,8 +65,15 @@ type session struct {
 	mustChange bool
 	username   string
 	revision   string
+	clientIP   string
 	created    time.Time
 	lastSeen   time.Time
+}
+
+type ActiveClient struct {
+	IP       string    `json:"ip"`
+	Username string    `json:"username"`
+	LastSeen time.Time `json:"lastSeen"`
 }
 
 type Service struct {
@@ -254,6 +264,74 @@ func (s *Service) Session(token string) SessionInfo {
 		return SessionInfo{Authenticated: true, Username: value.username, FileUser: true, Revision: value.revision}
 	}
 	return info(value.mustChange)
+}
+
+func NormalizeClientIP(remoteAddr string) string {
+	trimmed := strings.TrimSpace(remoteAddr)
+	if trimmed == "" {
+		return ""
+	}
+	if addrPort, err := netip.ParseAddrPort(trimmed); err == nil {
+		return addrPort.Addr().Unmap().String()
+	}
+	if addr, err := netip.ParseAddr(trimmed); err == nil {
+		return addr.Unmap().String()
+	}
+	return ""
+}
+
+func (s *Service) RecordClientIP(token, remoteAddr string) {
+	ip := NormalizeClientIP(remoteAddr)
+	if ip == "" || len(token) != 43 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := keyFor(token)
+	value, ok := s.sessions[key]
+	if !ok {
+		return
+	}
+	now := s.now()
+	if s.expired(value, now) {
+		delete(s.sessions, key)
+		return
+	}
+	value.clientIP = ip
+	value.lastSeen = now
+	s.sessions[key] = value
+}
+
+func (s *Service) ActiveClients() []ActiveClient {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	byKey := map[string]ActiveClient{}
+	for key, value := range s.sessions {
+		if s.expired(value, now) {
+			delete(s.sessions, key)
+			continue
+		}
+		if value.clientIP == "" {
+			continue
+		}
+		k := value.clientIP + "|" + value.username
+		existing, ok := byKey[k]
+		if !ok || value.lastSeen.After(existing.LastSeen) {
+			byKey[k] = ActiveClient{IP: value.clientIP, Username: value.username, LastSeen: value.lastSeen}
+		}
+	}
+	result := make([]ActiveClient, 0, len(byKey))
+	for _, item := range byKey {
+		result = append(result, item)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if !result[i].LastSeen.Equal(result[j].LastSeen) {
+			return result[i].LastSeen.After(result[j].LastSeen)
+		}
+		return result[i].IP < result[j].IP
+	})
+	return result
 }
 
 func (s *Service) Login(username, password, previousToken string) (SessionInfo, string, error) {

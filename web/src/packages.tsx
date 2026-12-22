@@ -40,6 +40,7 @@ import {
   PackageControlDialog,
   PackageJobs,
   PackageRefresh,
+  isPackageLatest,
   usePackageControl,
   type PackageControl,
   type ManagedPackage,
@@ -398,12 +399,13 @@ export function PackageManager({
                         <div>
                           <span>{item.name}</span>
                           <strong>{item.version}</strong>
-                          {item.candidate &&
-                            item.candidate !== item.version && (
-                              <Badge variant="outline">
-                                새 버전 {item.candidate}
-                              </Badge>
-                            )}
+                          {isPackageLatest(item) ? (
+                            <Badge variant="outline">{ko.packageLatestBadge}</Badge>
+                          ) : (
+                            <Badge variant="info">
+                              {ko.packageNewVersionBadge} {item.candidate}
+                            </Badge>
+                          )}
                         </div>
                         {control && (
                           <PackageActions pkg={item} control={control} />

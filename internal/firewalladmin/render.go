@@ -35,7 +35,11 @@ func RenderNFT(state State, services ObservedServices) string {
 	writePortRule(&b, "tcp", WebUIPort, WebUIPort, state.WebUISourceCIDR)
 
 	if state.AllowSSH {
-		writePortRule(&b, "tcp", SSHPort, SSHPort, "")
+		sshPort := services.SSHPort
+		if sshPort <= 0 || sshPort > 65535 {
+			sshPort = SSHPort
+		}
+		writePortRule(&b, "tcp", sshPort, sshPort, "")
 	}
 	if services.SMB {
 		writePortRule(&b, "tcp", SMBPort, SMBPort, "")

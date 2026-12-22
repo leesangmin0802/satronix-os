@@ -5,9 +5,10 @@ import { FileManagerPage } from "./file-manager";
 import { BackupPage } from "./backup";
 import { DockerPage } from "./docker";
 import { SharingPage } from "./sharing";
-import { InfoCard, InfoRows, EmptyTable } from "./system-information";
+import { InfoCard, InfoRows } from "./system-information";
 import { NetworkPage } from "./network";
 import { SecurityPage } from "./security";
+import { ExternalDevicesPage, SSHManagementPage, TimeRegionPage } from "./system-admin";
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
 import { PackagesPage } from "./packages";
@@ -21,19 +22,15 @@ const descriptions: Record<Exclude<SettingsPage, "packages" | "docker" | "file-m
   shares: ko.shareDescription,
   "file-services": ko.fileServiceDescription,
   users: ko.usersDescription,
-  "external-access": ko.externalDescription,
   network: ko.networkDescription,
   security: ko.securityDescription,
   terminal: ko.terminalDescription,
   "admin-settings": ko.adminDescription,
   region: ko.regionDescription,
-  notifications: ko.notificationDescription,
-  "drive-standby": ko.driveStandbyDescription,
   "external-devices": ko.externalDevicesDescription,
   updates: ko.updateDescription,
   "settings-backup": ko.settingsBackupDescription,
   "system-reset": ko.resetDescription,
-  "system-recovery": ko.recoveryDescription,
 };
 
 function PendingSettings({ title, labels, actions = [] }: { title: string; labels: string[]; actions?: string[] }) {
@@ -57,7 +54,7 @@ function AdminSettings({ session, onPasswordChange, onLogout }: AdminActions) {
   </div>;
 }
 
-export function SettingsPage({ page, status, connection, admin, storage, smart, onSessionExpired }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState; admin: AdminActions; storage: StorageView; smart?: SmartView; onSessionExpired?: () => void }) {
+export function SettingsPage({ page, status, connection: _connection, admin, storage, smart, onSessionExpired }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState; admin: AdminActions; storage: StorageView; smart?: SmartView; onSessionExpired?: () => void }) {
   if (page === "packages") return <PackagesPage />;
   if (page === "docker") return <DockerPage />;
   if (page === "file-manager") return <FileManagerPage />;
@@ -66,19 +63,15 @@ export function SettingsPage({ page, status, connection, admin, storage, smart, 
   let content: ReactNode;
   switch (page) {
     case "shares": case "file-services": case "users": content = <SharingPage page={page} />; break;
-    case "external-access": content = <PendingSettings title={ko.externalConnection} labels={[ko.connection, ko.externalAccess]} actions={[ko.configure]} />; break;
     case "network": content = <NetworkPage status={status} onSessionExpired={onSessionExpired} />; break;
     case "security": content = <SecurityPage onSessionExpired={onSessionExpired} />; break;
-    case "terminal": content = <PendingSettings title={ko.terminal} labels={[ko.sshService, ko.sshPort, ko.terminalSession]} actions={[ko.configure]} />; break;
+    case "terminal": content = <SSHManagementPage onSessionExpired={onSessionExpired} />; break;
     case "admin-settings": content = <AdminSettings {...admin} />; break;
-    case "region": content = <InfoCard title={ko.region}><InfoRows rows={[{label: ko.language, value: ko.korean}, {label: ko.timezone, value: status?.details?.time.timezone ?? ko.pendingData}]} /><div className="action-row"><Button disabled>{ko.edit}</Button></div><p className="empty-copy">{ko.unavailableControl}</p></InfoCard>; break;
-    case "notifications": content = <><InfoCard title={ko.notifications}><p className="empty-copy">{connection === "unavailable" ? ko.connectionAlert : ko.notificationsPending}</p></InfoCard><PendingSettings title={ko.notificationSettings} labels={[ko.status]} actions={[ko.configure]} /></>; break;
-    case "drive-standby": content = <PendingSettings title={ko.driveStandby} labels={[ko.standbyTimeout, ko.status]} actions={[ko.configure]} />; break;
-    case "external-devices": content = <InfoCard title={ko.externalDeviceList}><EmptyTable columns={[ko.name, ko.model, ko.capacityGB, ko.status]} message={ko.noDevices} /></InfoCard>; break;
+    case "region": content = <TimeRegionPage onSessionExpired={onSessionExpired} />; break;
+    case "external-devices": content = <ExternalDevicesPage onSessionExpired={onSessionExpired} />; break;
     case "updates": content = <PendingSettings title={ko.systemUpdate} labels={[ko.osVersion, ko.autoUpdate, ko.availableUpdate]} actions={[ko.checkUpdates]} />; break;
     case "settings-backup": content = <PendingSettings title={ko.settingsBackup} labels={[ko.status]} actions={[ko.exportSettings, ko.restoreSettings]} />; break;
     case "system-reset": content = <PendingSettings title={ko.systemReset} labels={[ko.status]} actions={[ko.reset]} />; break;
-    case "system-recovery": content = <PendingSettings title={ko.systemRecovery} labels={[ko.status]} actions={[ko.recovery]} />; break;
   }
   return <><div className="page-heading"><div><h1>{pages[page].label}</h1><p>{descriptions[page]}</p></div></div><div className="info-stack">{content}</div></>;
 }

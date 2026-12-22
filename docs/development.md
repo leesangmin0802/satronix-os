@@ -75,6 +75,7 @@ curl -fsS http://127.0.0.1:8080/api/health
 | SMART | `internal/smartadmin` | 메모리 캐시와 물리 디스크의 SMART 검사 기록 |
 | 네트워크·mDNS | `internal/networkadmin` | `/var/lib/satronix-agent/network/network.sqlite`, `/etc/netplan/60-satronix.yaml`, `/etc/satronix/avahi/avahi-daemon.conf` |
 | 방화벽 | `internal/firewalladmin` | `/var/lib/satronix-agent/firewall/firewall.sqlite`, `/etc/satronix/nftables/satronix.nft` |
+| 시스템·SSH·시간 | `internal/systemadmin` | `/var/lib/satronix-agent/system/system.sqlite`, `/etc/ssh/sshd_config.d/60-satronix.conf`, `/etc/systemd/timesyncd.conf.d/60-satronix.conf` |
 | 웹 화면 | `web/src` | `web/dist` 빌드 결과 및 배포된 웹 자산 |
 
 API는 일반 권한 `satronix-api` 사용자로 실행합니다. 루트 에이전트는 UID가 검증되는 전용 Unix 소켓으로 제한된 작업을 실행합니다. 비밀번호, 해시, 복구 키 및 호스트 키 파일을 공개 문서나 Git에 포함하지 않습니다.

@@ -113,6 +113,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 			respondAuthError(w, err)
 			return
 		}
+		s.RecordClientIP(value, r.RemoteAddr)
 		setCookie(w, r, value)
 		respond(w, http.StatusOK, state)
 	})
@@ -161,6 +162,7 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 					respondError(w, http.StatusUnauthorized, "authentication_required")
 					return
 				}
+				s.RecordClientIP(token(r), r.RemoteAddr)
 				if state.FileUser && r.URL.Path != "/api/auth/logout" && (r.URL.Path == "/api/files/settings" || (r.URL.Path != "/api/files" && !strings.HasPrefix(r.URL.Path, "/api/files/"))) {
 					respondError(w, http.StatusForbidden, "permission_denied")
 					return

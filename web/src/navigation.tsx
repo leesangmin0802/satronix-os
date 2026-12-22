@@ -1,7 +1,7 @@
 import {
-  LayoutDashboard, Package, FolderOpen, Network, Settings, RefreshCw,
-  Folder, FolderTree, Files, Users, Globe, Shield, Terminal, Info, Clock, Bell, Container,
-  HardDrive, Database, Layers, Server, Usb, Download, Save, Archive, RotateCcw, LifeBuoy, ChevronDown, UserCog,
+  LayoutDashboard, Package, FolderOpen, Network, Settings, Archive,
+  Folder, FolderTree, Files, Users, Shield, Terminal, Info, Clock, Container,
+  HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, ChevronDown, UserCog,
   type LucideIcon,
 } from "lucide-react";
 import { useState, useEffect, type RefObject } from "react";
@@ -10,44 +10,44 @@ import { ko } from "./messages";
 
 export const pages = {
   dashboard: { label: ko.dashboard, path: "#/dashboard", icon: LayoutDashboard },
-  packages: { label: ko.packages, path: "#/packages", icon: Package },
   docker: { label: ko.docker, path: "#/docker", icon: Container },
   "file-manager": { label: ko.fileManager, path: "#/files/manager", icon: FolderTree },
   disks: { label: ko.diskManagement, path: "#/storage/disks", icon: HardDrive },
   volumes: { label: ko.volumeManagement, path: "#/storage/volumes", icon: Database },
   raid: { label: ko.raidManagement, path: "#/storage/raid", icon: Layers },
+  "external-devices": { label: ko.externalDevices, path: "#/system/external-devices", icon: Usb },
   shares: { label: ko.shares, path: "#/files/shares", icon: Folder },
   "file-services": { label: ko.fileServices, path: "#/files/services", icon: Files },
   users: { label: ko.users, path: "#/files/users", icon: Users },
-  "external-access": { label: ko.externalAccess, path: "#/connectivity/external", icon: Globe },
   network: { label: ko.network, path: "#/connectivity/network", icon: Network },
   security: { label: ko.security, path: "#/connectivity/security", icon: Shield },
   terminal: { label: ko.terminal, path: "#/connectivity/terminal", icon: Terminal },
-  "system-info": { label: ko.systemInfo, path: "#/system/info", icon: Info },
-  "admin-settings": { label: ko.adminSettings, path: "#/system/admin", icon: UserCog },
-  region: { label: ko.region, path: "#/system/region", icon: Clock },
-  notifications: { label: ko.notifications, path: "#/system/notifications", icon: Bell },
-  "drive-standby": { label: ko.driveStandby, path: "#/system/drive-standby", icon: HardDrive },
-  "external-devices": { label: ko.externalDevices, path: "#/system/external-devices", icon: Usb },
-  updates: { label: ko.systemUpdate, path: "#/maintenance/updates", icon: Download },
-  "settings-backup": { label: ko.settingsBackup, path: "#/maintenance/settings-backup", icon: Save },
   "data-backup": { label: ko.dataBackup, path: "#/maintenance/data-backup", icon: Archive },
+  "settings-backup": { label: ko.settingsBackup, path: "#/maintenance/settings-backup", icon: Save },
+  "system-info": { label: ko.systemInfo, path: "#/system/info", icon: Info },
+  packages: { label: ko.packages, path: "#/packages", icon: Package },
+  region: { label: ko.region, path: "#/system/region", icon: Clock },
+  updates: { label: ko.systemUpdate, path: "#/maintenance/updates", icon: Download },
+  "admin-settings": { label: ko.adminSettings, path: "#/system/admin", icon: UserCog },
   "system-reset": { label: ko.systemReset, path: "#/maintenance/reset", icon: RotateCcw },
-  "system-recovery": { label: ko.systemRecovery, path: "#/maintenance/recovery", icon: LifeBuoy },
 } as const;
 export type Page = keyof typeof pages;
 
 type MenuGroup = { id: string; label: string; icon: LucideIcon; children: Page[] };
 const menuGroups: MenuGroup[] = [
-  { id: "storage", label: ko.storage, icon: Server, children: ["disks", "volumes", "raid"] },
+  { id: "storage", label: ko.storage, icon: Server, children: ["disks", "volumes", "raid", "external-devices"] },
   { id: "files", label: ko.fileSharing, icon: FolderOpen, children: ["shares", "file-services", "users"] },
-  { id: "connectivity", label: ko.connectivity, icon: Network, children: ["external-access", "network", "security", "terminal"] },
-  { id: "system", label: ko.system, icon: Settings, children: ["system-info", "admin-settings", "region", "notifications", "drive-standby", "external-devices"] },
-  { id: "maintenance", label: ko.updateBackup, icon: RefreshCw, children: ["updates", "data-backup", "settings-backup", "system-reset", "system-recovery"] },
+  { id: "connectivity", label: ko.connectivity, icon: Network, children: ["network", "security", "terminal"] },
+  { id: "backup", label: ko.updateBackup, icon: Archive, children: ["data-backup", "settings-backup"] },
+  { id: "system", label: ko.system, icon: Settings, children: ["system-info", "packages", "region", "updates", "admin-settings", "system-reset"] },
 ];
 
 export function pageFromHash(hash: string): Page {
   if (hash === "#/settings/system-info" || hash === "#/settings/display") return "system-info";
+  if (hash === "#/connectivity/external") return "security";
+  if (hash === "#/system/notifications") return "dashboard";
+  if (hash === "#/system/drive-standby") return "disks";
+  if (hash === "#/maintenance/recovery") return "settings-backup";
   return (Object.keys(pages) as Page[]).find((page) => pages[page].path === hash) ?? "dashboard";
 }
 
@@ -92,7 +92,6 @@ export function Sidebar({ page, expanded, brandButton, onToggle, onExpand, onHov
       <nav className="sidebar-navigation" aria-label={ko.navigation}>
         <ul className="menu-list">
           <li><MenuLink page="dashboard" current={page} onNavigate={onNavigate} /></li>
-          <li><MenuLink page="packages" current={page} onNavigate={onNavigate} /></li>
           <li><MenuLink page="docker" current={page} onNavigate={onNavigate} /></li>
           <li><MenuLink page="file-manager" current={page} onNavigate={onNavigate} /></li>
           {menuGroups.map((group) => {

@@ -27,6 +27,7 @@ const (
 type ObservedServices struct {
 	WebUI        bool `json:"webUI"`
 	SSHListening bool `json:"sshListening"`
+	SSHPort      int  `json:"sshPort,omitempty"`
 	SMB          bool `json:"smb"`
 	SFTP         bool `json:"sftp"`
 	MDNS         bool `json:"mdns"`

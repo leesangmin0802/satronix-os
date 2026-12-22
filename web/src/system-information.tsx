@@ -1,5 +1,4 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
-import { Checkbox } from "./components/ui/checkbox";
 import { Input } from "./components/ui/input";
 import { useState, type ReactNode } from "react";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
@@ -90,7 +89,7 @@ function GeneralInformation({ status, connection }: { status: ServerStatus | nul
       { label: ko.timezone, value: <Input className="field-input" aria-label={ko.timezone} value={time?.timezone ?? ""} placeholder={ko.pendingData} disabled /> },
       { label: ko.systemTime, value: systemTime(time?.systemTime, time?.timezone) },
       { label: ko.uptime, value: formatUptime(status?.uptimeSeconds) },
-    ]} /><div className="action-row"><Button variant="outline" disabled>{ko.edit}</Button><span className="empty-copy">{ko.unavailableControl}</span></div></InfoCard>
+    ]} /><div className="action-row"><a className="storage-dashboard-link" href="#/system/region">{ko.region} →</a></div></InfoCard>
     <PingTest connection={connection} />
   </div>;
 }
@@ -103,8 +102,6 @@ export function NetworkInformation({ status }: { status: ServerStatus | null }) 
       { label: ko.serverName, value: unknown(status?.hostname) },
       { label: ko.dns, value: listValue(network?.dnsServers) },
       { label: ko.gateway, value: unknown(network?.defaultGateway) },
-      { label: ko.workgroup, value: ko.pendingData },
-      { label: ko.winsServer, value: ko.pendingData },
     ]} /></InfoCard>
     {interfaces.length ? interfaces.map((port, index) => <InfoCard key={port.name} title={`${ko.lanPort} ${index + 1} · ${port.name}`}><InfoRows rows={[
       { label: ko.connection, value: port.up ? ko.connected : ko.disconnected },
@@ -120,32 +117,16 @@ export function EmptyTable({ columns, message = ko.featurePending }: { columns: 
   return <div className="table-scroll"><Table variant="card" className="data-table"><TableHeader><TableRow>{columns.map((column) => <TableHead key={column} scope="col">{column}</TableHead>)}</TableRow></TableHeader><TableBody><TableRow><TableCell className="table-empty" colSpan={columns.length}>{message}</TableCell></TableRow></TableBody></Table></div>;
 }
 
-function ServiceInformation() {
-  return <div className="info-grid">
-    <InfoCard title={ko.activeServices}><InfoRows rows={[{ label: ko.internalServices, value: ko.pendingData }, { label: ko.smb, value: ko.pendingData }]} /></InfoCard>
-    <InfoCard title={ko.packages}><InfoRows rows={[{ label: ko.externalPackages, value: ko.pendingData }, { label: ko.docker, value: ko.pendingData }, { label: ko.php, value: ko.pendingData }]} /></InfoCard>
-  </div>;
-}
-
-function BeepInformation() {
-  return <InfoCard title={ko.beepControl}>
-    <div className="condition-list">{[ko.powerOn, ko.powerOff, ko.abnormalTemperature].map((label) => <label key={label}><Checkbox disabled />{label}</label>)}</div>
-    <div className="action-row"><Button variant="outline" disabled>{ko.beepTest}</Button><Button variant="outline" disabled>{ko.beepEdit}</Button></div><p className="empty-copy">{ko.unavailableControl}</p>
-  </InfoCard>;
-}
-
 export function SystemInformation({ status, connection, storage, smart }: { status: ServerStatus | null; connection: ConnectionState; storage: StorageView; smart?: SmartView }) {
   return <>
     <div className="page-heading"><div><h1>{ko.systemInfo}</h1><p>{ko.serverInfoDescription}</p></div></div>
     <Tabs defaultValue="general" className="system-tabs">
       <div className="tabs-scroll"><TabsList variant="underline" size="lg" aria-label={ko.systemInfo}>
-        <TabsTab value="general">{ko.general}</TabsTab><TabsTab value="network">{ko.network}</TabsTab><TabsTab value="storage">{ko.storage}</TabsTab><TabsTab value="services">{ko.services}</TabsTab><TabsTab value="beep">{ko.beepControl}</TabsTab>
+        <TabsTab value="general">{ko.general}</TabsTab><TabsTab value="network">{ko.network}</TabsTab><TabsTab value="storage">{ko.storage}</TabsTab>
       </TabsList></div>
       <TabsPanel value="general"><GeneralInformation status={status} connection={connection} /></TabsPanel>
       <TabsPanel value="network"><NetworkInformation status={status} /></TabsPanel>
       <TabsPanel value="storage"><StorageOverview storage={storage} smart={smart} /></TabsPanel>
-      <TabsPanel value="services"><ServiceInformation /></TabsPanel>
-      <TabsPanel value="beep"><BeepInformation /></TabsPanel>
     </Tabs>
   </>;
 }

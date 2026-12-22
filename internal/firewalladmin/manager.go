@@ -205,6 +205,10 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		}
 	}
 
+	sshPort := services.SSHPort
+	if sshPort <= 0 || sshPort > 65535 {
+		sshPort = SSHPort
+	}
 	serviceViews := []ServicePortView{
 		{
 			ID:            "web-ui",
@@ -217,7 +221,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		{
 			ID:            "ssh",
 			Protocol:      "tcp",
-			Port:          SSHPort,
+			Port:          sshPort,
 			ServiceActive: services.SSHListening,
 			Allowed:       !m.state.Enabled || m.state.AllowSSH,
 		},

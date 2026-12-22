@@ -1,0 +1,79 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
+)
+
+type fakeSystem struct {
+	fakeVolumes
+	sshCalls  int
+	timeCalls int
+}
+
+func (f *fakeSystem) SystemOverview(context.Context) (systemadmin.Overview, error) {
+	return systemadmin.Overview{
+		Services: systemadmin.ServiceStates{WebFiles: true, Docker: true},
+		Clients:  []systemadmin.ConnectedClient{{IP: "192.168.64.9", Protocol: "ssh"}},
+	}, nil
+}
+func (f *fakeSystem) SystemSSH(context.Context) (systemadmin.SSHStatus, error) {
+	return systemadmin.SSHStatus{Available: true, Installed: true, Enabled: true, Active: true, Port: 22}, nil
+}
+func (f *fakeSystem) ApplySystemSSH(context.Context, systemadmin.SSHRequest) (systemadmin.SSHStatus, error) {
+	f.sshCalls++
+	return systemadmin.SSHStatus{Available: true, Installed: true, Enabled: true, Active: true, Port: 2220}, nil
+}
+func (f *fakeSystem) SystemTime(context.Context) (systemadmin.TimeStatus, error) {
+	return systemadmin.TimeStatus{Available: true, Timezone: "Asia/Seoul", NTPEnabled: true}, nil
+}
+func (f *fakeSystem) ApplySystemTime(context.Context, systemadmin.TimeRequest) (systemadmin.TimeStatus, error) {
+	f.timeCalls++
+	return systemadmin.TimeStatus{Available: true, Timezone: "UTC", NTPEnabled: true}, nil
+}
+func (f *fakeSystem) ExternalDevices(context.Context) (systemadmin.ExternalDevicesSnapshot, error) {
+	return systemadmin.ExternalDevicesSnapshot{Available: true, Devices: []systemadmin.ExternalDevice{}}, nil
+}
+
+func TestSystemAPIAccessAndValidation(t *testing.T) {
+	service := &fakeSystem{}
+	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t), service)
+
+	assertCode(t, request(handler, http.MethodGet, "/api/system/overview", "", nil), 401)
+	initial := login(t, handler, "admin")
+	assertCode(t, request(handler, http.MethodGet, "/api/system/ssh", "", initial), 403)
+	ready := rotate(t, handler, initial)
+
+	ov := request(handler, http.MethodGet, "/api/system/overview", "", ready)
+	assertCode(t, ov, 200)
+	if !strings.Contains(ov.Body.String(), `"protocol":"web"`) || !strings.Contains(ov.Body.String(), `"192.168.64.9"`) {
+		t.Fatalf("expected merged web and ssh clients in overview, got %s", ov.Body.String())
+	}
+
+	assertCode(t, request(handler, http.MethodGet, "/api/system/ssh", "", ready), 200)
+	assertCode(t, request(handler, http.MethodGet, "/api/system/time", "", ready), 200)
+	assertCode(t, request(handler, http.MethodGet, "/api/system/external-devices", "", ready), 200)
+
+	doPut := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Satronix-Request", "1")
+		req.AddCookie(ready)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	assertCode(t, doPut("/api/system/ssh", `{"enabled":true,"port":8080}`), 400)
+	assertCode(t, doPut("/api/system/ssh", `{"enabled":true,"port":2220}`), 200)
+	assertCode(t, doPut("/api/system/time", `{"timezone":"../bad","ntpEnabled":true,"ntpServers":[]}`), 400)
+	assertCode(t, doPut("/api/system/time", `{"timezone":"UTC","ntpEnabled":true,"ntpServers":["pool.ntp.org"]}`), 200)
+
+	if service.sshCalls != 1 || service.timeCalls != 1 {
+		t.Fatalf("unexpected service calls: %+v", service)
+	}
+}

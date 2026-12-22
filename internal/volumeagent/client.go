@@ -19,6 +19,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
+	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
 )
 
 const SocketPath = "/run/satronix-agent/agent.sock"
@@ -307,4 +308,35 @@ func (c *Client) DeleteFirewallRule(ctx context.Context, id string) (firewalladm
 	var snapshot firewalladmin.Snapshot
 	err := c.request(ctx, http.MethodDelete, "/security/firewall/rules/"+id, struct{}{}, &snapshot)
 	return snapshot, err
+}
+
+func (c *Client) SystemOverview(ctx context.Context) (systemadmin.Overview, error) {
+	var overview systemadmin.Overview
+	err := c.request(ctx, http.MethodGet, "/system/overview", nil, &overview)
+	return overview, err
+}
+func (c *Client) SystemSSH(ctx context.Context) (systemadmin.SSHStatus, error) {
+	var status systemadmin.SSHStatus
+	err := c.request(ctx, http.MethodGet, "/system/ssh", nil, &status)
+	return status, err
+}
+func (c *Client) ApplySystemSSH(ctx context.Context, req systemadmin.SSHRequest) (systemadmin.SSHStatus, error) {
+	var status systemadmin.SSHStatus
+	err := c.request(ctx, http.MethodPut, "/system/ssh", req, &status)
+	return status, err
+}
+func (c *Client) SystemTime(ctx context.Context) (systemadmin.TimeStatus, error) {
+	var status systemadmin.TimeStatus
+	err := c.request(ctx, http.MethodGet, "/system/time", nil, &status)
+	return status, err
+}
+func (c *Client) ApplySystemTime(ctx context.Context, req systemadmin.TimeRequest) (systemadmin.TimeStatus, error) {
+	var status systemadmin.TimeStatus
+	err := c.request(ctx, http.MethodPut, "/system/time", req, &status)
+	return status, err
+}
+func (c *Client) ExternalDevices(ctx context.Context) (systemadmin.ExternalDevicesSnapshot, error) {
+	var snap systemadmin.ExternalDevicesSnapshot
+	err := c.request(ctx, http.MethodGet, "/system/external-devices", nil, &snap)
+	return snap, err
 }

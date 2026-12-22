@@ -24,6 +24,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
+	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
 )
@@ -158,11 +159,70 @@ func main() {
 	} else {
 		defer networkManager.Close()
 	}
-	firewallManager, err := firewalladmin.Open(ctx, *state, firewalladmin.LinuxBackend{
+	var systemManager *systemadmin.Manager
+	var firewallManager *firewalladmin.Manager
+	systemManager, err = systemadmin.Open(*state, systemadmin.LinuxBackend{
+		Services: func(ctx context.Context) systemadmin.ServiceStates {
+			var s systemadmin.ServiceStates
+			if sharingManager != nil {
+				s.SMB = sharingManager.Snapshot(ctx).Active
+			}
+			if sftpManager != nil {
+				s.SFTP = sftpManager.Status().Active
+			}
+			if files != nil {
+				s.WebFiles = files.Snapshot(ctx).Enabled
+			}
+			if dockerManager != nil {
+				s.Docker = dockerManager.Snapshot(ctx).Available
+			}
+			if backups != nil {
+				if st, err := backups.Status(ctx); err == nil {
+					s.Backup = st.Enabled
+				}
+			}
+			if firewallManager != nil {
+				s.Firewall = firewallManager.Snapshot(ctx).Active
+			}
+			if networkManager != nil {
+				if snap, err := networkManager.Snapshot(ctx); err == nil {
+					s.MDNS = snap.MDNS.Active
+				}
+			}
+			if systemManager != nil {
+				_, _, s.SSH, _ = (systemadmin.LinuxBackend{}).SSHRuntime(ctx)
+			}
+			return s
+		},
+		BackupDeviceIDs: func() map[string]bool {
+			uuids := map[string]bool{}
+			if backups == nil {
+				return uuids
+			}
+			if st, err := backups.Status(ctx); err == nil {
+				for _, repo := range st.Repositories {
+					if repo.FSUUID != "" {
+						uuids[repo.FSUUID] = true
+					}
+				}
+			}
+			return uuids
+		},
+	})
+	if err != nil {
+		log.Printf("System management unavailable: %v", err)
+	} else {
+		defer systemManager.Close()
+	}
+	firewallManager, err = firewalladmin.Open(ctx, *state, firewalladmin.LinuxBackend{
 		Services: func(ctx context.Context) firewalladmin.ObservedServices {
 			obs := firewalladmin.ObservedServices{
 				WebUI:        true,
 				SSHListening: firewalladmin.SSHServiceActive(ctx),
+				SSHPort:      firewalladmin.SSHPort,
+			}
+			if systemManager != nil {
+				obs.SSHPort = systemManager.ActiveSSHPort(ctx)
 			}
 			if sharingManager != nil {
 				obs.SMB = sharingManager.Snapshot(ctx).Active
@@ -193,6 +253,8 @@ func main() {
 		})
 	}
 	mux := http.NewServeMux()
+	systemHandler := syncFirewallAfter(systemadmin.Handler(systemManager))
+	mux.Handle("/system/", systemHandler)
 	firewallHandler := firewalladmin.Handler(firewallManager)
 	mux.Handle("/security/firewall", firewallHandler)
 	mux.Handle("/security/firewall/", firewallHandler)

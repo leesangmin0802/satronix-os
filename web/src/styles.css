@@ -184,7 +184,7 @@ button:not(:disabled) { cursor: pointer; }
 .chart-axis { fill: var(--muted-foreground); font-size: 10px; font-variant-numeric: tabular-nums; }
 .chart-empty { position: absolute; top: 50%; left: 53%; transform: translate(-50%, -50%); color: var(--muted-foreground); background: #ffffffd9; font-size: 12px; padding: 6px 9px; text-align: center; }
 .network-chart { grid-column: 1 / -1; min-width: 0; }
-.dashboard-bottom { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.dashboard-bottom { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .dashboard-panel h2 { display: flex; align-items: center; gap: 8px; }
 .dashboard-panel h2 svg { color: #555; flex-shrink: 0; }
 .dashboard-panel [data-slot="card-header"], .info-card [data-slot="card-header"] { padding: 18px 20px 12px; }
@@ -607,3 +607,17 @@ button:not(:disabled) { cursor: pointer; }
 .firewall-stack { display: grid; gap: 18px; }
 .firewall-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .firewall-rule-form { display: grid; gap: 12px; }
+
+.client-list { margin: 0; padding: 0; list-style: none; }
+.client-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.client-list li:last-child { border-bottom: 0; }
+.client-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.client-meta { font-size: 12px; color: var(--muted-foreground); white-space: nowrap; }
+.client-server-ips { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.package-version-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.package-version-summary > div { display: grid; gap: 4px; font-size: 12px; color: var(--muted-foreground); }
+.package-version-summary strong { font-size: 13px; color: var(--foreground); overflow-wrap: anywhere; }
+.package-candidate-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.package-manage-tabs [data-slot="tabs-list"] { border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+.package-manage-panel { min-height: 76px; }
+@media (max-width: 560px) { .package-version-summary { grid-template-columns: 1fr; } }

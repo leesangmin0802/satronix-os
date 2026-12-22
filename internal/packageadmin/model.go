@@ -83,7 +83,7 @@ func Reply(w http.ResponseWriter, value any, err error) {
 			status = http.StatusForbidden
 		case "package_not_found":
 			status = http.StatusNotFound
-		case "package_busy", "package_exists", "package_version_unavailable":
+		case "package_busy", "package_exists", "package_version_unavailable", "package_up_to_date":
 			status = http.StatusConflict
 		}
 		w.WriteHeader(status)

@@ -286,6 +286,12 @@ func (m *Manager) submit(ctx context.Context, a Action, deb string) (Job, error)
 		} else if !m.known(ctx, a.Name) {
 			return Job{}, storage.Failed("package_protected")
 		}
+		if a.Action == "update" {
+			p, err := Versions(ctx, a.Name)
+			if err == nil && (p.Candidate == "" || p.Candidate == p.Version) {
+				return Job{}, storage.Failed("package_up_to_date")
+			}
+		}
 		if a.Action == "change" {
 			p, err := Versions(ctx, a.Name)
 			if err != nil || !slices.Contains(p.Versions, a.Version) {

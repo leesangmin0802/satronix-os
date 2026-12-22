@@ -1,0 +1,99 @@
+package systemadmin
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+
+	"github.com/leesangmin0802/satronix-os/internal/storage"
+)
+
+func Reply(w http.ResponseWriter, status int, value any, err error) {
+	if err != nil {
+		code := storage.ErrorCode(err)
+		switch code {
+		case "invalid_request", "invalid_ssh_port", "ssh_port_reserved", "ssh_config_invalid", "invalid_timezone", "invalid_ntp_server":
+			status = http.StatusBadRequest
+		case "ssh_config_changed", "time_config_changed":
+			status = http.StatusConflict
+		default:
+			status = http.StatusServiceUnavailable
+		}
+		value = storage.OperationError{Code: code}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func decodeStrict(w http.ResponseWriter, r *http.Request, dst any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder.DisallowUnknownFields()
+	var extra any
+	if decoder.Decode(dst) != nil || decoder.Decode(&extra) != io.EOF {
+		Reply(w, 0, nil, storage.Failed("invalid_request"))
+		return false
+	}
+	return true
+}
+
+func Handler(manager *Manager) http.Handler {
+	mux := http.NewServeMux()
+	unavailable := func(w http.ResponseWriter) bool {
+		if manager == nil {
+			Reply(w, 0, nil, storage.Failed("system_unavailable"))
+			return true
+		}
+		return false
+	}
+	mux.HandleFunc("GET /system/overview", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		Reply(w, http.StatusOK, manager.Overview(r.Context()), nil)
+	})
+	mux.HandleFunc("GET /system/ssh", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		Reply(w, http.StatusOK, manager.SSH(r.Context()), nil)
+	})
+	mux.HandleFunc("PUT /system/ssh", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req SSHRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snap, err := manager.ApplySSH(r.Context(), req)
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /system/time", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		snap, err := manager.Time(r.Context())
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("PUT /system/time", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req TimeRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snap, err := manager.ApplyTime(r.Context(), req)
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /system/external-devices", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		snap, err := manager.ExternalDevices(r.Context())
+		Reply(w, http.StatusOK, snap, err)
+	})
+	return mux
+}

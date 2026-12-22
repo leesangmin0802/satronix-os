@@ -8,6 +8,8 @@ import {
   Settings2,
   Upload,
   Search,
+  CheckCircle2,
+  X,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
@@ -15,6 +17,7 @@ import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import {
   Dialog,
+  DialogClose,
   DialogPopup,
   DialogHeader,
   DialogTitle,
@@ -32,6 +35,7 @@ import {
   SelectItem,
 } from "./components/ui/select";
 import { Spinner } from "./components/ui/spinner";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
 
 export type ManagedPackage = {
@@ -57,7 +61,8 @@ export type PackageAction =
   | "update"
   | "reinstall"
   | "change"
-  | "refresh";
+  | "refresh"
+  | "manage";
 export type PackageControl = {
   busy: boolean;
   manage: (action: PackageAction, pkg?: ManagedPackage) => void;
@@ -71,12 +76,14 @@ const labels: Record<string, string> = {
   change: "버전 변경",
   refresh: "업데이트 확인",
   external: "외부 패키지 설치",
+  manage: ko.packageManageTitle,
 };
 const failures: Record<string, string> = {
   package_protected: "시스템 필수 패키지는 여기서 변경할 수 없습니다.",
   package_busy: "다른 패키지 작업이 진행 중입니다.",
   package_exists: "이미 설치된 패키지입니다.",
   package_version_unavailable: "선택한 버전을 저장소에서 찾을 수 없습니다.",
+  package_up_to_date: ko.packageUpToDate,
   package_operation_failed:
     "패키지 작업에 실패했습니다. 의존성과 저장소 상태를 확인하세요.",
   package_interrupted: "패키지 작업이 중단되었습니다.",
@@ -85,6 +92,12 @@ const failures: Record<string, string> = {
 };
 const failure = (code?: string) =>
   failures[code ?? ""] ?? "패키지 관리 서비스에 연결할 수 없습니다.";
+
+export function isPackageLatest(pkg?: ManagedPackage): boolean {
+  if (!pkg) return false;
+  return !pkg.candidate || pkg.candidate === pkg.version;
+}
+
 async function request<T>(
   path: string,
   method = "GET",
@@ -110,6 +123,7 @@ async function request<T>(
     throw new Error(failure((await response.json().catch(() => ({}))).code));
   return (await response.json()) as T;
 }
+
 export function PackageActions({
   pkg,
   control,
@@ -123,41 +137,15 @@ export function PackageActions({
         size="sm"
         variant="outline"
         disabled={control.busy}
-        onClick={() => control.manage("update", pkg)}
+        onClick={() => control.manage("manage", pkg)}
       >
-        <Download />
-        {labels.update}
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={control.busy}
-        onClick={() => control.manage("change", pkg)}
-      >
-        <Settings2 />
-        {labels.change}
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={control.busy}
-        onClick={() => control.manage("reinstall", pkg)}
-      >
-        <RotateCcw />
-        {labels.reinstall}
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={control.busy}
-        onClick={() => control.manage("remove", pkg)}
-      >
-        <Trash2 />
-        {labels.remove}
+        <Settings2 size={14} />
+        {ko.packageManage}
       </Button>
     </div>
   );
 }
+
 export function RepositorySearch({ control }: { control: PackageControl }) {
   const [q, setQ] = useState("");
   const [results, setResults] = useState<ManagedPackage[]>([]);
@@ -205,7 +193,7 @@ export function RepositorySearch({ control }: { control: PackageControl }) {
       </div>
       {loading && <Spinner />}
       {error && (
-        <Alert variant="error">
+        <Alert variant="warning">
           <AlertTitle>{error}</AlertTitle>
         </Alert>
       )}
@@ -232,6 +220,7 @@ export function RepositorySearch({ control }: { control: PackageControl }) {
     </div>
   );
 }
+
 export function ExternalInstall({ control }: { control: PackageControl }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -253,7 +242,7 @@ export function ExternalInstall({ control }: { control: PackageControl }) {
         </AlertDescription>
       </Alert>
       {error && (
-        <Alert variant="error">
+        <Alert variant="warning">
           <AlertTitle>{error}</AlertTitle>
         </Alert>
       )}
@@ -282,6 +271,7 @@ export function ExternalInstall({ control }: { control: PackageControl }) {
     </div>
   );
 }
+
 export function PackageControlDialog({
   action,
   pkg,
@@ -297,6 +287,11 @@ export function PackageControlDialog({
     version?: string,
   ) => Promise<void>;
 }) {
+  const [tab, setTab] = useState<"update" | "change" | "reinstall" | "remove">(
+    action === "change" || action === "reinstall" || action === "remove"
+      ? action
+      : "update",
+  );
   const [confirmation, setConfirmation] = useState("");
   const [version, setVersion] = useState(
     pkg?.candidate ?? pkg?.versions?.[0] ?? "",
@@ -304,15 +299,27 @@ export function PackageControlDialog({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [versions, setVersions] = useState<string[]>(pkg?.versions ?? []);
+
   useEffect(() => {
-    if (action === "change" && pkg)
+    if ((action === "manage" || action === "change") && pkg) {
       request<ManagedPackage>(`/versions?name=${encodeURIComponent(pkg.name)}`)
         .then((data) => {
           setVersions(data.versions ?? []);
           setVersion(data.candidate ?? data.versions?.[0] ?? "");
         })
         .catch((err) => setError(err.message));
-  }, [action, pkg]);
+    }
+  }, [action, pkg?.name]);
+
+  const effectiveAction: PackageAction =
+    action === "manage" ? tab : action;
+  const latest = isPackageLatest(pkg);
+  const disableSubmit =
+    (effectiveAction === "update" && latest) ||
+    ((effectiveAction === "remove" || effectiveAction === "change") &&
+      confirmation !== pkg?.name) ||
+    (effectiveAction === "change" && !version);
+
   return (
     <Dialog
       open
@@ -320,80 +327,180 @@ export function PackageControlDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogPopup>
-        <DialogHeader>
-          <DialogTitle>{labels[action]}</DialogTitle>
-          <DialogDescription>
-            {pkg?.name ?? "Debian 저장소의 패키지 정보를 갱신합니다."}
-          </DialogDescription>
+      <DialogPopup className={action === "manage" ? "max-w-lg" : undefined} showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle>
+              {action === "manage"
+                ? `${ko.packageManageTitle} · ${pkg?.name ?? ""}`
+                : labels[action]}
+            </DialogTitle>
+            <DialogDescription>
+              {pkg?.name ?? "Debian 저장소의 패키지 정보를 갱신합니다."}
+            </DialogDescription>
+          </div>
+          <DialogClose
+            render={<Button variant="ghost" size="icon" disabled={busy} aria-label={ko.close} />}
+          >
+            <X size={18} />
+          </DialogClose>
         </DialogHeader>
+
         <DialogPanel className="grid gap-3">
-          {action === "remove" && (
-            <Alert variant="warning">
-              <AlertTitle>패키지를 제거합니다.</AlertTitle>
-              <AlertDescription>
-                다른 패키지가 의존하는 경우 제거를 중단합니다.
-              </AlertDescription>
-            </Alert>
-          )}
-          {action === "change" && (
-            <Field>
-              <FieldLabel>설치할 버전</FieldLabel>
-              <Select
-                value={version}
-                onValueChange={(value) => setVersion(value ?? "")}
+          {action === "manage" && pkg && (
+            <>
+              <div className="package-version-summary">
+                <div>
+                  <span>{ko.packageCurrentVersion}</span>
+                  <strong>{pkg.version}</strong>
+                </div>
+                <div>
+                  <span>{ko.packageCandidateVersion}</span>
+                  <div className="package-candidate-line">
+                    <strong>{pkg.candidate || pkg.version}</strong>
+                    <Badge variant={latest ? "success" : "info"}>
+                      {latest ? ko.packageLatestBadge : ko.packageNewVersionBadge}
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+
+              <Tabs
+                value={tab}
+                onValueChange={(value) => {
+                  setTab(value as typeof tab);
+                  setConfirmation("");
+                  setError("");
+                }}
+                className="package-manage-tabs"
               >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  {versions.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {value}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </Field>
+                <TabsList variant="underline">
+                  <TabsTab value="update">
+                    <Download size={14} />
+                    {labels.update}
+                  </TabsTab>
+                  <TabsTab value="change">
+                    <Settings2 size={14} />
+                    {labels.change}
+                  </TabsTab>
+                  <TabsTab value="reinstall">
+                    <RotateCcw size={14} />
+                    {labels.reinstall}
+                  </TabsTab>
+                  <TabsTab value="remove">
+                    <Trash2 size={14} />
+                    {labels.remove}
+                  </TabsTab>
+                </TabsList>
+
+                <TabsPanel value="update" className="package-manage-panel">
+                  {latest ? (
+                    <Alert variant="success">
+                      <CheckCircle2 size={16} />
+                      <AlertTitle>{ko.packageAlreadyLatest}</AlertTitle>
+                      <AlertDescription>
+                        {pkg.name} ({pkg.version})은(는) 저장소의 최신 버전입니다.
+                      </AlertDescription>
+                    </Alert>
+                  ) : (
+                    <p className="empty-copy">
+                      {pkg.version} → {pkg.candidate} 버전으로 업데이트합니다.
+                    </p>
+                  )}
+                </TabsPanel>
+
+                <TabsPanel value="change" className="package-manage-panel">
+                  <div className="grid gap-3">
+                    <Field>
+                      <FieldLabel>설치할 버전</FieldLabel>
+                      <Select
+                        value={version}
+                        onValueChange={(value) => setVersion(value ?? "")}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {versions.map((value) => (
+                            <SelectItem key={value} value={value}>
+                              {value}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </Field>
+                    <Field>
+                      <FieldLabel>패키지 이름을 입력하여 확인하세요.</FieldLabel>
+                      <Input
+                        placeholder={pkg.name}
+                        value={confirmation}
+                        onChange={(e) => setConfirmation(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                </TabsPanel>
+
+                <TabsPanel value="reinstall" className="package-manage-panel">
+                  <p className="empty-copy">
+                    {pkg.name} ({pkg.version}) 패키지를 현재 버전으로 다시 설치합니다.
+                  </p>
+                </TabsPanel>
+
+                <TabsPanel value="remove" className="package-manage-panel">
+                  <div className="grid gap-3">
+                    <Alert variant="warning">
+                      <AlertTitle>패키지를 제거합니다.</AlertTitle>
+                      <AlertDescription>
+                        다른 패키지가 의존하는 경우 제거를 중단합니다.
+                      </AlertDescription>
+                    </Alert>
+                    <Field>
+                      <FieldLabel>패키지 이름을 입력하여 확인하세요.</FieldLabel>
+                      <Input
+                        placeholder={pkg.name}
+                        value={confirmation}
+                        onChange={(e) => setConfirmation(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                </TabsPanel>
+              </Tabs>
+            </>
           )}
-          {(action === "remove" || action === "change") && (
-            <Field>
-              <FieldLabel>패키지 이름을 입력하세요.</FieldLabel>
-              <Input
-                placeholder={pkg?.name}
-                value={confirmation}
-                onChange={(e) => setConfirmation(e.target.value)}
-              />
-            </Field>
+
+          {action !== "manage" && action === "update" && (
+            latest ? (
+              <Alert variant="success">
+                <CheckCircle2 size={16} />
+                <AlertTitle>{ko.packageAlreadyLatest}</AlertTitle>
+              </Alert>
+            ) : (
+              <p>
+                {pkg?.version} → {pkg?.candidate || "저장소 최신 버전"}
+              </p>
+            )
           )}
-          {action === "update" && (
-            <p>
-              {pkg?.version} → {pkg?.candidate || "저장소 최신 버전"}
-            </p>
-          )}
+
           {error && (
-            <Alert variant="error">
+            <Alert variant="warning">
               <AlertTitle>{error}</AlertTitle>
             </Alert>
           )}
         </DialogPanel>
+
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={close}>
             {ko.close}
           </Button>
           <Button
-            variant={action === "remove" ? "destructive" : "default"}
+            variant={effectiveAction === "remove" ? "destructive" : "default"}
             loading={busy}
-            disabled={
-              ((action === "remove" || action === "change") &&
-                confirmation !== pkg?.name) ||
-              (action === "change" && !version)
-            }
+            disabled={disableSubmit}
             onClick={async () => {
               setBusy(true);
               setError("");
               try {
-                await submit(action, pkg, version);
+                await submit(effectiveAction, pkg, version);
                 close();
               } catch (err) {
                 setError(err instanceof Error ? err.message : failure());
@@ -402,13 +509,14 @@ export function PackageControlDialog({
               }
             }}
           >
-            {labels[action]}
+            {labels[effectiveAction]}
           </Button>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
 }
+
 export function PackageJobs({ jobs }: { jobs: PackageJob[] }) {
   if (!jobs.length) return null;
   return (
@@ -430,7 +538,7 @@ export function PackageJobs({ jobs }: { jobs: PackageJob[] }) {
                 job.state === "complete"
                   ? "success"
                   : job.state === "failed"
-                    ? "error"
+                    ? "warning"
                     : "outline"
               }
             >
@@ -448,6 +556,7 @@ export function PackageJobs({ jobs }: { jobs: PackageJob[] }) {
     </Card>
   );
 }
+
 export function usePackageControl() {
   const [installed, setInstalled] = useState<ManagedPackage[]>([]);
   const [jobs, setJobs] = useState<PackageJob[]>([]);
@@ -531,6 +640,7 @@ export function usePackageControl() {
     submit,
   };
 }
+
 export function PackageRefresh({ control }: { control: PackageControl }) {
   return (
     <Button
@@ -538,7 +648,7 @@ export function PackageRefresh({ control }: { control: PackageControl }) {
       disabled={control.busy}
       onClick={() => control.manage("refresh")}
     >
-      <RefreshCw />
+      <RefreshCw size={15} />
       {labels.refresh}
     </Button>
   );

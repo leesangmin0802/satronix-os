@@ -138,3 +138,20 @@ func TestSessionTimeoutAndWrongCurrentPassword(t *testing.T) {
 		t.Fatal("active session did not expire after absolute lifetime")
 	}
 }
+
+func TestActiveClientIPTracking(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, tok, err := s.Login("admin", "admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RecordClientIP(tok, "[::ffff:192.168.64.1]:54321")
+	clients := s.ActiveClients()
+	if len(clients) != 1 || clients[0].IP != "192.168.64.1" || clients[0].Username != "admin" {
+		t.Fatalf("unexpected active clients: %+v", clients)
+	}
+}

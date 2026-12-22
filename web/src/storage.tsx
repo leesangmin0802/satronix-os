@@ -10,6 +10,7 @@ import { formatCapacity } from "./capacity";
 import { ko } from "./messages";
 import { VolumeCreation } from "./volume-jobs";
 import { RaidManagement } from "./raid";
+import { SmartBadge, SmartDialog, SmartSummary, reportFor, type SmartView } from "./smart";
 
 export type StorageRole = "system" | "data" | "unknown";
 export type Partition = { device: string; sizeBytes: number | null; filesystem: string; mountPoints: string[] };
@@ -89,15 +90,17 @@ function DeviceName({ drive }: { drive: Drive }) {
   return <div className="storage-device"><HardDrive size={18} aria-hidden="true" /><div><strong>{drive.device}</strong><small>{drive.majorMinor}</small></div></div>;
 }
 
-function DriveTable({ drives }: { drives: Drive[] }) {
-  return <StorageTable columns={[ko.driveId, ko.diskRole, ko.driveSizeGB, ko.model, ko.partitionCount, ko.status, ko.temperature]} empty={ko.noDrives} rows={drives.map((drive) => ({ key: drive.device, cells: [
+function DriveTable({ drives, smart }: { drives: Drive[]; smart?: SmartView }) {
+  return <StorageTable columns={[ko.driveId, ko.diskRole, ko.driveSizeGB, ko.model, ko.partitionCount, ko.status, ko.smartTitle, ko.temperature, ko.smartDetail]} empty={ko.noDrives} rows={drives.map((drive) => ({ key: drive.device, cells: [
     <DeviceName drive={drive} />,
     <RoleBadge role={drive.role} />,
     gb(drive.sizeBytes),
     <div className="storage-cell-stack"><strong>{drive.model || ko.unavailable}</strong>{drive.transport && <small>{drive.transport.toUpperCase()}</small>}{drive.serial && <small>{ko.serialNumber} {drive.serial}</small>}</div>,
     <div className="storage-cell-stack"><span>{drive.partitions.length}{ko.itemCount}</span>{drive.partitionTable && <small>{drive.partitionTable.toUpperCase()}</small>}{drive.filesystem && <small>{drive.filesystem}</small>}</div>,
     <div className="storage-cell-stack"><span>{drive.inUse ? ko.diskInUse : ko.diskUnmounted}</span>{drive.readOnly && <Badge variant="warning">{ko.diskReadOnly}</Badge>}{drive.role === "system" && <small>{ko.systemProtected}</small>}</div>,
-    <span className="storage-muted">{ko.unavailable}</span>,
+    <SmartBadge report={reportFor(smart,drive)} failed={smart?.failed}/>,
+    <span className="storage-muted">{reportFor(smart,drive)?.temperatureC == null || smart?.failed ? "—" : `${reportFor(smart,drive)?.temperatureC} °C`}</span>,
+    <SmartDialog drive={drive} smart={smart}/>,
   ] }))} />;
 }
 
@@ -121,11 +124,11 @@ function InventoryNotice({ storage }: { storage: StorageView }) {
   return null;
 }
 
-export function StorageOverview({ storage }: { storage: StorageView }) {
+export function StorageOverview({ storage, smart }: { storage: StorageView; smart?: SmartView }) {
   return <div className="info-stack">
     <div className="storage-toolbar"><RefreshStorage storage={storage} /></div>
     <InventoryNotice storage={storage} />
-    {storage.inventory && <><StorageCard title={ko.volumes}><VolumeTable volumes={storage.inventory.volumes} /></StorageCard><StorageCard title={ko.drives}><DriveTable drives={storage.inventory.drives} /></StorageCard></>}
+    {storage.inventory && <><StorageCard title={ko.volumes}><VolumeTable volumes={storage.inventory.volumes} /></StorageCard><StorageCard title={ko.drives}><DriveTable drives={storage.inventory.drives} smart={smart} /></StorageCard></>}
   </div>;
 }
 
@@ -136,7 +139,7 @@ const pageText = {
   raid: { title: ko.raidManagement, description: ko.raidManagementDescription },
 };
 
-export function StoragePage({ page, storage }: { page: StoragePageName; storage: StorageView }) {
+export function StoragePage({ page, storage, smart }: { page: StoragePageName; storage: StorageView; smart?: SmartView }) {
   const { title, description } = pageText[page];
   const inventory = storage.inventory;
   return <>
@@ -150,7 +153,7 @@ export function StoragePage({ page, storage }: { page: StoragePageName; storage:
           <span><RoleBadge role="data" /> <strong>{inventory.drives.filter((drive) => drive.role === "data").length}</strong></span>
           {inventory.drives.some((drive) => drive.role === "unknown") && <span><RoleBadge role="unknown" /> <strong>{inventory.drives.filter((drive) => drive.role === "unknown").length}</strong></span>}
         </div>
-        <StorageCard title={ko.drives}><DriveTable drives={inventory.drives} /><p className="empty-copy">{ko.diskManagementNote}</p></StorageCard>
+        <SmartSummary drives={inventory.drives} smart={smart}/><StorageCard title={ko.drives}><DriveTable drives={inventory.drives} smart={smart} /><p className="empty-copy">{ko.diskManagementNote}</p></StorageCard>
         <StorageCard title={ko.partitions}><PartitionTable drives={inventory.drives} /></StorageCard>
       </>}
       {inventory && page === "volumes" && <StorageCard title={ko.volumes}><VolumeTable volumes={inventory.volumes} /><VolumeCreation storage={storage} /></StorageCard>}

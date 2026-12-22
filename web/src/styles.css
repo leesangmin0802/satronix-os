@@ -556,3 +556,25 @@ button:not(:disabled) { cursor: pointer; }
 .raid-estimate>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .raid-estimate strong{font-size:19px}
 @media(max-width:600px){.raid-level-options{grid-template-columns:1fr}.raid-overview>button{width:100%}.raid-card-actions{width:100%;justify-content:space-between}.raid-card-header{align-items:flex-start}}
+
+.smart-dialog-panel { display:grid; gap:16px; }
+.smart-health-line { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.smart-health-line>div { display:flex; align-items:center; gap:9px; font-weight:600; }
+.smart-health-line h3,.smart-section h3 { font-size:14px; font-weight:650; margin:0; }
+.smart-checked { font-size:12px; color:var(--muted-foreground); margin:0; }
+.smart-measurements { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.smart-measurements>div { display:grid; gap:6px; padding:13px; border:1px solid var(--border); border-radius:var(--radius); }
+.smart-measurements span { font-size:12px; color:var(--muted-foreground); }
+.smart-measurements strong { font-size:16px; font-weight:650; overflow-wrap:anywhere; }
+.smart-section { display:grid; gap:10px; }
+.smart-test-buttons { display:flex; flex-wrap:wrap; gap:7px; }
+.smart-test-progress { display:grid; gap:5px; font-size:12px; }
+.smart-confirm { display:grid; gap:10px; border:1px solid var(--border); border-radius:var(--radius); padding:12px; }
+.smart-confirm p { margin:0; font-size:13px; color:var(--muted-foreground); }
+.smart-alert-list { list-style:none; display:grid; gap:12px; margin:0; padding:0; font-size:13px; }
+.smart-alert-list li { display:flex; align-items:flex-start; gap:9px; }
+.smart-alert-list li>svg { flex:none; }
+.smart-alert-list p { margin:3px 0; color:var(--muted-foreground); }
+.smart-alert-list a,.smart-dialog-panel a { text-decoration:underline; text-underline-offset:3px; }
+.smart-reason-list { margin:4px 0 8px; padding-left:16px; list-style:disc; }
+@media(max-width:600px) { .smart-measurements {grid-template-columns:repeat(2,minmax(0,1fr));} }

@@ -10,6 +10,7 @@ import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
 import { PackagesPage } from "./packages";
 import { StoragePage, type StorageView, type StoragePageName } from "./storage";
+import type { SmartView } from "./smart";
 import { LogoutButton, PasswordForm, type AdminActions } from "./auth";
 import type { ServerStatus, ConnectionState } from "./server-status";
 
@@ -54,12 +55,12 @@ function AdminSettings({ session, onPasswordChange, onLogout }: AdminActions) {
   </div>;
 }
 
-export function SettingsPage({ page, status, connection, admin, storage }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState; admin: AdminActions; storage: StorageView }) {
+export function SettingsPage({ page, status, connection, admin, storage, smart }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState; admin: AdminActions; storage: StorageView; smart?: SmartView }) {
   if (page === "packages") return <PackagesPage />;
   if (page === "docker") return <DockerPage />;
   if (page === "file-manager") return <FileManagerPage />;
   if (page === "data-backup") return <BackupPage />;
-  if (page === "disks" || page === "volumes" || page === "raid") return <StoragePage page={page} storage={storage} />;
+  if (page === "disks" || page === "volumes" || page === "raid") return <StoragePage page={page} storage={storage} smart={smart} />;
   let content: ReactNode;
   switch (page) {
     case "shares": case "file-services": case "users": content = <SharingPage page={page} />; break;

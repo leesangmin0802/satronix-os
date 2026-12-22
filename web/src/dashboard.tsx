@@ -8,6 +8,7 @@ import { ko } from "./messages";
 import { connectionLabels, formatNetworkRate, formatNumber } from "./status-format";
 import type { ConnectionState, ServerStatus, StatusSample } from "./server-status";
 import type { StorageView } from "./storage";
+import { SmartAlerts, type SmartView } from "./smart";
 import { useSharing } from "./sharing";
 import { useDockerStatus } from "./docker";
 import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
@@ -29,12 +30,13 @@ function Metric({ title, value, unit, icon: Icon, detail, percent }: {
 
 const timeFormatter = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-export function Dashboard({ insecure, connection = "pending", status = null, samples = [], storage }: {
+export function Dashboard({ insecure, connection = "pending", status = null, samples = [], storage, smart }: {
   insecure: boolean;
   connection?: ConnectionState;
   status?: ServerStatus | null;
   samples?: StatusSample[];
   storage?: StorageView;
+  smart?: SmartView;
 }) {
   const { data: sharing } = useSharing(true);
   const { snapshot: docker } = useDockerStatus(true);
@@ -84,7 +86,7 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
           <ul className="service-list">{[ko.smb, ko.docker, ko.webFiles, ko.dataBackup].map((name) => <li key={name}><span>{name}</span><Badge variant={name===ko.smb&&sharing?.active||name===ko.docker&&docker?.available?"success":"outline"}>{name===ko.smb&&sharing?(sharing.active?ko.active:ko.inactive):name===ko.docker&&docker?(docker.available?ko.active:ko.inactive):ko.pendingData}</Badge></li>)}</ul>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Bell size={18} />{ko.notifications}</CardTitle></CardHeader><CardPanel>
-          <p className="empty-copy">{connection === "unavailable" ? ko.connectionAlert : ko.notificationsPending}</p>
+          {connection === "unavailable" && <p className="empty-copy">{ko.connectionAlert}</p>}<SmartAlerts smart={smart} drives={inventory?.drives}/>
         </CardPanel></Card>
       </div>
     </>

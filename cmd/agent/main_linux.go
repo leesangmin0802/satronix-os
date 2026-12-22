@@ -21,6 +21,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
+	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
 )
@@ -138,7 +139,11 @@ func main() {
 			defer backups.Close()
 		}
 	}
+	smart := smartadmin.New(ctx, smartadmin.LinuxBackend{OpenDisk: volumeagent.OpenVerifiedDisk})
 	mux := http.NewServeMux()
+	smartHandler := smartadmin.Handler(smart)
+	mux.Handle("/smart", smartHandler)
+	mux.Handle("/smart/", smartHandler)
 	backupHandler := backupadmin.Handler(backups)
 	mux.Handle("/backup", backupHandler)
 	mux.Handle("/backup/", backupHandler)
@@ -178,6 +183,7 @@ func main() {
 		cancel()
 	}
 	manager.Wait()
+	smart.Wait()
 	if dockerManager != nil {
 		dockerManager.Wait()
 	}

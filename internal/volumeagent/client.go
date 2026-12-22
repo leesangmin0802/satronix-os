@@ -15,6 +15,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
+	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 )
 
@@ -226,4 +227,15 @@ func (c *Client) BackupDisconnect(ctx context.Context, id, confirmation string) 
 	return c.request(ctx, http.MethodDelete, "/backup/repositories/"+id, struct {
 		Confirmation string `json:"confirmation"`
 	}{confirmation}, &struct{}{})
+}
+
+func (c *Client) Smart(ctx context.Context) (smartadmin.Snapshot, error) {
+	var snapshot smartadmin.Snapshot
+	err := c.request(ctx, http.MethodGet, "/smart", nil, &snapshot)
+	return snapshot, err
+}
+func (c *Client) SmartAction(ctx context.Context, request smartadmin.Request) (smartadmin.Job, error) {
+	var job smartadmin.Job
+	err := c.request(ctx, http.MethodPost, "/smart/actions", request, &job)
+	return job, err
 }

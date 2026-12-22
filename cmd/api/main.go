@@ -69,6 +69,8 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 		writeJSON(w, inventory)
 	})
 	registerVolumes(mux, readStorage, authentication, volumes)
+	smart, _ := volumes.(smartService)
+	registerSmart(mux, readStorage, authentication, smart)
 	if service, ok := volumes.(sharingService); ok {
 		registerSharing(mux, service)
 	} else {

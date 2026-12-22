@@ -11,6 +11,7 @@ import { ko } from "./messages";
 import type { ConnectionState, ServerStatus } from "./server-status";
 import { connectionLabels, formatNumber, formatUptime } from "./status-format";
 import { StorageOverview, type StorageView } from "./storage";
+import type { SmartView } from "./smart";
 
 export function InfoCard({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   return <Card className={`info-card ${className}`}><CardHeader><CardTitle render={<h2 />}>{title}</CardTitle></CardHeader><CardPanel>{children}</CardPanel></Card>;
@@ -133,7 +134,7 @@ function BeepInformation() {
   </InfoCard>;
 }
 
-export function SystemInformation({ status, connection, storage }: { status: ServerStatus | null; connection: ConnectionState; storage: StorageView }) {
+export function SystemInformation({ status, connection, storage, smart }: { status: ServerStatus | null; connection: ConnectionState; storage: StorageView; smart?: SmartView }) {
   return <>
     <div className="page-heading"><div><h1>{ko.systemInfo}</h1><p>{ko.serverInfoDescription}</p></div></div>
     <Tabs defaultValue="general" className="system-tabs">
@@ -142,7 +143,7 @@ export function SystemInformation({ status, connection, storage }: { status: Ser
       </TabsList></div>
       <TabsPanel value="general"><GeneralInformation status={status} connection={connection} /></TabsPanel>
       <TabsPanel value="network"><NetworkInformation status={status} /></TabsPanel>
-      <TabsPanel value="storage"><StorageOverview storage={storage} /></TabsPanel>
+      <TabsPanel value="storage"><StorageOverview storage={storage} smart={smart} /></TabsPanel>
       <TabsPanel value="services"><ServiceInformation /></TabsPanel>
       <TabsPanel value="beep"><BeepInformation /></TabsPanel>
     </Tabs>

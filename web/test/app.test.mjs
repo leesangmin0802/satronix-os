@@ -87,7 +87,7 @@ test("the HTTP warning is conditional and the notification panel remains present
   assert.match(http, /조회 대기/);
   assert.match(http, /HTTP 연결/);
   assert.match(http, /알림/);
-  assert.match(http, /시스템 알림 수집 기능을 준비 중입니다/);
+  assert.match(http, /디스크 건강 정보를 불러오는 중입니다/);
   assert.doesNotMatch(https, /HTTP 연결/);
 });
 
@@ -192,4 +192,19 @@ test("storage management renders system and data disks, partitions, mounted volu
   const missing = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage: {...storage, state:"unavailable", inventory:null} }));
   assert.match(missing, /저장소 정보를 조회할 수 없습니다/);
   assert.doesNotMatch(missing, /조회된 디스크가 없습니다/);
+});
+
+test("SMART disk cards distinguish measured warning and unsupported devices", () => {
+  const [system,data] = storage.inventory.drives;
+  const smart = { failed: false, refresh: () => {}, snapshot: {
+    available: true, revision: 1, jobs: [], reports: [
+      { disk: system, state: "unsupported", reasons: [], test: { supported: false, running: false, history: [] }, checkedAt: "2026-12-22T00:00:00Z" },
+      { disk: data, state: "warning", temperatureC: 42, reasons: ["smart_pending"], test: { supported: true, running: false, history: [] }, checkedAt: "2026-12-22T00:00:00Z" },
+    ],
+  }};
+  const disks = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage, smart }));
+  for (const label of ["SMART 상태", "SMART 상세", "미지원", "42 °C", "주의"]) assert.ok(disks.includes(label), label);
+  const summary = renderToStaticMarkup(createElement(dashboard.Dashboard, { insecure: false, status, storage, smart }));
+  assert.match(summary, /보류 섹터 감지/);
+  assert.match(summary, /\/dev\/vdb/);
 });

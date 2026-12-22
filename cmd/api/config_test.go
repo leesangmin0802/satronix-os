@@ -103,5 +103,7 @@ func TestConfigExportRestoreAndSystemResetAPI(t *testing.T) {
 	}
 	assertCode(t, request(handler, http.MethodGet, "/api/system/config/summary", "", ready), 401)
 	reopened := login(t, handler, "admin")
-	_ = rotate(t, handler, reopened)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/setup-complete", `{}`, reopened), 403)
+	readyAfterReset := rotate(t, handler, reopened)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/setup-complete", `{}`, readyAfterReset), 200)
 }

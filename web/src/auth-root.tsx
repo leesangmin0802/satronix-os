@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { App } from "./App";
 import { FileManagerPage } from "./file-manager";
 import { AuthError, AuthLayout, authRequest, FirstPasswordScreen, LoginScreen, LogoutButton, type SessionInfo } from "./auth";
+import { SetupWizard } from "./setup-wizard";
 import { Spinner } from "./components/ui/spinner";
 import { Button } from "./components/ui/button";
 import { Card, CardPanel } from "./components/ui/card";
@@ -84,5 +85,8 @@ export function AuthRoot() {
   if (!session.authenticated) return <LoginScreen onLogin={login} />;
   if (session.mustChangePassword) return <FirstPasswordScreen onPasswordChange={changePassword} onLogout={logout} />;
   if (session.fileUser) return <main className="content"><div className="file-user-heading"><span>{session.username}</span><LogoutButton onLogout={logout} /></div><FileManagerPage fileUser /></main>;
+  if (session.setupCompleted === false) {
+    return <SetupWizard onComplete={(next) => { window.location.hash = "#/dashboard"; setSession(next); }} onLogout={logout} onSessionExpired={expireSession} />;
+  }
   return <App admin={{ session, onPasswordChange: changePassword, onLogout: logout }} onSessionExpired={expireSession} />;
 }

@@ -6,7 +6,7 @@ import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { brandLogoUrl } from "./brand";
 import { ko } from "./messages";
 
-export type SessionInfo = { authenticated: boolean; username?: string; mustChangePassword: boolean; fileUser?: boolean };
+export type SessionInfo = { authenticated: boolean; username?: string; mustChangePassword: boolean; setupCompleted?: boolean; fileUser?: boolean };
 export type AdminActions = {
   session: SessionInfo;
   onPasswordChange: (current: string, replacement: string) => Promise<void>;
@@ -125,7 +125,13 @@ export function LogoutButton({ onLogout }: { onLogout: AdminActions["onLogout"] 
 }
 
 export function FirstPasswordScreen({ onPasswordChange, onLogout }: Omit<AdminActions, "session">) {
-  return <AuthLayout><Card className="auth-card">
+  return <AuthLayout><Card className="auth-card setup-card">
+    <div className="setup-steps" aria-label={ko.wizardTitle}>
+      <span className="setup-step active">{ko.wizardStepAccount}</span>
+      <span className="setup-step">{ko.wizardStepHostname}</span>
+      <span className="setup-step">{ko.wizardStepTime}</span>
+      <span className="setup-step">{ko.wizardStepStorage}</span>
+    </div>
     <CardHeader><span className="auth-security-icon"><LockKeyhole size={20} aria-hidden="true" /></span><CardTitle render={<h1 />}>{ko.firstPasswordTitle}</CardTitle><p>{ko.firstPasswordDescription}</p></CardHeader>
     <CardPanel><PasswordForm onPasswordChange={onPasswordChange} firstLogin /><div className="auth-footer"><LogoutButton onLogout={onLogout} /></div></CardPanel>
   </Card></AuthLayout>;

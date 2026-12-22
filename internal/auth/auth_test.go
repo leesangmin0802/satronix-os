@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -190,5 +191,73 @@ func TestResetToInitialReopensFirstLogin(t *testing.T) {
 	}
 	if _, _, err := s.SetInitialPassword(resetTok, Username, fixturePassword); err != nil {
 		t.Fatalf("expected initial password endpoint reopened after reset: %v", err)
+	}
+}
+
+func TestSetupCompletedLifecycleAndLegacyMigration(t *testing.T) {
+	// 1. Fresh DB keeps setupCompleted=false through initial password change until CompleteSetup, and Reset clears it.
+	dir := filepath.Join(t.TempDir(), "fresh")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, tok, err := s.Login(Username, Username, "")
+	if err != nil || !st.MustChangePassword || st.SetupCompleted {
+		t.Fatalf("expected fresh state mustChange=true setup=false, got %+v err=%v", st, err)
+	}
+	if _, err := s.CompleteSetup(tok); !errors.Is(err, ErrInitialPasswordRequired) {
+		t.Fatalf("CompleteSetup must fail before initial password change: %v", err)
+	}
+	st, ready, err := s.SetInitialPassword(tok, Username, fixturePassword)
+	if err != nil || st.MustChangePassword || st.SetupCompleted {
+		t.Fatalf("expected mustChange=false setup=false after step 1, got %+v err=%v", st, err)
+	}
+	done, err := s.CompleteSetup(ready)
+	if err != nil || !done.SetupCompleted {
+		t.Fatalf("CompleteSetup failed: %+v err=%v", done, err)
+	}
+	if err := s.ResetToInitial(); err != nil {
+		t.Fatal(err)
+	}
+	afterReset, _, err := s.Login(Username, Username, "")
+	if err != nil || !afterReset.MustChangePassword || afterReset.SetupCompleted {
+		t.Fatalf("expected reset to clear setupCompleted, got %+v err=%v", afterReset, err)
+	}
+	_ = s.Close()
+
+	// 2. Legacy DB without setup_completed column with must_change=0 migrates with setupCompleted=true.
+	legacyDir := filepath.Join(t.TempDir(), "legacy")
+	if err := os.MkdirAll(legacyDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(legacyDir, "administrator.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt, hash, _ := passwordHash(fixturePassword)
+	_, err = db.Exec(`CREATE TABLE administrator (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		salt BLOB NOT NULL CHECK (length(salt) = 16),
+		password_hash BLOB NOT NULL CHECK (length(password_hash) = 32),
+		must_change INTEGER NOT NULL CHECK (must_change IN (0, 1)),
+		failed_attempts INTEGER NOT NULL DEFAULT 0,
+		locked_until INTEGER NOT NULL DEFAULT 0
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO administrator (id, salt, password_hash, must_change) VALUES (1, ?, ?, 0)`, salt, hash); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	migrated, err := Open(legacyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
+	migState, _, err := migrated.Login(Username, fixturePassword, "")
+	if err != nil || migState.MustChangePassword || !migState.SetupCompleted {
+		t.Fatalf("expected legacy upgraded account to have setupCompleted=true, got %+v err=%v", migState, err)
 	}
 }

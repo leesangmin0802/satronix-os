@@ -124,6 +124,18 @@ func (s *Service) Register(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/auth/initial-password", passwordHandler(s.SetInitialPassword))
 	mux.HandleFunc("POST /api/auth/password", passwordHandler(s.ChangePassword))
+	mux.HandleFunc("POST /api/auth/setup-complete", func(w http.ResponseWriter, r *http.Request) {
+		var request struct{}
+		if !ReadJSONRequest(w, r, &request) {
+			return
+		}
+		state, err := s.CompleteSetup(token(r))
+		if err != nil {
+			respondAuthError(w, err)
+			return
+		}
+		respond(w, http.StatusOK, state)
+	})
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		var request struct{}
 		if !ReadJSONRequest(w, r, &request) {

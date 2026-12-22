@@ -659,3 +659,15 @@ button:not(:disabled) { cursor: pointer; }
 .config-results { margin-top: 16px; display: grid; gap: 10px; }
 .reset-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 720px) { .reset-scope-grid { grid-template-columns: 1fr; } }
+
+.setup-card { max-width: 620px; width: 100%; }
+.setup-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 14px 20px 0; }
+.setup-step { font-size: 12px; padding: 6px 8px; border-radius: var(--radius); border: 1px solid var(--border); color: var(--muted-foreground); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setup-step.active { border-color: var(--foreground); color: var(--foreground); font-weight: 600; }
+.setup-step.done { background: var(--muted); color: var(--foreground); }
+.setup-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.setup-volumes { display: grid; gap: 8px; }
+.setup-volumes h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.setup-volumes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.setup-volumes li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; }
+@media (max-width: 560px) { .setup-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

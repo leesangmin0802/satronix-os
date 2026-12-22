@@ -184,6 +184,10 @@ Debian 시스템 패키지 `lynis`(GPL-3+), `debsecan`(GPL-2+), `unattended-upgr
 
 명시적 시스템 초기화(`POST /api/system/reset`)는 확인 문구(`INITIALIZE` 또는 호스트명)를 검증한 뒤 방화벽·HTTPS·네트워크 추가 설정·공유/Docker/백업 관리 상태를 초기화하고, `auth.Service.ResetToInitial()`을 호출해 관리자 계정을 기본 `admin/admin`(`must_change=1`)으로 복원하며 모든 웹 세션을 종료합니다. Debian OS, `/srv/satronix/volumes` 데이터 볼륨 파일 및 기본 SSH·cloud-init 네트워크는 보존합니다.
 
+### 초기 설정 마법사
+
+신규 설치 또는 시스템 초기화 이후 첫 로그인 시 4단계 마법사(`1. 관리자 계정 비밀번호 변경` → `2. 장치 이름 및 .local 주소` → `3. 시간대·NTP` → `4. Btrfs 저장 공간 구성`)를 제공합니다. `administrator.sqlite`의 `setup_completed` 컬럼으로 완료 상태를 보존하며, 1단계 비밀번호 변경 전에는 기존과 동일하게 모든 일반 관리 API 및 `/api/auth/setup-complete` 접근을 차단합니다. 기존에 비밀번호 변경을 마친 VM(`must_change=0`)을 업그레이드하면 마이그레이션 시 `setup_completed=1`로 자동 전환됩니다.
+
 ## 의존성 라이선스
 
 전체 웹 의존성 및 버전은 [`web/package-lock.json`](../web/package-lock.json)에 기록합니다. 배포되는 UI의 의존성 라이선스는 [`web/public/licenses/dependencies.txt`](../web/public/licenses/dependencies.txt)에 포함합니다.
@@ -203,6 +207,6 @@ Compose YAML 파싱 라이브러리 `go.yaml.in/yaml/v3`는 MIT 및 Apache-2.0 �
 
 ## 현재 검증 범위와 후속 개발
 
-[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 16단계까지 작업을 마쳤습니다. ARM64·AMD64 시험 패키지 빌드와 `make test`를 확인했으며 ARM64 시험 VM에서 상태·인증·저장소·공유·Docker·파일·백업·RAID·SMART·네트워크·mDNS·방화벽·HTTPS·보안 점검·자동 보안 업데이트·설정 백업/복원/초기화 기능을 순차적으로 검증했습니다.
+[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 17단계까지 작업을 마쳤습니다. ARM64·AMD64 시험 패키지 빌드와 `make test`를 확인했으며 ARM64 시험 VM에서 상태·인증·저장소·공유·Docker·파일·백업·RAID·SMART·네트워크·mDNS·방화벽·HTTPS·보안 점검·자동 보안 업데이트·설정 백업/복원/초기화·초기 설정 마법사 마이그레이션을 순차적으로 검증했습니다.
 
-다음 작업은 17단계 초기 설정 마법사 기능입니다. 설치 ISO와 APT 패키지는 18단계에서 구현합니다.
+다음 작업은 18단계 설치 ISO 및 APT 패키지 생성 기능입니다. 최종 실기 검증은 19단계에서 진행합니다.

@@ -50,24 +50,27 @@ type SessionInfo struct {
 	Authenticated      bool   `json:"authenticated"`
 	Username           string `json:"username,omitempty"`
 	MustChangePassword bool   `json:"mustChangePassword"`
+	SetupCompleted     bool   `json:"setupCompleted"`
 	FileUser           bool   `json:"fileUser,omitempty"`
 	Revision           string `json:"-"`
 }
 
 type account struct {
-	salt, hash  []byte
-	mustChange  bool
-	failures    int
-	lockedUntil int64
+	salt, hash     []byte
+	mustChange     bool
+	setupCompleted bool
+	failures       int
+	lockedUntil    int64
 }
 
 type session struct {
-	mustChange bool
-	username   string
-	revision   string
-	clientIP   string
-	created    time.Time
-	lastSeen   time.Time
+	mustChange     bool
+	setupCompleted bool
+	username       string
+	revision       string
+	clientIP       string
+	created        time.Time
+	lastSeen       time.Time
 }
 
 type ActiveClient struct {
@@ -131,10 +134,23 @@ func (s *Service) initialize() error {
 		salt BLOB NOT NULL CHECK (length(salt) = 16),
 		password_hash BLOB NOT NULL CHECK (length(password_hash) = 32),
 		must_change INTEGER NOT NULL CHECK (must_change IN (0, 1)),
+		setup_completed INTEGER NOT NULL DEFAULT 0 CHECK (setup_completed IN (0, 1)),
 		failed_attempts INTEGER NOT NULL DEFAULT 0,
 		locked_until INTEGER NOT NULL DEFAULT 0
 	)`); err != nil {
 		return err
+	}
+	hasSetupCol, err := s.hasColumn("administrator", "setup_completed")
+	if err != nil {
+		return err
+	}
+	if !hasSetupCol {
+		if _, err := s.db.Exec(`ALTER TABLE administrator ADD COLUMN setup_completed INTEGER NOT NULL DEFAULT 0 CHECK (setup_completed IN (0, 1))`); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`UPDATE administrator SET setup_completed = 1 WHERE id = 1 AND must_change = 0`); err != nil {
+			return err
+		}
 	}
 	var exists int
 	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM administrator WHERE id = 1)`).Scan(&exists); err != nil {
@@ -147,8 +163,30 @@ func (s *Service) initialize() error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT OR IGNORE INTO administrator (id, salt, password_hash, must_change) VALUES (1, ?, ?, 1)`, salt, hash)
+	_, err = s.db.Exec(`INSERT OR IGNORE INTO administrator (id, salt, password_hash, must_change, setup_completed) VALUES (1, ?, ?, 1, 0)`, salt, hash)
 	return err
+}
+
+func (s *Service) hasColumn(table, column string) (bool, error) {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *Service) Close() error { return s.db.Close() }
@@ -176,7 +214,7 @@ func validNewPassword(password string) bool {
 
 func (s *Service) readAccount() (account, error) {
 	var a account
-	err := s.db.QueryRow(`SELECT salt, password_hash, must_change, failed_attempts, locked_until FROM administrator WHERE id = 1`).Scan(&a.salt, &a.hash, &a.mustChange, &a.failures, &a.lockedUntil)
+	err := s.db.QueryRow(`SELECT salt, password_hash, must_change, setup_completed, failed_attempts, locked_until FROM administrator WHERE id = 1`).Scan(&a.salt, &a.hash, &a.mustChange, &a.setupCompleted, &a.failures, &a.lockedUntil)
 	return a, err
 }
 
@@ -215,22 +253,22 @@ func newToken() (string, error) {
 
 func keyFor(token string) [32]byte { return sha256.Sum256([]byte(token)) }
 
-func info(mustChange bool) SessionInfo {
-	return SessionInfo{Authenticated: true, Username: Username, MustChangePassword: mustChange}
+func info(mustChange, setupCompleted bool) SessionInfo {
+	return SessionInfo{Authenticated: true, Username: Username, MustChangePassword: mustChange, SetupCompleted: setupCompleted}
 }
 
 func (s *Service) expired(value session, now time.Time) bool {
 	return !now.Before(value.created.Add(sessionLifetime)) || !now.Before(value.lastSeen.Add(sessionIdle))
 }
 
-func (s *Service) setSession(token string, mustChange bool) {
+func (s *Service) setSession(token string, mustChange, setupCompleted bool) {
 	now := s.now()
 	for key, value := range s.sessions {
 		if s.expired(value, now) {
 			delete(s.sessions, key)
 		}
 	}
-	s.sessions[keyFor(token)] = session{mustChange: mustChange, username: Username, created: now, lastSeen: now}
+	s.sessions[keyFor(token)] = session{mustChange: mustChange, setupCompleted: setupCompleted, username: Username, created: now, lastSeen: now}
 }
 
 // sessionLocked assumes s.mu is held and refreshes the authenticated session's idle timeout.
@@ -261,9 +299,9 @@ func (s *Service) Session(token string) SessionInfo {
 		return SessionInfo{}
 	}
 	if value.username != Username {
-		return SessionInfo{Authenticated: true, Username: value.username, FileUser: true, Revision: value.revision}
+		return SessionInfo{Authenticated: true, Username: value.username, SetupCompleted: true, FileUser: true, Revision: value.revision}
 	}
-	return info(value.mustChange)
+	return info(value.mustChange, value.setupCompleted)
 }
 
 func NormalizeClientIP(remoteAddr string) string {
@@ -351,12 +389,12 @@ func (s *Service) Login(username, password, previousToken string) (SessionInfo, 
 			return SessionInfo{}, "", err
 		}
 		delete(s.sessions, keyFor(previousToken))
-		s.setSession(token, false)
+		s.setSession(token, false, true)
 		value := s.sessions[keyFor(token)]
 		value.username = username
 		value.revision = revision
 		s.sessions[keyFor(token)] = value
-		return SessionInfo{Authenticated: true, Username: username, FileUser: true, Revision: revision}, token, nil
+		return SessionInfo{Authenticated: true, Username: username, SetupCompleted: true, FileUser: true, Revision: revision}, token, nil
 	}
 	if err := s.checkLock(&a); err != nil {
 		return SessionInfo{}, "", err
@@ -373,8 +411,8 @@ func (s *Service) Login(username, password, previousToken string) (SessionInfo, 
 		return SessionInfo{}, "", err
 	}
 	delete(s.sessions, keyFor(previousToken))
-	s.setSession(token, a.mustChange)
-	return info(a.mustChange), token, nil
+	s.setSession(token, a.mustChange, a.setupCompleted)
+	return info(a.mustChange, a.setupCompleted), token, nil
 }
 
 // SetInitialPassword completes the one-time setup for a newly initialized account.
@@ -438,8 +476,8 @@ func (s *Service) changePassword(token, current, replacement string, initial boo
 		return SessionInfo{}, "", ErrSession
 	}
 	clear(s.sessions)
-	s.setSession(newSession, false)
-	return info(false), newSession, nil
+	s.setSession(newSession, false, a.setupCompleted)
+	return info(false, a.setupCompleted), newSession, nil
 }
 
 func (s *Service) Logout(token string) {
@@ -448,7 +486,7 @@ func (s *Service) Logout(token string) {
 	delete(s.sessions, keyFor(token))
 }
 
-// ResetToInitial restores the default initial credential and forces password rotation on next login.
+// ResetToInitial restores the default initial credential and forces password rotation and wizard setup on next login.
 func (s *Service) ResetToInitial() error {
 	salt, hash, err := passwordHash(Username)
 	if err != nil {
@@ -457,11 +495,38 @@ func (s *Service) ResetToInitial() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.db.Exec(
-		`UPDATE administrator SET salt = ?, password_hash = ?, must_change = 1, failed_attempts = 0, locked_until = 0 WHERE id = 1`,
+		`UPDATE administrator SET salt = ?, password_hash = ?, must_change = 1, setup_completed = 0, failed_attempts = 0, locked_until = 0 WHERE id = 1`,
 		salt, hash,
 	); err != nil {
 		return err
 	}
 	clear(s.sessions)
 	return nil
+}
+
+// CompleteSetup marks the initial configuration wizard as finished once initial password rotation is done.
+func (s *Service) CompleteSetup(token string) (SessionInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value, ok := s.sessionLocked(token)
+	if !ok || value.username != Username {
+		return SessionInfo{}, ErrSession
+	}
+	a, err := s.readAccount()
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	if a.mustChange {
+		return SessionInfo{}, ErrInitialPasswordRequired
+	}
+	if _, err := s.db.Exec(`UPDATE administrator SET setup_completed = 1 WHERE id = 1`); err != nil {
+		return SessionInfo{}, err
+	}
+	for k, sess := range s.sessions {
+		if sess.username == Username {
+			sess.setupCompleted = true
+			s.sessions[k] = sess
+		}
+	}
+	return info(false, true), nil
 }

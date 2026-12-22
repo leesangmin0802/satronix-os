@@ -21,6 +21,7 @@ let tlsComponents;
 let securityAudit;
 let updatesComponents;
 let configBackup;
+let setupWizard;
 let packageControls;
 let systemAdmin;
 
@@ -42,6 +43,7 @@ before(async () => {
   securityAudit = await server.ssrLoadModule("/src/security-audit.tsx");
   updatesComponents = await server.ssrLoadModule("/src/updates.tsx");
   configBackup = await server.ssrLoadModule("/src/config-backup.tsx");
+  setupWizard = await server.ssrLoadModule("/src/setup-wizard.tsx");
   packageControls = await server.ssrLoadModule("/src/package-controls.tsx");
   systemAdmin = await server.ssrLoadModule("/src/system-admin.tsx");
 });
@@ -528,5 +530,46 @@ test("settings backup, restore validation, and explicit system reset views rende
   const resetMarkup = renderToStaticMarkup(createElement(configBackup.SystemResetView, { hostname: "satronix-test" }));
   for (const text of ["시스템 설정 및 관리자 계정 초기화", "초기화되는 항목", "보존되는 항목 (삭제되지 않음)", "시스템 초기화 실행"]) {
     assert.ok(resetMarkup.includes(text), text);
+  }
+});
+
+test("initial setup wizard renders 4 steps and hostname, time, and storage flows", () => {
+  const step2 = renderToStaticMarkup(createElement(setupWizard.SetupWizardView, {
+    step: 2, mdnsEnabled: true, mdnsHostname: "nas-home", onLogout: async () => {},
+  }));
+  for (const text of ["1. 관리자 계정", "2. 장치 이름", "3. 시간대", "4. 저장 공간", "nas-home.local", "적용 후 다음"]) {
+    assert.ok(step2.includes(text), text);
+  }
+
+  const step3 = renderToStaticMarkup(createElement(setupWizard.SetupWizardView, {
+    step: 3, timezone: "Asia/Seoul", timezones: ["Asia/Seoul", "UTC"], ntpEnabled: true, onLogout: async () => {},
+  }));
+  for (const text of ["시간대 및 시간 동기화", "Asia/Seoul", "NTP 자동 시간 동기화 사용"]) {
+    assert.ok(step3.includes(text), text);
+  }
+
+  const step4 = renderToStaticMarkup(createElement(setupWizard.SetupWizardView, {
+    step: 4, storage, onLogout: async () => {},
+  }));
+  for (const text of ["저장 공간(Btrfs 볼륨) 설정", "볼륨 생성", "나중에 설정하고 시작"]) {
+    assert.ok(step4.includes(text), text);
+  }
+
+  const step4WithVol = renderToStaticMarkup(createElement(setupWizard.SetupWizardView, {
+    step: 4,
+    storage: {
+      ...storage,
+      inventory: {
+        ...storage.inventory,
+        volumes: [
+          ...storage.inventory.volumes,
+          { device: "/dev/vdb", label: "DataPool", filesystem: "btrfs", mountPoints: ["/srv/satronix/volumes/test"], role: "data", sizeBytes: 20_000_000_000, usedBytes: 0, availableBytes: 20_000_000_000 },
+        ],
+      },
+    },
+    onLogout: async () => {},
+  }));
+  for (const text of ["/dev/vdb", "DataPool", "20 GB", "초기 설정 완료"]) {
+    assert.ok(step4WithVol.includes(text), text);
   }
 });

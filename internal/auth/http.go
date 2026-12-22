@@ -64,6 +64,11 @@ func setCookie(w http.ResponseWriter, r *http.Request, value string) {
 	http.SetCookie(w, cookie)
 }
 
+// ClearCookie expires the administrator session cookie in the client browser.
+func ClearCookie(w http.ResponseWriter, r *http.Request) {
+	setCookie(w, r, "")
+}
+
 // Require JSON and a custom request header. Normal cross-origin HTML forms
 // cannot send either; CrossOriginProtection also checks browser origin metadata.
 func ReadJSONRequest(w http.ResponseWriter, r *http.Request, destination any) bool {

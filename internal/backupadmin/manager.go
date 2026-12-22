@@ -313,6 +313,19 @@ func active(jobs []Job) bool {
 	}
 	return false
 }
+
+// Reset disables scheduled/manual backups and clears repository registrations without deleting external disk data.
+func (m *Manager) Reset() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if active(m.state.Jobs) {
+		return storage.Failed("backup_busy")
+	}
+	for _, repo := range m.state.Repositories {
+		_ = os.Remove(m.keyPath(repo.ID))
+	}
+	return m.save(persisted{Enabled: false})
+}
 func (m *Manager) enqueue(next persisted, job Job) (Job, error) {
 	job.State = "queued"
 	job.UpdatedAt = time.Now().UTC()

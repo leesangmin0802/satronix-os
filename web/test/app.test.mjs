@@ -20,6 +20,7 @@ let securityComponents;
 let tlsComponents;
 let securityAudit;
 let updatesComponents;
+let configBackup;
 let packageControls;
 let systemAdmin;
 
@@ -40,6 +41,7 @@ before(async () => {
   tlsComponents = await server.ssrLoadModule("/src/tls.tsx");
   securityAudit = await server.ssrLoadModule("/src/security-audit.tsx");
   updatesComponents = await server.ssrLoadModule("/src/updates.tsx");
+  configBackup = await server.ssrLoadModule("/src/config-backup.tsx");
   packageControls = await server.ssrLoadModule("/src/package-controls.tsx");
   systemAdmin = await server.ssrLoadModule("/src/system-admin.tsx");
 });
@@ -485,5 +487,46 @@ test("security audit, system updates, and dashboard reboot/security alerts rende
   }));
   for (const text of ["보안 업데이트 완료를 위해 재부팅이 필요합니다", "linux-image-6.12", "대기 중인 보안 업데이트", "수정 가능한 CVE 취약점"]) {
     assert.ok(dash.includes(text), text);
+  }
+});
+
+test("settings backup, restore validation, and explicit system reset views render controls", () => {
+  const backupMarkup = renderToStaticMarkup(createElement(configBackup.SettingsBackupView, {
+    summary: {
+      available: true,
+      hostname: "satronix-test",
+      architecture: "arm64",
+      sensitiveExcluded: true,
+      counts: { firewall: 1, sharing: 2 },
+      sections: ["network", "firewall", "tls", "system", "updates", "sharing", "fileServices", "docker", "backup"],
+    },
+    validation: {
+      valid: true,
+      format: "satronix-config-v1",
+      version: 1,
+      checksumValid: true,
+      architecture: "arm64",
+      sourceHostname: "satronix-test",
+      presentSections: ["network", "firewall"],
+      previews: [
+        { section: "network", summary: "인터페이스 1개 · mDNS 켜짐 (satronix)" },
+        { section: "firewall", summary: "켜짐 · SSH 켜짐 · 사용자 규칙 1개" },
+      ],
+      warnings: ["공유 계정 비밀번호는 내보내기에서 제외됩니다."],
+      errors: [],
+    },
+    selectedSections: ["firewall"],
+    restoreResult: {
+      restoredAt: "2026-12-23T01:00:00Z",
+      results: [{ section: "firewall", status: "applied", message: "방화벽 정책 및 규칙을 복원했습니다." }],
+    },
+  }));
+  for (const text of ["시스템 설정 내보내기", "설정 파일 내려받기 (.json)", "설정 파일 검증 및 복원", "검증 통과", "SHA-256 무결성 확인됨", "선택한 설정 복원", "적용됨"]) {
+    assert.ok(backupMarkup.includes(text), text);
+  }
+
+  const resetMarkup = renderToStaticMarkup(createElement(configBackup.SystemResetView, { hostname: "satronix-test" }));
+  for (const text of ["시스템 설정 및 관리자 계정 초기화", "초기화되는 항목", "보존되는 항목 (삭제되지 않음)", "시스템 초기화 실행"]) {
+    assert.ok(resetMarkup.includes(text), text);
   }
 });

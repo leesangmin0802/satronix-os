@@ -795,3 +795,31 @@ func (m *Manager) checkAndRenew(ctx context.Context) {
 		log.Printf("tls automatic ACME renewal failed: %v", err)
 	}
 }
+
+// Reset disables HTTPS/ACME and clears managed certificate/config state.
+func (m *Manager) Reset(_ context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rollbackTimer != nil {
+		m.rollbackTimer.Stop()
+		m.rollbackTimer = nil
+	}
+	m.pending = nil
+	m.applying = false
+	m.lastError = ""
+	m.lastRollbackReason = ""
+	clear(m.challenges)
+	m.state = EmptyState()
+	if m.backend != nil {
+		_ = m.backend.WriteAPIConfig(APIConfig{
+			Enabled:   false,
+			HTTPSPort: DefaultHTTPSPort,
+			CertPath:  ManagedCertPath,
+			KeyPath:   ManagedKeyPath,
+		})
+	}
+	_ = os.Remove(ManagedCertPath)
+	_ = os.Remove(ManagedKeyPath)
+	m.revision++
+	return m.persistLocked()
+}

@@ -78,6 +78,7 @@ curl -fsS http://127.0.0.1:8080/api/health
 | 방화벽 | `internal/firewalladmin` | `/var/lib/satronix-agent/firewall/firewall.sqlite`, `/etc/satronix/nftables/satronix.nft` |
 | HTTPS·TLS | `internal/tlsadmin`, `cmd/api/tls*.go` | `/var/lib/satronix-agent/tls/tls.sqlite`, `/etc/satronix/tls/{cert.pem,key.pem,config.json}` |
 | 보안 점검·업데이트 | `internal/securityadmin`, `cmd/api/security_updates.go` | `/var/lib/satronix-agent/security/security.sqlite`, `/etc/apt/apt.conf.d/60-satronix-security-updates.conf`, `/var/log/lynis-report.dat` |
+| 설정 백업·초기화 | `internal/configadmin`, `cmd/api/config.go`, `cmd/agent/config_hooks_linux.go` | 9개 설정 영역 JSON+SHA-256 번들 내보내기·검증·복원, 명시적 초기화(`/var/lib/satronix-os/administrator.sqlite` 초기 상태 복원 포함) |
 | 시스템·SSH·시간 | `internal/systemadmin` | `/var/lib/satronix-agent/system/system.sqlite`, `/etc/ssh/sshd_config.d/60-satronix.conf`, `/etc/systemd/timesyncd.conf.d/60-satronix.conf` |
 | 웹 화면 | `web/src` | `web/dist` 빌드 결과 및 배포된 웹 자산 |
 
@@ -177,6 +178,12 @@ Debian 시스템 패키지 `lynis`(GPL-3+), `debsecan`(GPL-2+), `unattended-upgr
 
 자동 보안 업데이트 정책은 Debian 기본 `20auto-upgrades`·`50unattended-upgrades`를 건드리지 않고 `/etc/apt/apt.conf.d/60-satronix-security-updates.conf`에 기록하며, 외부에서 수정되면 차이를 표시하고 덮어쓰기를 중단합니다. `/var/run/reboot-required`가 감지되면 대시보드와 업데이트 화면에서 재부팅 필요 알림과 원인 패키지를 표시하고 확인 후 재부팅을 실행합니다.
 
+### 시스템 설정 백업·복원 및 초기화
+
+`internal/configadmin`은 네트워크·방화벽·HTTPS/ACME·SSH/시간·자동 보안 업데이트·공유/SMB·웹 파일 관리자/SFTP·Docker Compose·백업 정책을 `satronix-config-v1` JSON + SHA-256 체크섬 번들로 내보내고 검증 후 선택한 섹션만 복원합니다. 관리자 비밀번호 해시, TLS/SFTP 개인 키, Restic 복구 키 및 공유 계정 비밀번호는 내보내기 파일에서 제외합니다.
+
+명시적 시스템 초기화(`POST /api/system/reset`)는 확인 문구(`INITIALIZE` 또는 호스트명)를 검증한 뒤 방화벽·HTTPS·네트워크 추가 설정·공유/Docker/백업 관리 상태를 초기화하고, `auth.Service.ResetToInitial()`을 호출해 관리자 계정을 기본 `admin/admin`(`must_change=1`)으로 복원하며 모든 웹 세션을 종료합니다. Debian OS, `/srv/satronix/volumes` 데이터 볼륨 파일 및 기본 SSH·cloud-init 네트워크는 보존합니다.
+
 ## 의존성 라이선스
 
 전체 웹 의존성 및 버전은 [`web/package-lock.json`](../web/package-lock.json)에 기록합니다. 배포되는 UI의 의존성 라이선스는 [`web/public/licenses/dependencies.txt`](../web/public/licenses/dependencies.txt)에 포함합니다.
@@ -196,6 +203,6 @@ Compose YAML 파싱 라이브러리 `go.yaml.in/yaml/v3`는 MIT 및 Apache-2.0 �
 
 ## 현재 검증 범위와 후속 개발
 
-[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 15단계까지 작업을 마쳤습니다. ARM64·AMD64 시험 패키지 빌드와 `make test`를 확인했으며 ARM64 시험 VM에서 상태·인증·저장소·공유·Docker·파일·백업·RAID·SMART·네트워크·mDNS·방화벽·HTTPS·보안 점검·자동 보안 업데이트 기능을 순차적으로 검증했습니다.
+[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 16단계까지 작업을 마쳤습니다. ARM64·AMD64 시험 패키지 빌드와 `make test`를 확인했으며 ARM64 시험 VM에서 상태·인증·저장소·공유·Docker·파일·백업·RAID·SMART·네트워크·mDNS·방화벽·HTTPS·보안 점검·자동 보안 업데이트·설정 백업/복원/초기화 기능을 순차적으로 검증했습니다.
 
-다음 작업은 16단계 시스템 설정 백업·복원·초기화 기능입니다. 초기 설정 마법사와 설치 ISO는 각각 17·18단계에서 구현합니다.
+다음 작업은 17단계 초기 설정 마법사 기능입니다. 설치 ISO와 APT 패키지는 18단계에서 구현합니다.

@@ -447,3 +447,21 @@ func (s *Service) Logout(token string) {
 	defer s.mu.Unlock()
 	delete(s.sessions, keyFor(token))
 }
+
+// ResetToInitial restores the default initial credential and forces password rotation on next login.
+func (s *Service) ResetToInitial() error {
+	salt, hash, err := passwordHash(Username)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.db.Exec(
+		`UPDATE administrator SET salt = ?, password_hash = ?, must_change = 1, failed_attempts = 0, locked_until = 0 WHERE id = 1`,
+		salt, hash,
+	); err != nil {
+		return err
+	}
+	clear(s.sessions)
+	return nil
+}

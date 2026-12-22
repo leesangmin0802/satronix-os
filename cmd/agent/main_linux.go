@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
+	"github.com/leesangmin0802/satronix-os/internal/configadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
 	"github.com/leesangmin0802/satronix-os/internal/firewalladmin"
@@ -330,6 +331,13 @@ func main() {
 	mux.Handle("/security/audit/", securityHandler)
 	mux.Handle("/system/updates", securityHandler)
 	mux.Handle("/system/updates/", securityHandler)
+	configManager := configadmin.New(buildConfigHooks(
+		networkManager, firewallManager, tlsManager, systemManager, securityManager,
+		sharingManager, files, sftpManager, dockerManager, backups,
+	))
+	configHandler := syncFirewallAfter(configadmin.Handler(configManager))
+	mux.Handle("/system/config/", configHandler)
+	mux.Handle("/system/reset", configHandler)
 	networkHandler := syncFirewallAfter(networkadmin.Handler(networkManager))
 	mux.Handle("/network", networkHandler)
 	mux.Handle("/network/", networkHandler)

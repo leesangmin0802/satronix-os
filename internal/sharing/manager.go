@@ -391,3 +391,18 @@ func (m *Manager) startDelete(share Share) {
 		}
 	}()
 }
+
+// Reset disables SMB publication and clears users/groups/shares metadata while preserving volume files on disk.
+func (m *Manager) Reset(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := EmptyState()
+	if err := m.backend.Apply(ctx, m.state, next); err != nil {
+		// Fall back to stopping SMB and persisting cleared state if external config was modified.
+		if stopErr := m.finish(next); stopErr != nil {
+			return err
+		}
+		return nil
+	}
+	return m.finish(next)
+}

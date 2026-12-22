@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { FileManagerPage } from "./file-manager";
 import { BackupPage } from "./backup";
@@ -10,6 +9,7 @@ import { NetworkPage } from "./network";
 import { SecurityPage } from "./security";
 import { ExternalDevicesPage, SSHManagementPage, TimeRegionPage } from "./system-admin";
 import { SystemUpdatesPage } from "./updates";
+import { SettingsBackupPage, SystemResetPage } from "./config-backup";
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
 import { PackagesPage } from "./packages";
@@ -33,10 +33,6 @@ const descriptions: Record<Exclude<SettingsPage, "packages" | "docker" | "file-m
   "settings-backup": ko.settingsBackupDescription,
   "system-reset": ko.resetDescription,
 };
-
-function PendingSettings({ title, labels, actions = [] }: { title: string; labels: string[]; actions?: string[] }) {
-  return <InfoCard title={title}><InfoRows rows={labels.map((label) => ({ label, value: ko.pendingData }))} />{actions.length > 0 && <div className="action-row">{actions.map((action) => <Button key={action} variant="outline" disabled>{action}</Button>)}</div>}<p className="empty-copy">{ko.featurePending}</p></InfoCard>;
-}
 
 function AdminSettings({ session, onPasswordChange, onLogout }: AdminActions) {
   return <div className="info-grid">
@@ -71,8 +67,8 @@ export function SettingsPage({ page, status, connection: _connection, admin, sto
     case "region": content = <TimeRegionPage onSessionExpired={onSessionExpired} />; break;
     case "external-devices": content = <ExternalDevicesPage onSessionExpired={onSessionExpired} />; break;
     case "updates": content = <SystemUpdatesPage onSessionExpired={onSessionExpired} />; break;
-    case "settings-backup": content = <PendingSettings title={ko.settingsBackup} labels={[ko.status]} actions={[ko.exportSettings, ko.restoreSettings]} />; break;
-    case "system-reset": content = <PendingSettings title={ko.systemReset} labels={[ko.status]} actions={[ko.reset]} />; break;
+    case "settings-backup": content = <SettingsBackupPage onSessionExpired={onSessionExpired} />; break;
+    case "system-reset": content = <SystemResetPage status={status} onSessionExpired={onSessionExpired} />; break;
   }
   return <><div className="page-heading"><div><h1>{pages[page].label}</h1><p>{descriptions[page]}</p></div></div><div className="info-stack">{content}</div></>;
 }

@@ -155,3 +155,40 @@ func TestActiveClientIPTracking(t *testing.T) {
 		t.Fatalf("unexpected active clients: %+v", clients)
 	}
 }
+
+func TestResetToInitialReopensFirstLogin(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	_, initial, err := s.Login(Username, Username, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ready, err := s.SetInitialPassword(initial, Username, fixturePassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SetInitialPassword(ready, fixturePassword, "another-password-15"); !errors.Is(err, ErrInitialPasswordCompleted) {
+		t.Fatalf("expected ErrInitialPasswordCompleted before reset, got %v", err)
+	}
+
+	if err := s.ResetToInitial(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Session(ready).Authenticated {
+		t.Fatal("reset must revoke all active sessions")
+	}
+	if _, _, err := s.Login(Username, fixturePassword, ""); !errors.Is(err, ErrCredentials) {
+		t.Fatal("old password remained valid after reset")
+	}
+	state, resetTok, err := s.Login(Username, Username, "")
+	if err != nil || !state.MustChangePassword {
+		t.Fatalf("expected must-change login with admin/admin after reset, got %+v err=%v", state, err)
+	}
+	if _, _, err := s.SetInitialPassword(resetTok, Username, fixturePassword); err != nil {
+		t.Fatalf("expected initial password endpoint reopened after reset: %v", err)
+	}
+}

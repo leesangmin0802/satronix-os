@@ -542,3 +542,24 @@ func (m *Manager) DashboardSummary() Summary {
 		LynisScore:           score,
 	}
 }
+
+// Reset removes SatronixOS-managed security update configuration and cached audit state.
+func (m *Manager) Reset(_ context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.auditRunning || m.updatesBusy {
+		return storage.Failed("security_updates_busy")
+	}
+	_ = os.Remove(ManagedUpdatesConfPath)
+	m.auditState = persistedAuditState{
+		Lynis:    LynisReport{Warnings: []LynisFinding{}, Suggestions: []LynisFinding{}},
+		Debsecan: DebsecanReport{Findings: []DebsecanFinding{}},
+	}
+	m.updatesState = persistedUpdatesState{
+		Policy:   UpdatesPolicy{RebootTime: DefaultRebootTime},
+		Packages: []UpdatePackage{},
+	}
+	m.auditRev++
+	m.updatesRev++
+	return m.persistLocked()
+}

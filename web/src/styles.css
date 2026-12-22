@@ -648,3 +648,14 @@ button:not(:disabled) { cursor: pointer; }
 .updates-code-block { margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
 .dashboard-security-alerts { display: grid; gap: 6px; margin-bottom: 10px; }
 .dashboard-security-alerts a { text-decoration: underline; text-underline-offset: 3px; }
+
+.config-stack { display: grid; gap: 18px; }
+.config-validation-box { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); display: grid; gap: 12px; }
+.config-section-list { display: grid; gap: 8px; }
+.config-section-list h3, .config-results h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.config-section-row { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; cursor: pointer; }
+.config-section-row > div { display: grid; gap: 2px; font-size: 13px; }
+.config-section-row small, .config-detail-notes { font-size: 12px; color: var(--muted-foreground); }
+.config-results { margin-top: 16px; display: grid; gap: 10px; }
+.reset-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 720px) { .reset-scope-grid { grid-template-columns: 1fr; } }

@@ -428,3 +428,28 @@ func (m *Manager) worker(ctx context.Context) {
 	}
 }
 func (m *Manager) Wait() { <-m.done; _ = m.db.Close() }
+
+// ProjectYAML returns the normalized compose.yaml content for a saved project.
+func (m *Manager) ProjectYAML(id string) (string, error) {
+	m.mu.Lock()
+	project, ok := m.project(id)
+	m.mu.Unlock()
+	if !ok {
+		return "", storage.Failed("compose_not_found")
+	}
+	data, err := os.ReadFile(m.projectPath(project))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// Reset removes SatronixOS-managed Compose project definitions and job history.
+func (m *Manager) Reset() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, project := range m.state.Projects {
+		_ = os.RemoveAll(filepath.Dir(m.projectPath(project)))
+	}
+	return m.save(persisted{Projects: []Project{}, Jobs: []Job{}})
+}

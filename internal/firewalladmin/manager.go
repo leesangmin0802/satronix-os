@@ -650,3 +650,25 @@ func (m *Manager) SyncIfEnabled(ctx context.Context) {
 		log.Printf("firewall service sync skipped: %v", err)
 	}
 }
+
+// Reset removes the dedicated SatronixOS firewall table and clears managed firewall state.
+func (m *Manager) Reset(ctx context.Context) error {
+	m.mu.Lock()
+	if m.rollbackTimer != nil {
+		m.rollbackTimer.Stop()
+		m.rollbackTimer = nil
+	}
+	m.pending = nil
+	m.applying = false
+	m.lastError = ""
+	m.lastRollbackReason = ""
+	if m.backend != nil && m.backend.PackageInstalled() {
+		_ = m.backend.ApplyNFT(ctx, RenderNFT(EmptyState(), ObservedServices{}), false)
+	}
+	_ = os.Remove(ManagedNFTPath)
+	m.state = EmptyState()
+	m.revision++
+	err := m.persistLocked()
+	m.mu.Unlock()
+	return err
+}

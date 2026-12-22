@@ -549,3 +549,31 @@ func (m *Manager) SetMDNS(ctx context.Context, req MDNSRequest) (Snapshot, error
 	m.mu.Unlock()
 	return m.Snapshot(ctx)
 }
+
+// Reset clears managed netplan and mDNS overrides while preserving base cloud-init networking.
+func (m *Manager) Reset(ctx context.Context) error {
+	m.mu.Lock()
+	if m.rollbackTimer != nil {
+		m.rollbackTimer.Stop()
+		m.rollbackTimer = nil
+	}
+	m.pending = nil
+	m.applying = false
+	m.lastError = ""
+	m.lastRollbackReason = ""
+	if m.backend != nil {
+		if installed, _ := m.backend.MDNSStatus(ctx); installed {
+			cfg := RenderAvahiConfig(DefaultMDNSHostname)
+			dropIn := RenderAvahiDropIn()
+			_ = m.backend.ApplyMDNS(ctx, false, cfg, dropIn)
+		}
+	}
+	_ = os.Remove(ManagedNetplanPath)
+	_ = os.Remove(ManagedAvahiPath)
+	_ = os.Remove(ManagedAvahiDropIn)
+	m.state = EmptyState()
+	m.revision++
+	err := m.persistLocked()
+	m.mu.Unlock()
+	return err
+}

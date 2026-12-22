@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
+	"github.com/leesangmin0802/satronix-os/internal/configadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
 	"github.com/leesangmin0802/satronix-os/internal/firewalladmin"
@@ -436,4 +437,30 @@ func (c *Client) ApplySystemSecurityUpdates(ctx context.Context) (securityadmin.
 func (c *Client) RebootSystem(ctx context.Context) error {
 	var ack map[string]any
 	return c.request(ctx, http.MethodPost, "/system/updates/reboot", struct{}{}, &ack)
+}
+
+func (c *Client) ConfigSummary(ctx context.Context) (configadmin.ConfigSummary, error) {
+	var sum configadmin.ConfigSummary
+	err := c.request(ctx, http.MethodGet, "/system/config/summary", nil, &sum)
+	return sum, err
+}
+func (c *Client) ConfigExport(ctx context.Context) (configadmin.ConfigBundle, error) {
+	var bundle configadmin.ConfigBundle
+	err := c.request(ctx, http.MethodGet, "/system/config/export", nil, &bundle)
+	return bundle, err
+}
+func (c *Client) ConfigValidate(ctx context.Context, req configadmin.ValidateRequest) (configadmin.ValidateResult, error) {
+	var res configadmin.ValidateResult
+	err := c.request(ctx, http.MethodPost, "/system/config/validate", req, &res)
+	return res, err
+}
+func (c *Client) ConfigRestore(ctx context.Context, req configadmin.RestoreRequest) (configadmin.RestoreResult, error) {
+	var res configadmin.RestoreResult
+	err := c.request(ctx, http.MethodPost, "/system/config/restore", req, &res)
+	return res, err
+}
+func (c *Client) SystemReset(ctx context.Context, req configadmin.ResetRequest) (configadmin.ResetResult, error) {
+	var res configadmin.ResetResult
+	err := c.request(ctx, http.MethodPost, "/system/reset", req, &res)
+	return res, err
 }

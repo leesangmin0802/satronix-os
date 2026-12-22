@@ -289,3 +289,17 @@ func (m *Manager) ExternalDevices(ctx context.Context) (ExternalDevicesSnapshot,
 	}
 	return ExternalDevicesSnapshot{Available: true, Devices: devices}, nil
 }
+
+// Reset restores default SSH/time settings and clears SatronixOS-managed drop-in overrides.
+func (m *Manager) Reset(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.backend != nil {
+		_ = m.backend.ApplySSH(ctx, true, "", "", false)
+		_, _ = m.backend.ObserveTime(ctx)
+	}
+	_ = os.Remove(ManagedSSHPath)
+	_ = os.Remove(ManagedTimesyncdPath)
+	m.state = EmptyState()
+	return m.persistLocked()
+}

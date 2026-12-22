@@ -16,6 +16,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/firewalladmin"
 	"github.com/leesangmin0802/satronix-os/internal/networkadmin"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
+	"github.com/leesangmin0802/satronix-os/internal/securityadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
@@ -400,4 +401,39 @@ func (c *Client) TLSChallenge(ctx context.Context, token string) (string, error)
 		return "", err
 	}
 	return string(data), nil
+}
+
+func (c *Client) SecurityAudit(ctx context.Context) (securityadmin.AuditSnapshot, error) {
+	var snap securityadmin.AuditSnapshot
+	err := c.request(ctx, http.MethodGet, "/security/audit", nil, &snap)
+	return snap, err
+}
+func (c *Client) RunSecurityAudit(ctx context.Context, target securityadmin.AuditTarget) (securityadmin.AuditSnapshot, error) {
+	var snap securityadmin.AuditSnapshot
+	err := c.request(ctx, http.MethodPost, "/security/audit/run", securityadmin.AuditRunRequest{Target: target}, &snap)
+	return snap, err
+}
+func (c *Client) SystemUpdates(ctx context.Context) (securityadmin.UpdatesSnapshot, error) {
+	var snap securityadmin.UpdatesSnapshot
+	err := c.request(ctx, http.MethodGet, "/system/updates", nil, &snap)
+	return snap, err
+}
+func (c *Client) ApplySystemUpdatesPolicy(ctx context.Context, req securityadmin.UpdatesPolicy) (securityadmin.UpdatesSnapshot, error) {
+	var snap securityadmin.UpdatesSnapshot
+	err := c.request(ctx, http.MethodPut, "/system/updates/policy", req, &snap)
+	return snap, err
+}
+func (c *Client) CheckSystemUpdates(ctx context.Context) (securityadmin.UpdatesSnapshot, error) {
+	var snap securityadmin.UpdatesSnapshot
+	err := c.request(ctx, http.MethodPost, "/system/updates/check", struct{}{}, &snap)
+	return snap, err
+}
+func (c *Client) ApplySystemSecurityUpdates(ctx context.Context) (securityadmin.UpdatesSnapshot, error) {
+	var snap securityadmin.UpdatesSnapshot
+	err := c.request(ctx, http.MethodPost, "/system/updates/apply", struct{}{}, &snap)
+	return snap, err
+}
+func (c *Client) RebootSystem(ctx context.Context) error {
+	var ack map[string]any
+	return c.request(ctx, http.MethodPost, "/system/updates/reboot", struct{}{}, &ack)
 }

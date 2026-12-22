@@ -41,9 +41,19 @@ type ServiceStates struct {
 	HTTPS    bool `json:"https"`
 }
 
+type SecurityAlertSummary struct {
+	RebootRequired       bool     `json:"rebootRequired"`
+	RebootPackages       []string `json:"rebootPackages"`
+	SecurityPendingCount int      `json:"securityPendingCount"`
+	FixableCVECount      int      `json:"fixableCveCount"`
+	LynisWarnings        int      `json:"lynisWarnings"`
+	LynisScore           *int     `json:"lynisScore,omitempty"`
+}
+
 type Overview struct {
-	Services ServiceStates     `json:"services"`
-	Clients  []ConnectedClient `json:"clients"`
+	Services ServiceStates         `json:"services"`
+	Clients  []ConnectedClient     `json:"clients"`
+	Security *SecurityAlertSummary `json:"security,omitempty"`
 }
 
 type SSHStatus struct {

@@ -22,6 +22,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/firewalladmin"
 	"github.com/leesangmin0802/satronix-os/internal/networkadmin"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
+	"github.com/leesangmin0802/satronix-os/internal/securityadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
 	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
@@ -198,6 +199,12 @@ func main() {
 	} else {
 		defer tlsManager.Close()
 	}
+	securityManager, err := securityadmin.Open(ctx, *state, securityadmin.LinuxBackend{})
+	if err != nil {
+		log.Printf("Security audit/update management unavailable: %v", err)
+	} else {
+		defer securityManager.Close()
+	}
 	systemManager, err = systemadmin.Open(*state, systemadmin.LinuxBackend{
 		Services: func(ctx context.Context) systemadmin.ServiceStates {
 			var s systemadmin.ServiceStates
@@ -247,6 +254,20 @@ func main() {
 				}
 			}
 			return uuids
+		},
+		SecuritySummary: func() *systemadmin.SecurityAlertSummary {
+			if securityManager == nil {
+				return nil
+			}
+			s := securityManager.DashboardSummary()
+			return &systemadmin.SecurityAlertSummary{
+				RebootRequired:       s.RebootRequired,
+				RebootPackages:       s.RebootPackages,
+				SecurityPendingCount: s.SecurityPendingCount,
+				FixableCVECount:      s.FixableCVECount,
+				LynisWarnings:        s.LynisWarnings,
+				LynisScore:           s.LynisScore,
+			}
 		},
 	})
 	if err != nil {
@@ -304,6 +325,11 @@ func main() {
 	tlsHandler := tlsadmin.Handler(tlsManager)
 	mux.Handle("/security/tls", tlsHandler)
 	mux.Handle("/security/tls/", tlsHandler)
+	securityHandler := securityadmin.Handler(securityManager)
+	mux.Handle("/security/audit", securityHandler)
+	mux.Handle("/security/audit/", securityHandler)
+	mux.Handle("/system/updates", securityHandler)
+	mux.Handle("/system/updates/", securityHandler)
 	networkHandler := syncFirewallAfter(networkadmin.Handler(networkManager))
 	mux.Handle("/network", networkHandler)
 	mux.Handle("/network/", networkHandler)

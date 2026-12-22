@@ -27,6 +27,14 @@ const (
 type LinuxBackend struct {
 	Services        func(context.Context) ServiceStates
 	BackupDeviceIDs func() map[string]bool
+	SecuritySummary func() *SecurityAlertSummary
+}
+
+func (b LinuxBackend) ObserveSecurity() *SecurityAlertSummary {
+	if b.SecuritySummary != nil {
+		return b.SecuritySummary()
+	}
+	return nil
 }
 
 func (b LinuxBackend) ObserveServices(ctx context.Context) ServiceStates {

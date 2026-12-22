@@ -84,6 +84,8 @@ func newHandlerWithTLS(readStatus func() status.Snapshot, readPackages func() ([
 	registerSystem(mux, authentication, system)
 	tlsSvc, _ := volumes.(tlsService)
 	registerTLS(mux, tlsSvc, onTLSReload)
+	secSvc, _ := volumes.(securityUpdatesService)
+	registerSecurityUpdates(mux, secSvc)
 	if service, ok := volumes.(sharingService); ok {
 		registerSharing(mux, service)
 	} else {

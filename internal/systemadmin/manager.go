@@ -134,9 +134,14 @@ func (m *Manager) Overview(ctx context.Context) Overview {
 		2222:    "sftp",
 	}
 	clients := m.backend.ObservePeers(ctx, ports)
+	var secSummary *SecurityAlertSummary
+	if obs, ok := m.backend.(interface{ ObserveSecurity() *SecurityAlertSummary }); ok {
+		secSummary = obs.ObserveSecurity()
+	}
 	return Overview{
 		Services: services,
 		Clients:  clients,
+		Security: secSummary,
 	}
 }
 

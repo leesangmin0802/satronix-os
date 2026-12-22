@@ -18,6 +18,8 @@ let storageComponents;
 let networkComponents;
 let securityComponents;
 let tlsComponents;
+let securityAudit;
+let updatesComponents;
 let packageControls;
 let systemAdmin;
 
@@ -36,6 +38,8 @@ before(async () => {
   networkComponents = await server.ssrLoadModule("/src/network.tsx");
   securityComponents = await server.ssrLoadModule("/src/security.tsx");
   tlsComponents = await server.ssrLoadModule("/src/tls.tsx");
+  securityAudit = await server.ssrLoadModule("/src/security-audit.tsx");
+  updatesComponents = await server.ssrLoadModule("/src/updates.tsx");
   packageControls = await server.ssrLoadModule("/src/package-controls.tsx");
   systemAdmin = await server.ssrLoadModule("/src/system-admin.tsx");
 });
@@ -406,4 +410,80 @@ test("TLS view renders HTTPS policy, pending rollback, certificate info, conflic
     },
   }));
   assert.ok(dash.includes("HTTPS"), "Dashboard includes HTTPS service row");
+});
+
+test("security audit, system updates, and dashboard reboot/security alerts render controls", () => {
+  const auditMarkup = renderToStaticMarkup(createElement(securityAudit.SecurityAuditView, {
+    snapshot: {
+      available: true,
+      lynisInstalled: true,
+      debsecanInstalled: true,
+      running: true,
+      runningTarget: "all",
+      lastRunAt: "2026-12-23T00:00:00Z",
+      lynis: {
+        available: true,
+        version: "3.1.4",
+        hardeningIndex: 74,
+        warningCount: 1,
+        suggestionCount: 1,
+        warnings: [{ testId: "PKGS-7388", severity: "warning", summary: "보안 저장소 확인 필요" }],
+        suggestions: [{ testId: "SSH-7408", severity: "suggestion", summary: "SSH 포워딩 비활성화 권장" }],
+      },
+      debsecan: {
+        available: true,
+        suite: "trixie",
+        totalCves: 1,
+        fixableCves: 1,
+        affectedPackages: 1,
+        findings: [{ cve: "CVE-2026-10001", package: "libssl3t64", installedVersion: "3.5.0-1", summary: "TLS vuln", fixedInSuite: true, fixedNote: "fixed in trixie-security" }],
+      },
+      revision: 2,
+    },
+  }));
+  for (const text of ["Lynis 보안 점수", "74 / 100", "PKGS-7388", "CVE-2026-10001", "libssl3t64", "전체 점검 실행"]) {
+    assert.ok(auditMarkup.includes(text), text);
+  }
+
+  const updatesMarkup = renderToStaticMarkup(createElement(updatesComponents.SystemUpdatesView, {
+    snapshot: {
+      available: true,
+      osName: "Debian GNU/Linux 13 (trixie)",
+      osVersion: "13",
+      codename: "trixie",
+      architecture: "arm64",
+      unattendedInstalled: true,
+      policy: { autoEnabled: true, cleanupUnused: true, autoReboot: false, rebootTime: "03:00" },
+      pendingCount: 2,
+      securityPendingCount: 1,
+      packages: [
+        { name: "libssl3t64", currentVersion: "3.5.0-1", candidateVersion: "3.5.0-2", security: true },
+        { name: "curl", currentVersion: "8.14.1-2", candidateVersion: "8.14.1-3", security: false },
+      ],
+      rebootRequired: true,
+      rebootPackages: ["linux-image-6.12", "libssl3t64"],
+      configConflict: true,
+      configIssue: "/etc/apt/apt.conf.d/60-satronix-security-updates.conf · 외부 수정됨",
+      configDiff: "- Auto\n+ Manual",
+      busy: false,
+      revision: 3,
+    },
+  }));
+  for (const text of ["시스템 재부팅이 필요합니다", "linux-image-6.12", "지금 재부팅", "외부 보안 업데이트 설정 변경 감지", "libssl3t64", "보안 업데이트 지금 설치", "자동 업데이트 설정 적용"]) {
+    assert.ok(updatesMarkup.includes(text), text);
+  }
+
+  const dash = renderToStaticMarkup(createElement(dashboard.Dashboard, {
+    insecure: false,
+    status,
+    storage,
+    overview: {
+      services: { smb: false, sftp: false, webFiles: false, docker: false, backup: false, firewall: true, https: false, mdns: true, ssh: true },
+      clients: [],
+      security: { rebootRequired: true, rebootPackages: ["linux-image-6.12"], securityPendingCount: 1, fixableCveCount: 2, lynisWarnings: 1, lynisScore: 74 },
+    },
+  }));
+  for (const text of ["보안 업데이트 완료를 위해 재부팅이 필요합니다", "linux-image-6.12", "대기 중인 보안 업데이트", "수정 가능한 CVE 취약점"]) {
+    assert.ok(dash.includes(text), text);
+  }
 });

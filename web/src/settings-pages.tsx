@@ -9,6 +9,7 @@ import { InfoCard, InfoRows } from "./system-information";
 import { NetworkPage } from "./network";
 import { SecurityPage } from "./security";
 import { ExternalDevicesPage, SSHManagementPage, TimeRegionPage } from "./system-admin";
+import { SystemUpdatesPage } from "./updates";
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
 import { PackagesPage } from "./packages";
@@ -69,7 +70,7 @@ export function SettingsPage({ page, status, connection: _connection, admin, sto
     case "admin-settings": content = <AdminSettings {...admin} />; break;
     case "region": content = <TimeRegionPage onSessionExpired={onSessionExpired} />; break;
     case "external-devices": content = <ExternalDevicesPage onSessionExpired={onSessionExpired} />; break;
-    case "updates": content = <PendingSettings title={ko.systemUpdate} labels={[ko.osVersion, ko.autoUpdate, ko.availableUpdate]} actions={[ko.checkUpdates]} />; break;
+    case "updates": content = <SystemUpdatesPage onSessionExpired={onSessionExpired} />; break;
     case "settings-backup": content = <PendingSettings title={ko.settingsBackup} labels={[ko.status]} actions={[ko.exportSettings, ko.restoreSettings]} />; break;
     case "system-reset": content = <PendingSettings title={ko.systemReset} labels={[ko.status]} actions={[ko.reset]} />; break;
   }

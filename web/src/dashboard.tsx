@@ -13,6 +13,15 @@ import { SmartAlerts, type SmartView } from "./smart";
 import type { ConnectedClient } from "./system-admin";
 import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
 
+export type DashboardSecuritySummary = {
+  rebootRequired: boolean;
+  rebootPackages: string[];
+  securityPendingCount: number;
+  fixableCveCount: number;
+  lynisWarnings: number;
+  lynisScore?: number;
+};
+
 export type DashboardOverview = {
   services: {
     smb: boolean;
@@ -26,6 +35,7 @@ export type DashboardOverview = {
     ssh: boolean;
   };
   clients: ConnectedClient[];
+  security?: DashboardSecuritySummary;
 };
 
 const protocolLabels: Record<string, string> = {
@@ -125,6 +135,16 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
         </div>
       </div>
       {insecure && <Alert variant="warning" className="mb-5"><CircleAlert size={17} aria-hidden="true"/><AlertTitle>{ko.httpTitle}</AlertTitle><AlertDescription>{ko.httpWarning}</AlertDescription></Alert>}
+      {overview?.security?.rebootRequired && (
+        <Alert variant="warning" className="mb-5">
+          <CircleAlert size={17} aria-hidden="true" />
+          <AlertTitle>{ko.dashboardRebootAlertTitle}</AlertTitle>
+          <AlertDescription>
+            {overview.security.rebootPackages.length > 0 ? `${overview.security.rebootPackages.join(", ")} · ` : ""}
+            <a className="underline underline-offset-3" href="#/maintenance/updates">{ko.dashboardSecurityGoUpdates}</a>
+          </AlertDescription>
+        </Alert>
+      )}
       <section className="metrics" aria-label={ko.dashboard}>
         <Metric title={ko.cpu} value={formatNumber(cpu?.usagePercent)} unit="%" icon={Cpu} percent={cpu?.usagePercent} detail={cpu ? `${cpu.cores}${ko.cpuCores}` : undefined} />
         <Metric title={ko.memory} value={formatCapacity(memory?.usedBytes, "MB")} unit="MB" icon={MemoryStick} percent={percent} detail={memory ? `/ ${formatCapacity(memory.totalBytes, "MB")} MB` : undefined} />
@@ -178,7 +198,22 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
           )}
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Bell size={18} />{ko.notifications}</CardTitle></CardHeader><CardPanel>
-          {connection === "unavailable" && <p className="empty-copy">{ko.connectionAlert}</p>}<SmartAlerts smart={smart} drives={inventory?.drives}/>
+          {connection === "unavailable" && <p className="empty-copy">{ko.connectionAlert}</p>}
+          {overview?.security && (overview.security.securityPendingCount > 0 || overview.security.fixableCveCount > 0) && (
+            <div className="dashboard-security-alerts">
+              {overview.security.securityPendingCount > 0 && (
+                <p className="empty-copy">
+                  {ko.dashboardSecurityUpdatesAlert} {overview.security.securityPendingCount}{ko.itemCount} · <a href="#/maintenance/updates">{ko.dashboardSecurityGoUpdates}</a>
+                </p>
+              )}
+              {overview.security.fixableCveCount > 0 && (
+                <p className="empty-copy">
+                  {ko.dashboardFixableCveAlert} {overview.security.fixableCveCount}{ko.itemCount} · <a href="#/connectivity/security">{ko.dashboardSecurityGoAudit}</a>
+                </p>
+              )}
+            </div>
+          )}
+          <SmartAlerts smart={smart} drives={inventory?.drives}/>
         </CardPanel></Card>
       </div>
     </>

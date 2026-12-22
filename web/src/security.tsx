@@ -18,7 +18,9 @@ import { Input } from "./components/ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Switch } from "./components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
+import { SecurityAuditSection } from "./security-audit";
 import { InfoCard, InfoRows } from "./system-information";
 import { TLSSection } from "./tls";
 
@@ -579,7 +581,7 @@ export function FirewallView({
         </div>
       </InfoCard>
 
-      {tlsSection ?? (
+      {tlsSection === null ? null : tlsSection ?? (
         <InfoCard title={ko.firewallHttpsTitle}>
           <InfoRows rows={[{ label: ko.https, value: ko.pendingData }]} />
           <p className="empty-copy">{ko.firewallHttpsPending}</p>
@@ -628,31 +630,49 @@ export function SecurityPage({ onSessionExpired }: { onSessionExpired?: () => vo
   }
 
   return (
-    <FirewallView
-      snapshot={snapshot}
-      loading={loading}
-      failed={failed}
-      busy={busy}
-      actionError={actionError}
-      onRetry={() => void refresh()}
-      onApplyPolicy={(payload) => runRequest("/api/security/firewall/policy", "POST", payload)}
-      onConfirm={async () => {
-        await runRequest("/api/security/firewall/confirm", "POST", {});
-      }}
-      onRollback={async () => {
-        await runRequest("/api/security/firewall/rollback", "POST", {});
-      }}
-      onSync={async () => {
-        await runRequest("/api/security/firewall/sync", "POST", {});
-      }}
-      onAddRule={(payload) => runRequest("/api/security/firewall/rules", "POST", payload)}
-      onToggleRule={async (payload) => {
-        await runRequest("/api/security/firewall/rules/toggle", "PUT", payload);
-      }}
-      onDeleteRule={async (id) => {
-        await runRequest(`/api/security/firewall/rules/${encodeURIComponent(id)}`, "DELETE", {});
-      }}
-      tlsSection={<TLSSection onSessionExpired={onSessionExpired} onPolicyChanged={refresh} />}
-    />
+    <Tabs defaultValue="firewall">
+      <TabsList variant="underline">
+        <TabsTab value="firewall">{ko.securityTabFirewall}</TabsTab>
+        <TabsTab value="https">{ko.securityTabHttps}</TabsTab>
+        <TabsTab value="audit">{ko.securityTabAudit}</TabsTab>
+      </TabsList>
+
+      <TabsPanel value="firewall">
+        <FirewallView
+          snapshot={snapshot}
+          loading={loading}
+          failed={failed}
+          busy={busy}
+          actionError={actionError}
+          onRetry={() => void refresh()}
+          onApplyPolicy={(payload) => runRequest("/api/security/firewall/policy", "POST", payload)}
+          onConfirm={async () => {
+            await runRequest("/api/security/firewall/confirm", "POST", {});
+          }}
+          onRollback={async () => {
+            await runRequest("/api/security/firewall/rollback", "POST", {});
+          }}
+          onSync={async () => {
+            await runRequest("/api/security/firewall/sync", "POST", {});
+          }}
+          onAddRule={(payload) => runRequest("/api/security/firewall/rules", "POST", payload)}
+          onToggleRule={async (payload) => {
+            await runRequest("/api/security/firewall/rules/toggle", "PUT", payload);
+          }}
+          onDeleteRule={async (id) => {
+            await runRequest(`/api/security/firewall/rules/${encodeURIComponent(id)}`, "DELETE", {});
+          }}
+          tlsSection={null}
+        />
+      </TabsPanel>
+
+      <TabsPanel value="https">
+        <TLSSection onSessionExpired={onSessionExpired} onPolicyChanged={refresh} />
+      </TabsPanel>
+
+      <TabsPanel value="audit">
+        <SecurityAuditSection onSessionExpired={onSessionExpired} />
+      </TabsPanel>
+    </Tabs>
   );
 }

@@ -6,7 +6,7 @@ import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { brandLogoUrl } from "./brand";
 import { ko } from "./messages";
 
-export type SessionInfo = { authenticated: boolean; username?: string; mustChangePassword: boolean };
+export type SessionInfo = { authenticated: boolean; username?: string; mustChangePassword: boolean; fileUser?: boolean };
 export type AdminActions = {
   session: SessionInfo;
   onPasswordChange: (current: string, replacement: string) => Promise<void>;
@@ -75,7 +75,7 @@ export function LoginScreen({ onLogin }: { onLogin: (username: string, password:
   return <AuthLayout><Card className="auth-card">
     <CardHeader><CardTitle render={<h1 />}>{ko.login}</CardTitle><p>{ko.loginDescription}</p></CardHeader>
     <CardPanel><form className="auth-form" onSubmit={submit}>
-      <label className="auth-field"><span>{ko.loginId}</span><Input className="auth-input" type="text" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} maxLength={128} required disabled={busy} /></label>
+      <label className="auth-field"><span>{ko.loginUserId}</span><Input className="auth-input" type="text" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} maxLength={128} required disabled={busy} /></label>
       <label className="auth-field"><span>{ko.password}</span><Input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} maxLength={512} required disabled={busy} /></label>
       <FormMessage error={error} />
       <Button type="submit" size="xl" loading={busy} className="auth-submit">{ko.login}</Button>

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
+	"github.com/leesangmin0802/satronix-os/internal/filemanager"
+	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 )
@@ -118,4 +120,35 @@ func (c *Client) DockerLogs(ctx context.Context, id string) (dockeradmin.Logs, e
 	var result dockeradmin.Logs
 	err := c.request(ctx, http.MethodGet, "/docker/containers/"+id+"/logs", nil, &result)
 	return result, err
+}
+
+func (c *Client) AuthenticateFileUser(ctx context.Context, name, password string) (sharing.Identity, error) {
+	var id sharing.Identity
+	err := c.request(ctx, http.MethodPost, "/sharing/authenticate", struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}{name, password}, &id)
+	return id, err
+}
+
+func (c *Client) SFTP(ctx context.Context) (filemanager.SFTPStatus, error) {
+	var result filemanager.SFTPStatus
+	err := c.request(ctx, http.MethodGet, "/sftp", nil, &result)
+	return result, err
+}
+func (c *Client) SetSFTP(ctx context.Context, enabled bool) (filemanager.SFTPStatus, error) {
+	var result filemanager.SFTPStatus
+	err := c.request(ctx, http.MethodPut, "/sftp/settings", struct {
+		Enabled bool `json:"enabled"`
+	}{enabled}, &result)
+	return result, err
+}
+
+func (c *Client) PackageJob(ctx context.Context, id string) (packageadmin.Job, error) {
+	if !storage.ValidJobID(id) {
+		return packageadmin.Job{}, storage.Failed("package_not_found")
+	}
+	var job packageadmin.Job
+	err := c.request(ctx, http.MethodGet, "/package-admin/jobs/"+id, nil, &job)
+	return job, err
 }

@@ -43,10 +43,11 @@ func ValidName(name string) bool {
 }
 
 type Share struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Volume  string `json:"volume"`
-	Recycle bool   `json:"recycle"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Volume   string `json:"volume"`
+	Recycle  bool   `json:"recycle"`
+	Writable bool   `json:"writable"`
 }
 type Snapshot struct {
 	Enabled bool    `json:"enabled"`
@@ -64,15 +65,19 @@ type Listing struct {
 	More    bool    `json:"more"`
 }
 type Action struct {
-	ShareID      string `json:"shareId"`
-	Action       string `json:"action"`
-	Path         string `json:"path"`
-	Destination  string `json:"destination,omitempty"`
-	Confirmation string `json:"confirmation,omitempty"`
+	ShareID            string `json:"shareId"`
+	Action             string `json:"action"`
+	Path               string `json:"path"`
+	Destination        string `json:"destination,omitempty"`
+	DestinationShareID string `json:"destinationShareId,omitempty"`
+	Confirmation       string `json:"confirmation,omitempty"`
 }
 
 func (a Action) Validate() error {
 	if !storage.ValidJobID(a.ShareID) || !ValidPath(a.Path) || a.Path == "" || a.Path == ".recycle" || !ValidPath(a.Destination) {
+		return storage.Failed("file_invalid_path")
+	}
+	if a.DestinationShareID != "" && (a.Action != "move" || !storage.ValidJobID(a.DestinationShareID)) {
 		return storage.Failed("file_invalid_path")
 	}
 	switch a.Action {
@@ -81,7 +86,7 @@ func (a Action) Validate() error {
 			return storage.Failed("invalid_request")
 		}
 	case "move":
-		if a.Destination == "" || a.Destination == ".recycle" || a.Destination == a.Path || strings.HasPrefix(a.Destination, a.Path+"/") {
+		if a.Destination == "" || a.Destination == ".recycle" || ((a.DestinationShareID == "" || a.DestinationShareID == a.ShareID) && (a.Destination == a.Path || strings.HasPrefix(a.Destination, a.Path+"/"))) {
 			return storage.Failed("file_invalid_path")
 		}
 	case "delete":
@@ -97,11 +102,11 @@ func StatusFor(err error) int {
 	switch storage.ErrorCode(err) {
 	case "invalid_request", "file_invalid_path", "confirmation_required":
 		return http.StatusBadRequest
-	case "file_disabled", "file_unsafe", "file_share_unavailable":
+	case "file_disabled", "file_unsafe", "file_share_unavailable", "file_read_only":
 		return http.StatusForbidden
 	case "file_not_found":
 		return http.StatusNotFound
-	case "file_exists", "file_not_empty", "file_changed":
+	case "file_exists", "file_not_empty", "file_changed", "file_cross_volume":
 		return http.StatusConflict
 	case "file_preview_unsupported":
 		return http.StatusUnsupportedMediaType

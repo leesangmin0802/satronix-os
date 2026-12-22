@@ -86,6 +86,9 @@ func entryKind(stat unix.Stat_t) string {
 }
 func (a *access) list(relative string, offset int) (Listing, error) {
 	result := Listing{Entries: []Entry{}, Offset: offset}
+	if !allowedPath(a.Context, relative) {
+		return result, storage.Failed("file_unsafe")
+	}
 	if offset < 0 || offset > 10_000_000 {
 		return result, storage.Failed("invalid_request")
 	}
@@ -114,6 +117,9 @@ func (a *access) list(relative string, offset int) (Listing, error) {
 	}
 	result.More = len(entries) > PageSize
 	for _, entry := range entries[:min(len(entries), PageSize)] {
+		if relative == "" && entry.Name() == ".recycle" && !allowedPath(a.Context, ".recycle") {
+			continue
+		}
 		var stat unix.Stat_t
 		if err := unix.Fstatat(fd, entry.Name(), &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			continue
@@ -139,7 +145,7 @@ func (a *access) parent(relative string) (int, string, error) {
 // Open O_PATH first to avoid opening devices or blocking on FIFOs. Reopening
 // the verified descriptor through procfs also prevents a name replacement race.
 func (a *access) readFile(relative string) (*os.File, error) {
-	if relative == "" {
+	if relative == "" || !allowedPath(a.Context, relative) {
 		return nil, storage.Failed("file_invalid_path")
 	}
 	fd, err := openUnder(a.root, relative, unix.O_PATH)
@@ -231,7 +237,10 @@ func (a *access) perform(action Action) error {
 // Anonymous temporary files prevent partial uploads from appearing in the
 // share, even if the connection or agent terminates before publication.
 func (m *Manager) upload(a *access, relative string, source io.Reader, size int64) error {
-	if relative == ".recycle" || size < 0 {
+	if !a.write && a.generation != nil {
+		return storage.Failed("file_read_only")
+	}
+	if !allowedPath(a.Context, relative) || relative == ".recycle" || size < 0 {
 		return storage.Failed("invalid_request")
 	}
 	parent, name, err := a.parent(relative)
@@ -251,7 +260,11 @@ func (m *Manager) upload(a *access, relative string, source io.Reader, size int6
 	}
 	file := os.NewFile(uintptr(fd), "upload")
 	defer file.Close()
-	written, err := io.Copy(file, &contextReader{ctx: a.Context, reader: source})
+	reader := &contextReader{ctx: a.Context, reader: source}
+	if a.check != nil {
+		reader.authorize = func() bool { return a.check(true) }
+	}
+	written, err := io.Copy(file, reader)
 	if err != nil {
 		return fileError(err)
 	}
@@ -281,4 +294,27 @@ func (m *Manager) upload(a *access, relative string, source io.Reader, size int6
 		}
 		return fileError(unix.Linkat(fd, "", current, name, unix.AT_EMPTY_PATH))
 	})
+}
+
+func (a *access) moveTo(action Action, target *access) error {
+	parent, name, err := a.parent(action.Path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parent)
+	source, err := openUnder(parent, name, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(source)
+	var st unix.Stat_t
+	if unix.Fstat(source, &st) != nil || entryKind(st) == "blocked" {
+		return storage.Failed("file_unsafe")
+	}
+	dest, newName, err := target.parent(action.Destination)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dest)
+	return fileError(unix.Renameat2(parent, name, dest, newName, unix.RENAME_NOREPLACE))
 }

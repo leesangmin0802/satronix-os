@@ -18,6 +18,7 @@ import (
 
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
+	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
@@ -94,10 +95,33 @@ func main() {
 		if err != nil {
 			log.Printf("Web file manager unavailable: %v", err)
 		} else {
+			files.Permissions = sharingManager.SharesFor
+			files.CheckAccess = sharingManager.CheckAccess
 			defer files.Close()
 		}
 	}
+	var sftpManager *filemanager.SFTPManager
+	if sharingManager != nil {
+		sftpManager, err = filemanager.OpenSFTP(*state, sharingManager)
+		if err != nil {
+			log.Printf("SFTP unavailable: %v", err)
+		} else {
+			defer sftpManager.Close()
+		}
+	}
+	packages, err := packageadmin.Open(ctx, *state)
+	if err != nil {
+		log.Printf("Package management unavailable: %v", err)
+	} else {
+		defer packages.Close()
+	}
 	mux := http.NewServeMux()
+	packageHandler := packageadmin.Handler(packages)
+	mux.Handle("/package-admin", packageHandler)
+	mux.Handle("/package-admin/", packageHandler)
+	sftpHandler := filemanager.SFTPHandler(sftpManager)
+	mux.Handle("/sftp", sftpHandler)
+	mux.Handle("/sftp/", sftpHandler)
 	fileHandler := filemanager.Handler(files)
 	mux.Handle("/files", fileHandler)
 	mux.Handle("/files/", fileHandler)

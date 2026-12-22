@@ -55,7 +55,7 @@ func fixture(t *testing.T) (*Manager, *access, string) {
 	if err = os.Mkdir(filepath.Join(root, ".recycle"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := &access{Context: context.Background(), generation: m.generation, root: fd, gid: os.Getgid(), share: share}
+	a := &access{Context: context.Background(), generation: m.generation, root: fd, gid: os.Getgid(), share: share, write: true}
 	return m, a, root
 }
 func TestConfinementAndFileActions(t *testing.T) {

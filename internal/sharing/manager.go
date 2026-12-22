@@ -26,14 +26,21 @@ type Backend interface {
 	CreateUser(context.Context, string, string) error
 	Password(context.Context, string, string, bool) error
 	CreateDirectory(context.Context, Share) error
+	DeleteDirectory(context.Context, Share) error
 }
 
 type Manager struct {
-	mu      sync.Mutex
-	db      *sql.DB
-	backend Backend
-	state   State
-	pending *State
+	mu              sync.Mutex
+	db              *sql.DB
+	backend         Backend
+	state           State
+	pending         *State
+	unknownFailures int
+	unknownLocked   time.Time
+	deleteContext   context.Context
+	deleteCancel    context.CancelFunc
+	deleteWG        sync.WaitGroup
+	deleting        map[string]bool
 }
 
 func Open(ctx context.Context, dir string, backend Backend) (*Manager, error) {
@@ -48,13 +55,25 @@ func Open(ctx context.Context, dir string, backend Backend) (*Manager, error) {
 	}
 	db.SetMaxOpenConns(1)
 	m := &Manager{db: db, backend: backend, state: EmptyState()}
-	if err = m.load(ctx); err != nil {
+	if err = m.initCredentials(); err == nil {
+		err = m.load(ctx)
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
+	m.deleteContext, m.deleteCancel = context.WithCancel(ctx)
+	m.deleting = map[string]bool{}
+	m.mu.Lock()
+	for _, share := range m.state.Shares {
+		if share.Deleting {
+			m.startDelete(share)
+		}
+	}
+	m.mu.Unlock()
 	return m, nil
 }
-func (m *Manager) Close() error { return m.db.Close() }
+func (m *Manager) Close() error { m.deleteCancel(); m.deleteWG.Wait(); return m.db.Close() }
 func (m *Manager) load(ctx context.Context) error {
 	if _, err := m.db.Exec(`CREATE TABLE IF NOT EXISTS sharing_state (id INTEGER PRIMARY KEY CHECK(id=1), current BLOB NOT NULL, pending BLOB)`); err != nil {
 		return err
@@ -190,6 +209,9 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 		if err := m.backend.CreateUser(ctx, action.Name, action.Password); err != nil {
 			return Snapshot{}, err
 		}
+		if err := m.setCredential(action.Name, action.Password); err != nil {
+			return Snapshot{}, err
+		}
 	case "user-password", "user-update", "user-delete":
 		i := userIndex(next, action.Name)
 		if i < 0 || next.Users[i].Deleted {
@@ -201,6 +223,9 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 				return Snapshot{}, storage.Failed("invalid_password")
 			}
 			if err := m.backend.Password(ctx, action.Name, action.Password, next.Users[i].Enabled); err != nil {
+				return Snapshot{}, err
+			}
+			if err := m.setCredential(action.Name, action.Password); err != nil {
 				return Snapshot{}, err
 			}
 		case "user-update":
@@ -262,12 +287,15 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 		if err := m.backend.CreateDirectory(ctx, share); err != nil {
 			return Snapshot{}, err
 		}
-	case "share-update", "share-archive", "share-restore":
+	case "share-update", "share-archive", "share-restore", "share-delete":
 		i := shareIndex(next, action.ID)
 		if i < 0 {
 			return Snapshot{}, storage.Failed("share_not_found")
 		}
 		share := &next.Shares[i]
+		if share.Deleting && action.Action != "share-delete" {
+			return Snapshot{}, storage.Failed("share_deleting")
+		}
 		switch action.Action {
 		case "share-update":
 			if !ValidShare(action.Name) {
@@ -286,6 +314,13 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 			share.Archived = true
 		case "share-restore":
 			share.Archived = false
+		case "share-delete":
+			if action.Confirmation != share.Name {
+				return Snapshot{}, storage.Failed("confirmation_required")
+			}
+			share.Archived = true
+			share.Deleting = true
+			share.DeleteError = ""
 		}
 	case "service":
 		next.Enabled = action.Enabled
@@ -295,6 +330,13 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 	// No password is serialized by commit; only account metadata and grants.
 	if err := m.commit(ctx, next); err != nil {
 		return Snapshot{}, err
+	}
+	if action.Action == "share-delete" {
+		for _, share := range m.state.Shares {
+			if share.ID == action.ID {
+				m.startDelete(share)
+			}
+		}
 	}
 	return m.snapshot(ctx), nil
 }
@@ -315,4 +357,37 @@ func (m *Manager) FileShares(ctx context.Context) ([]Share, []Volume) {
 		}
 	}
 	return shares, volumes
+}
+
+// An archived deletion remains recoverable as a pending job across an agent restart.
+func (m *Manager) startDelete(share Share) {
+	if m.deleting[share.ID] {
+		return
+	}
+	m.deleting[share.ID] = true
+	m.deleteWG.Add(1)
+	go func() {
+		defer m.deleteWG.Done()
+		err := m.backend.DeleteDirectory(m.deleteContext, share)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.deleting, share.ID)
+		if m.deleteContext.Err() != nil || m.pending != nil {
+			return
+		}
+		next := cloneState(m.state)
+		i := shareIndex(next, share.ID)
+		if i < 0 || !next.Shares[i].Deleting {
+			return
+		}
+		if err != nil {
+			next.Shares[i].DeleteError = storage.ErrorCode(err)
+			_ = m.finish(next)
+			return
+		}
+		next.Shares = slices.Delete(next.Shares, i, i+1)
+		if err = m.commit(m.deleteContext, next); err != nil {
+			log.Printf("share deletion metadata pending: %v", err)
+		}
+	}()
 }

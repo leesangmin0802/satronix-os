@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { App } from "./App";
-import { AuthError, AuthLayout, authRequest, FirstPasswordScreen, LoginScreen, type SessionInfo } from "./auth";
+import { FileManagerPage } from "./file-manager";
+import { AuthError, AuthLayout, authRequest, FirstPasswordScreen, LoginScreen, LogoutButton, type SessionInfo } from "./auth";
 import { Spinner } from "./components/ui/spinner";
 import { Button } from "./components/ui/button";
 import { Card, CardPanel } from "./components/ui/card";
@@ -82,5 +83,6 @@ export function AuthRoot() {
   if (session == null) return <AuthLayout><Card className="auth-card"><CardPanel className="auth-status" role="status">{failed ? <><p>{ko.authUnavailable}</p><Button variant="outline" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>{ko.retry}</Button></> : <><Spinner className="size-8" aria-hidden="true"/><p>{ko.authChecking}</p></>}</CardPanel></Card></AuthLayout>;
   if (!session.authenticated) return <LoginScreen onLogin={login} />;
   if (session.mustChangePassword) return <FirstPasswordScreen onPasswordChange={changePassword} onLogout={logout} />;
+  if (session.fileUser) return <main className="content"><div className="file-user-heading"><span>{session.username}</span><LogoutButton onLogout={logout} /></div><FileManagerPage fileUser /></main>;
   return <App admin={{ session, onPasswordChange: changePassword, onLogout: logout }} onSessionExpired={expireSession} />;
 }

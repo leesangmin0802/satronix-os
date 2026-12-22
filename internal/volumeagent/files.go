@@ -13,14 +13,14 @@ import (
 // Request cookies, authentication headers, and arbitrary upstream paths are
 // never forwarded to the privileged socket.
 func (c *Client) ForwardFile(w http.ResponseWriter, r *http.Request, path string) {
-	stream := path == "/files/upload" || path == "/files/download" || path == "/files/preview"
+	stream := path == "/files/upload" || path == "/files/download" || path == "/files/preview" || path == "/package-admin/external"
 	var reader io.Reader
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
 		reader = r.Body
 	}
 	if stream {
 		controller := filemanager.TransferDeadlines(w)
-		if path == "/files/upload" {
+		if path == "/files/upload" || path == "/package-admin/external" {
 			if r.ContentLength < 0 {
 				filemanager.Reply(w, nil, storage.Failed("invalid_request"))
 				return
@@ -42,7 +42,7 @@ func (c *Client) ForwardFile(w http.ResponseWriter, r *http.Request, path string
 	if reader != nil {
 		request.ContentLength = r.ContentLength
 	}
-	for _, name := range []string{"Content-Type", "Range", "If-Range"} {
+	for _, name := range []string{"Content-Type", "Range", "If-Range", "X-Satronix-File-User", "X-Satronix-File-Revision"} {
 		if value := r.Header.Get(name); value != "" {
 			request.Header.Set(name, value)
 		}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
@@ -18,13 +19,15 @@ import (
 type catalog func(context.Context) ([]sharing.Share, []sharing.Volume)
 
 type Manager struct {
-	mu         sync.Mutex
-	db         *sql.DB
-	catalog    catalog
-	enabled    bool
-	generation context.Context
-	cancel     context.CancelFunc
-	transfers  chan struct{}
+	mu          sync.Mutex
+	db          *sql.DB
+	catalog     catalog
+	Permissions func(context.Context, sharing.Identity) []sharing.AccessibleShare
+	CheckAccess func(sharing.Identity, string, bool) bool
+	enabled     bool
+	generation  context.Context
+	cancel      context.CancelFunc
+	transfers   chan struct{}
 }
 
 func Open(dir string, shares func(context.Context) ([]sharing.Share, []sharing.Volume)) (*Manager, error) {
@@ -65,43 +68,59 @@ func (m *Manager) SetEnabled(enabled bool) error {
 	m.enabled = enabled
 	return nil
 }
-func (m *Manager) Snapshot(ctx context.Context) Snapshot {
-	m.mu.Lock()
-	enabled := m.enabled
-	m.mu.Unlock()
-	result := Snapshot{Enabled: enabled, Shares: []Share{}}
-	if !enabled || m.catalog == nil {
+
+type identityKey struct{}
+
+func WithIdentity(ctx context.Context, id sharing.Identity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
+func identity(ctx context.Context) sharing.Identity {
+	if id, ok := ctx.Value(identityKey{}).(sharing.Identity); ok {
+		return id
+	}
+	return sharing.Identity{Username: "admin"}
+}
+func (m *Manager) accessible(ctx context.Context) []sharing.AccessibleShare {
+	if m.Permissions != nil {
+		return m.Permissions(ctx, identity(ctx))
+	}
+	result := []sharing.AccessibleShare{}
+	if m.catalog == nil {
 		return result
 	}
 	shares, volumes := m.catalog(ctx)
 	for _, share := range shares {
 		for _, volume := range volumes {
-			if volume.ID == share.VolumeID && !share.Archived {
-				result.Shares = append(result.Shares, Share{ID: share.ID, Name: share.Name, Volume: volume.Name, Recycle: share.Recycle})
-				break
+			if !share.Archived && share.VolumeID == volume.ID {
+				result = append(result, sharing.AccessibleShare{Share: share, Volume: volume, Writable: true})
 			}
 		}
 	}
 	return result
 }
-func (m *Manager) share(ctx context.Context, id string) (sharing.Share, sharing.Volume, error) {
-	if !storage.ValidJobID(id) {
-		return sharing.Share{}, sharing.Volume{}, storage.Failed("file_invalid_path")
+func (m *Manager) Snapshot(ctx context.Context) Snapshot {
+	m.mu.Lock()
+	enabled := m.enabled
+	m.mu.Unlock()
+	result := Snapshot{Enabled: enabled, Shares: []Share{}}
+	if !enabled {
+		return result
 	}
-	if m.catalog != nil {
-		shares, volumes := m.catalog(ctx)
-		for _, share := range shares {
-			if share.ID != id || share.Archived {
-				continue
-			}
-			for _, volume := range volumes {
-				if share.VolumeID == volume.ID {
-					return share, volume, nil
-				}
-			}
+	for _, item := range m.accessible(ctx) {
+		result.Shares = append(result.Shares, Share{ID: item.Share.ID, Name: item.Share.Name, Volume: item.Volume.Name, Recycle: item.Share.Recycle, Writable: item.Writable})
+	}
+	return result
+}
+func (m *Manager) share(ctx context.Context, id string) (sharing.Share, sharing.Volume, bool, error) {
+	if !storage.ValidJobID(id) {
+		return sharing.Share{}, sharing.Volume{}, false, storage.Failed("file_invalid_path")
+	}
+	for _, item := range m.accessible(ctx) {
+		if item.Share.ID == id {
+			return item.Share, item.Volume, item.Writable, nil
 		}
 	}
-	return sharing.Share{}, sharing.Volume{}, storage.Failed("file_share_unavailable")
+	return sharing.Share{}, sharing.Volume{}, false, storage.Failed("file_share_unavailable")
 }
 
 type access struct {
@@ -110,6 +129,8 @@ type access struct {
 	generation context.Context
 	gid        int
 	share      sharing.Share
+	write      bool
+	check      func(bool) bool
 	close      func()
 }
 
@@ -124,7 +145,7 @@ func (m *Manager) acquire(request context.Context, id string) (*access, error) {
 	ctx, cancel := context.WithCancel(request)
 	stop := context.AfterFunc(generation, cancel)
 	cleanup := func() { stop(); cancel() }
-	share, volume, err := m.share(ctx, id)
+	share, volume, writable, err := m.share(ctx, id)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -139,7 +160,12 @@ func (m *Manager) acquire(request context.Context, id string) (*access, error) {
 		cleanup()
 		return nil, storage.Failed("file_disabled")
 	}
-	return &access{Context: ctx, generation: generation, root: root, gid: gid, share: share, close: func() { unix.Close(root); cleanup() }}, nil
+	var check func(bool) bool
+	if m.CheckAccess != nil {
+		user := identity(ctx)
+		check = func(write bool) bool { return m.CheckAccess(user, share.ID, write) }
+	}
+	return &access{Context: ctx, generation: generation, root: root, gid: gid, share: share, write: writable, check: check, close: func() { unix.Close(root); cleanup() }}, nil
 }
 
 // Commit authorizes the final atomic operation again after a potentially long
@@ -150,12 +176,48 @@ func (m *Manager) commit(a *access, operation func() error) error {
 	if !m.enabled || a.Err() != nil || a.generation.Err() != nil {
 		return storage.Failed("file_disabled")
 	}
-	current, _, err := m.share(a.Context, a.share.ID)
+	current, _, write, err := m.share(a.Context, a.share.ID)
 	if err != nil {
 		return err
+	}
+	if !write || !a.write {
+		return storage.Failed("file_read_only")
 	}
 	if current.VolumeID != a.share.VolumeID || current.Recycle != a.share.Recycle {
 		return storage.Failed("file_changed")
 	}
 	return operation()
+}
+
+func allowedPath(ctx context.Context, path string) bool {
+	return identity(ctx).Username == "admin" || (path != ".recycle" && !strings.HasPrefix(path, ".recycle/"))
+}
+func (m *Manager) performAction(a *access, action Action) error {
+	if !a.write {
+		return storage.Failed("file_read_only")
+	}
+	if !allowedPath(a.Context, action.Path) || !allowedPath(a.Context, action.Destination) {
+		return storage.Failed("file_unsafe")
+	}
+	if action.Action != "move" || action.DestinationShareID == "" || action.DestinationShareID == action.ShareID {
+		return m.commit(a, func() error { return a.perform(action) })
+	}
+	target, err := m.acquire(a.Context, action.DestinationShareID)
+	if err != nil {
+		return err
+	}
+	defer target.close()
+	if a.share.VolumeID != target.share.VolumeID {
+		return storage.Failed("file_cross_volume")
+	}
+	return m.commit(a, func() error {
+		_, _, w, err := m.share(target.Context, target.share.ID)
+		if err != nil {
+			return err
+		}
+		if !w || !target.write {
+			return storage.Failed("file_read_only")
+		}
+		return a.moveTo(action, target)
+	})
 }

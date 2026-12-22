@@ -52,6 +52,8 @@ type Share = {
   grants: Grant[];
   recycle: boolean;
   archived: boolean;
+  deleting?: boolean;
+  deleteError?: string;
 };
 type Volume = { id: string; name: string; path: string };
 type Snapshot = {
@@ -882,6 +884,7 @@ function ShareDialog({
   );
 }
 function shareStatus(data: Snapshot, share: Share) {
+  if (share.deleting) return share.deleteError ? "삭제 실패" : "삭제 중";
   if (share.archived) return ko.shareArchived;
   if (
     !data.active ||
@@ -950,7 +953,21 @@ function SharesPage({
             share.recycle ? ko.active : ko.inactive,
             <Badge variant="outline">{shareStatus(data, share)}</Badge>,
             <div className="sharing-actions">
-              {share.archived ? (
+              {share.deleting ? (
+                share.deleteError ? (
+                  <ConfirmDialog
+                    name={share.name}
+                    title="공유 폴더 삭제 재시도"
+                    description="남은 데이터를 영구적으로 삭제합니다."
+                    action={{ action: "share-delete", id: share.id }}
+                    apply={apply}
+                    disabled={disabled}
+                    trigger="재시도"
+                  />
+                ) : (
+                  <span role="status">삭제 중</span>
+                )
+              ) : share.archived ? (
                 <SharingDialog
                   title={ko.shareRestore}
                   description={ko.shareRestoreHint}
@@ -980,6 +997,17 @@ function SharesPage({
                     trigger={ko.shareArchive}
                   />
                 </>
+              )}
+              {!share.deleting && (
+                <ConfirmDialog
+                  name={share.name}
+                  title="공유 폴더 영구 삭제"
+                  description="공유 폴더와 모든 파일 및 휴지통을 영구 삭제합니다. 복구할 수 없습니다."
+                  action={{ action: "share-delete", id: share.id }}
+                  apply={apply}
+                  disabled={disabled}
+                  trigger={ko.delete}
+                />
               )}
             </div>,
           ],
@@ -1089,7 +1117,9 @@ export function SharingPage({
 }: {
   page: "users" | "shares" | "file-services";
 }) {
-  const { data, loading, error, refresh, apply } = useSharing();
+  const { data, loading, error, refresh, apply } = useSharing(
+    page === "shares",
+  );
   const disabled = loading || !!error || !!data?.configurationChanged;
   return (
     <>
@@ -1129,8 +1159,111 @@ export function SharingPage({
       ) : page === "shares" ? (
         <SharesPage data={data} apply={apply} disabled={disabled} />
       ) : (
-        <><ServicesPage data={data} apply={apply} disabled={disabled} /><FileManagerSettings /></>
+        <>
+          <ServicesPage data={data} apply={apply} disabled={disabled} />
+          <SFTPSettings />
+          <FileManagerSettings />
+        </>
       )}
     </>
+  );
+}
+
+function SFTPSettings() {
+  const [data, setData] = useState<{
+    enabled: boolean;
+    active: boolean;
+    port: number;
+    fingerprint?: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch("/api/sftp", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error();
+      setData(await response.json());
+      setError("");
+    } catch {
+      setError("SFTP 서비스 정보를 조회할 수 없습니다.");
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  async function change(enabled: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/sftp/settings", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Satronix-Request": "1",
+        },
+        body: JSON.stringify({ enabled }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) throw new Error();
+      setData(await response.json());
+    } catch {
+      setError("SFTP 설정을 적용할 수 없습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <InfoCard title="SFTP">
+      <div className="file-setting">
+        <div className="volume-job-icon">
+          <Server size={20} />
+        </div>
+        <div className="file-setting-copy">
+          <strong>SFTP</strong>
+          <p>파일 공유 전용 계정과 사용자·그룹 권한을 사용합니다.</p>
+        </div>
+        <Switch
+          aria-label="SFTP 활성화"
+          checked={data?.enabled ?? false}
+          disabled={!data || busy}
+          onCheckedChange={change}
+        />
+      </div>
+      {data && (
+        <InfoRows
+          rows={[
+            {
+              label: ko.status,
+              value: (
+                <Badge variant={data.active ? "success" : "outline"}>
+                  {data.active ? ko.active : ko.inactive}
+                </Badge>
+              ),
+            },
+            { label: "포트", value: `TCP ${data.port}` },
+            {
+              label: "접속 주소",
+              value: `sftp://${typeof window === "undefined" ? "satronix.local" : window.location.hostname}:${data.port}`,
+            },
+            { label: "호스트 키 지문", value: data.fingerprint ?? "—" },
+          ]}
+        />
+      )}
+      <p className="empty-copy">
+        기존 파일 공유 계정은 비밀번호를 한 번 다시 설정하면 웹 파일 관리자와
+        SFTP 로그인을 사용할 수 있습니다.
+      </p>
+      {error && (
+        <Alert variant="error">
+          <AlertTitle>{error}</AlertTitle>
+          <Button variant="outline" onClick={load}>
+            {ko.retry}
+          </Button>
+        </Alert>
+      )}
+    </InfoCard>
   );
 }

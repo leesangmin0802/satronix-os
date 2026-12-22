@@ -19,7 +19,7 @@ type InstalledPackage struct {
 var openJDKPackage = regexp.MustCompile(`^openjdk-[0-9]+-(jre|jdk)(-headless)?$`)
 var phpPackage = regexp.MustCompile(`^php[0-9]+\.[0-9]+(-cli|-fpm)?$`)
 
-func applicationForPackage(name string) string {
+func ApplicationForPackage(name string) string {
 	switch name {
 	case "docker-ce", "docker.io":
 		return "docker"
@@ -56,7 +56,7 @@ func ReadInstalledPackages(root fs.FS) ([]InstalledPackage, error) {
 	finish := func() {
 		fields := strings.Fields(state)
 		if len(fields) == 3 && fields[2] == "installed" && version != "" {
-			if application := applicationForPackage(name); application != "" {
+			if application := ApplicationForPackage(name); application != "" {
 				item := InstalledPackage{Application: application, Name: name, Version: version}
 				if !seen[item] {
 					result = append(result, item)

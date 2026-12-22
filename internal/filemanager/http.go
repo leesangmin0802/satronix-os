@@ -51,13 +51,21 @@ func (w StreamWriter) Write(p []byte) (int, error) {
 }
 
 type contextReader struct {
-	ctx    context.Context
-	reader io.Reader
+	ctx       context.Context
+	reader    io.Reader
+	authorize func() bool
+	lastCheck time.Time
 }
 
 func (r *contextReader) Read(p []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
+	}
+	if r.authorize != nil && time.Since(r.lastCheck) >= time.Second {
+		if !r.authorize() {
+			return 0, storage.Failed("file_read_only")
+		}
+		r.lastCheck = time.Now()
 	}
 	return r.reader.Read(p)
 }

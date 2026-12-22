@@ -61,7 +61,13 @@ import {
 } from "./components/ui/table";
 import { ko } from "./messages";
 
-type Share = { id: string; name: string; volume: string; recycle: boolean };
+type Share = {
+  id: string;
+  name: string;
+  volume: string;
+  recycle: boolean;
+  writable?: boolean;
+};
 type Snapshot = { enabled: boolean; shares: Share[] };
 type Entry = {
   name: string;
@@ -75,6 +81,7 @@ type Action = {
   action: "mkdir" | "move" | "delete";
   path: string;
   destination?: string;
+  destinationShareId?: string;
   confirmation?: string;
 };
 type Operation =
@@ -98,6 +105,8 @@ const messages: Record<string, string> = {
   file_changed: ko.fileManagerChanged,
   file_storage_full: ko.fileManagerFull,
   file_busy: ko.fileManagerBusy,
+  file_read_only: "읽기 전용 공유 폴더입니다.",
+  file_cross_volume: "다른 볼륨으로 이동하려면 다운로드 후 업로드하세요.",
   file_preview_unsupported: ko.fileManagerPreviewUnsupported,
   file_preview_too_large: ko.fileManagerPreviewLarge,
   file_unavailable: ko.fileManagerUnavailable,
@@ -439,15 +448,147 @@ function Preview({
     <pre className="file-preview-text">{preview.text}</pre>
   );
 }
+function DestinationPicker({
+  shares,
+  shareId,
+  path,
+  sourceShare,
+  sourcePath,
+  onChange,
+}: {
+  shares: Share[];
+  shareId: string;
+  path: string;
+  sourceShare: Share;
+  sourcePath: string;
+  onChange: (id: string, path: string) => void;
+}) {
+  const target = shares.find((s) => s.id === shareId) ?? sourceShare;
+  const [offset, setOffset] = useState(0);
+  const { listing, loading, error } = useListing(target.id, path, offset, 0);
+  function navigate(id: string, next: string) {
+    setOffset(0);
+    onChange(id, next);
+  }
+  return (
+    <div className="destination-picker">
+      <div className="destination-shares">
+        {shares
+          .filter((s) => s.writable !== false)
+          .map((s) => (
+            <Button
+              key={s.id}
+              size="sm"
+              variant={s.id === target.id ? "secondary" : "outline"}
+              disabled={s.volume !== sourceShare.volume}
+              onClick={() => navigate(s.id, "")}
+            >
+              <HardDrive size={16} />
+              {s.name}
+            </Button>
+          ))}
+      </div>
+      <div className="destination-location">
+        <Button
+          size="icon-sm"
+          variant="outline"
+          disabled={!path}
+          aria-label={ko.fileManagerUp}
+          onClick={() => navigate(target.id, parent(path))}
+        >
+          <ArrowLeft />
+        </Button>
+        <Breadcrumb
+          share={target}
+          path={path}
+          navigate={(next) => navigate(target.id, next)}
+        />
+      </div>
+      <div className="destination-folders">
+        {loading ? (
+          <div className="file-preview-loading">
+            <Spinner />
+          </div>
+        ) : error ? (
+          <Alert variant="error">
+            <AlertTitle>{error}</AlertTitle>
+          </Alert>
+        ) : listing?.entries.filter(
+            (e) =>
+              e.kind === "directory" &&
+              !(
+                target.id === sourceShare.id &&
+                (join(path, e.name) === sourcePath ||
+                  join(path, e.name).startsWith(sourcePath + "/"))
+              ),
+          ).length ? (
+          listing.entries
+            .filter(
+              (e) =>
+                e.kind === "directory" &&
+                !(
+                  target.id === sourceShare.id &&
+                  (join(path, e.name) === sourcePath ||
+                    join(path, e.name).startsWith(sourcePath + "/"))
+                ),
+            )
+            .map((e) => (
+              <Button
+                className="destination-folder"
+                key={e.name}
+                variant="ghost"
+                onClick={() => navigate(target.id, join(path, e.name))}
+              >
+                <Folder size={18} />
+                <span>
+                  {e.name === ".recycle" ? ko.fileManagerTrash : e.name}
+                </span>
+                <ChevronRight size={15} />
+              </Button>
+            ))
+        ) : (
+          <p className="file-hint">하위 폴더가 없습니다.</p>
+        )}
+      </div>
+      {listing && (offset > 0 || listing.more) && (
+        <div className="file-footer">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!offset}
+            onClick={() => setOffset(Math.max(0, offset - pageSize))}
+          >
+            {ko.fileManagerPrevious}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!listing.more}
+            onClick={() => setOffset(offset + pageSize)}
+          >
+            {ko.fileManagerNext}
+          </Button>
+        </div>
+      )}
+      <p className="file-hint">
+        선택한 위치 · {target.name}
+        {path ? ` / ${path.replaceAll("/", " / ")}` : ""}
+      </p>
+    </div>
+  );
+}
+
 function ActionDialog({
   operation,
   share,
+  shares,
   path,
   close,
   complete,
 }: {
   operation: Operation;
   share: Share;
+  shares: Share[];
   path: string;
   close: () => void;
   complete: () => void;
@@ -455,7 +596,12 @@ function ActionDialog({
   const entry = operation.type === "mkdir" ? null : operation.entry;
   const [name, setName] = useState(entry?.name ?? "");
   const [target, setTarget] = useState(path);
+  const [targetShare, setTargetShare] = useState(share.id);
+
   const [confirmation, setConfirmation] = useState("");
+  const confirmed =
+    entry != null &&
+    confirmation.normalize("NFC") === entry.name.normalize("NFC");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const deleteToTrash =
@@ -482,9 +628,12 @@ function ActionDialog({
             : "delete",
       path: join(path, entry?.name ?? name),
     };
-    if (operation.type === "move") action.destination = join(target, name);
+    if (operation.type === "move") {
+      action.destination = join(target, name);
+      action.destinationShareId = targetShare;
+    }
     if (operation.type === "delete")
-      action.confirmation = join(path, confirmation);
+      action.confirmation = confirmed ? join(path, entry!.name) : "";
     try {
       await json(
         "/api/files/actions",
@@ -507,7 +656,11 @@ function ActionDialog({
       }}
     >
       <DialogPopup
-        className={operation.type === "preview" ? "sm:max-w-3xl" : ""}
+        className={
+          operation.type === "preview" || operation.type === "move"
+            ? "sm:max-w-3xl"
+            : ""
+        }
         showCloseButton={!busy}
       >
         <DialogHeader>
@@ -543,7 +696,7 @@ function ActionDialog({
             </DialogFooter>
           </>
         ) : (
-          <form onSubmit={submit}>
+          <form className="flex min-h-0 flex-col" onSubmit={submit}>
             <DialogPanel className="grid gap-4">
               {operation.type === "delete" ? (
                 <>
@@ -584,15 +737,17 @@ function ActionDialog({
                     />
                   </Field>
                   {operation.type === "move" && (
-                    <Field>
-                      <FieldLabel>{ko.fileManagerMoveTo}</FieldLabel>
-                      <Input
-                        value={target}
-                        onChange={(event) => setTarget(event.target.value)}
-                        placeholder={ko.fileManagerRoot}
-                      />
-                      <p className="file-hint">{ko.fileManagerMoveHint}</p>
-                    </Field>
+                    <DestinationPicker
+                      shares={shares}
+                      shareId={targetShare}
+                      path={target}
+                      sourceShare={share}
+                      sourcePath={join(path, entry!.name)}
+                      onChange={(id, next) => {
+                        setTargetShare(id);
+                        setTarget(next);
+                      }}
+                    />
                   )}
                 </>
               )}
@@ -602,7 +757,7 @@ function ActionDialog({
                 </Alert>
               )}
             </DialogPanel>
-            <DialogFooter>
+            <DialogFooter className="shrink-0">
               <Button variant="outline" disabled={busy} onClick={close}>
                 {ko.fileManagerCancel}
               </Button>
@@ -614,15 +769,23 @@ function ActionDialog({
                 loading={busy}
                 disabled={
                   operation.type === "delete"
-                    ? confirmation !== entry?.name
-                    : !name ||
+                    ? !confirmed
+                    : (operation.type === "move" &&
+                        targetShare === share.id &&
+                        target === path &&
+                        name === entry?.name) ||
+                      !name ||
                       name.includes("/") ||
                       name.includes("\\") ||
                       name === "." ||
                       name === ".."
                 }
               >
-                {operation.type === "delete" ? ko.delete : ko.save}
+                {operation.type === "delete"
+                  ? ko.delete
+                  : operation.type === "move"
+                    ? "여기로 이동"
+                    : ko.save}
               </Button>
             </DialogFooter>
           </form>
@@ -763,7 +926,10 @@ function ShareBrowser({
               <HardDrive size={19} />
               <span>
                 <strong>{item.name}</strong>
-                <small>{item.volume}</small>
+                <small>
+                  {item.volume}
+                  {item.writable === false ? " · 읽기 전용" : ""}
+                </small>
               </span>
               {item.id === share.id && (
                 <ChevronRight className="file-share-chevron" size={16} />
@@ -800,14 +966,24 @@ function ShareBrowser({
           <div className="file-toolbar-group">
             <Button
               variant="outline"
-              disabled={loading || !!listingError || !!upload}
+              disabled={
+                share.writable === false ||
+                loading ||
+                !!listingError ||
+                !!upload
+              }
               onClick={() => setOperation({ type: "mkdir" })}
             >
               <FolderPlus />
               {ko.fileManagerNewFolder}
             </Button>
             <Button
-              disabled={loading || !!listingError || !!upload}
+              disabled={
+                share.writable === false ||
+                loading ||
+                !!listingError ||
+                !!upload
+              }
               onClick={() => chooser.current?.click()}
             >
               <Upload />
@@ -827,7 +1003,10 @@ function ShareBrowser({
         </div>
         <div className="file-location">
           <Breadcrumb share={share} path={path} navigate={navigate} />
-          <Badge variant="outline">{share.volume}</Badge>
+          <Badge variant="outline">
+            {share.volume}
+            {share.writable === false ? " · 읽기 전용" : ""}
+          </Badge>
         </div>
         {upload && (
           <div className="file-transfer">
@@ -897,7 +1076,10 @@ function ShareBrowser({
                     ? ko.fileManagerTrash
                     : entry.name;
                   const canChange =
-                    entry.kind !== "blocked" && !protectedFolder && !upload;
+                    entry.kind !== "blocked" &&
+                    !protectedFolder &&
+                    !upload &&
+                    share.writable !== false;
                   return (
                     <TableRow key={entry.name}>
                       <TableCell>
@@ -1091,7 +1273,7 @@ function ShareBrowser({
                     </Button>
                   </>
                 )}
-                {!upload && (
+                {!upload && share.writable !== false && (
                   <>
                     <Button
                       variant="outline"
@@ -1129,6 +1311,7 @@ function ShareBrowser({
             key={`${operation.type}-${"entry" in operation ? operation.entry.name : ""}`}
             operation={operation}
             share={share}
+            shares={shares}
             path={path}
             close={() => setOperation(null)}
             complete={() => {
@@ -1144,7 +1327,9 @@ function ShareBrowser({
     </div>
   );
 }
-export function FileManagerPage() {
+export function FileManagerPage({
+  fileUser = false,
+}: { fileUser?: boolean } = {}) {
   const { data, error, refresh } = useFileSettings(true);
   const [selected, setSelected] = useState("");
   const share =
@@ -1181,17 +1366,21 @@ export function FileManagerPage() {
             title={ko.fileManagerOff}
             description={ko.fileManagerEnableHint}
           >
-            <Button render={<a href="#/files/services" />}>
-              {ko.fileManagerSettings}
-            </Button>
+            {!fileUser && (
+              <Button render={<a href="#/files/services" />}>
+                {ko.fileManagerSettings}
+              </Button>
+            )}
           </Message>
         </Card>
       ) : !share ? (
         <Card>
           <Message icon={<FolderOpen />} title={ko.fileManagerNoShares}>
-            <Button render={<a href="#/files/shares" />}>
-              {ko.fileManagerCreateShare}
-            </Button>
+            {!fileUser && (
+              <Button render={<a href="#/files/shares" />}>
+                {ko.fileManagerCreateShare}
+              </Button>
+            )}
           </Message>
         </Card>
       ) : (

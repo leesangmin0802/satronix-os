@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 )
 
@@ -33,6 +34,10 @@ func Handler(m *Manager) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /files", func(w http.ResponseWriter, r *http.Request) { Reply(w, m.Snapshot(r.Context()), nil) })
 	mux.HandleFunc("PUT /files/settings", func(w http.ResponseWriter, r *http.Request) {
+		if identity(r.Context()).Username != "admin" {
+			Reply(w, nil, storage.Failed("file_read_only"))
+			return
+		}
 		var body struct {
 			Enabled *bool `json:"enabled"`
 		}
@@ -85,7 +90,7 @@ func Handler(m *Manager) http.Handler {
 			return
 		}
 		defer a.close()
-		err = m.commit(a, func() error { return a.perform(action) })
+		err = m.performAction(a, action)
 		Reply(w, struct{}{}, err)
 	})
 	mux.HandleFunc("PUT /files/upload", func(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +118,13 @@ func Handler(m *Manager) http.Handler {
 	})
 	mux.HandleFunc("GET /files/download", func(w http.ResponseWriter, r *http.Request) { m.read(w, r, false) })
 	mux.HandleFunc("GET /files/preview", func(w http.ResponseWriter, r *http.Request) { m.read(w, r, true) })
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := sharing.Identity{Username: r.Header.Get("X-Satronix-File-User"), Revision: r.Header.Get("X-Satronix-File-Revision")}
+		if id.Username == "" {
+			id.Username = "admin"
+		}
+		mux.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
+	})
 }
 func (m *Manager) transfer(w http.ResponseWriter) bool {
 	select {
@@ -163,6 +174,9 @@ func (m *Manager) read(w http.ResponseWriter, r *http.Request, preview bool) {
 		return
 	}
 	reader := &contextReader{ctx: a.Context, reader: file}
+	if a.check != nil {
+		reader.authorize = func() bool { return a.check(false) }
+	}
 	controller := TransferDeadlines(w)
 	name := path.Base(q.Get("path"))
 	if !preview {

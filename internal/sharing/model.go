@@ -50,12 +50,14 @@ type Grant struct {
 	Access string `json:"access"`
 }
 type Share struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	VolumeID string  `json:"volumeId"`
-	Grants   []Grant `json:"grants"`
-	Recycle  bool    `json:"recycle"`
-	Archived bool    `json:"archived"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	VolumeID    string  `json:"volumeId"`
+	Grants      []Grant `json:"grants"`
+	Recycle     bool    `json:"recycle"`
+	Archived    bool    `json:"archived"`
+	Deleting    bool    `json:"deleting,omitempty"`
+	DeleteError string  `json:"deleteError,omitempty"`
 }
 
 func (s Share) Path() string {
@@ -169,6 +171,9 @@ func validateState(state State) error {
 	}
 	for _, share := range state.Shares {
 		name := strings.ToLower(share.Name)
+		if share.Deleting && !share.Archived {
+			return storage.Failed("invalid_share")
+		}
 		if !ValidShare(share.Name) || shares[name] || !storage.ValidJobID(share.ID) || !storage.ValidJobID(share.VolumeID) || ids[share.ID] {
 			return storage.Failed("invalid_share")
 		}

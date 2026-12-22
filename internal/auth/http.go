@@ -161,6 +161,10 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 					respondError(w, http.StatusUnauthorized, "authentication_required")
 					return
 				}
+				if state.FileUser && r.URL.Path != "/api/auth/logout" && (r.URL.Path == "/api/files/settings" || (r.URL.Path != "/api/files" && !strings.HasPrefix(r.URL.Path, "/api/files/"))) {
+					respondError(w, http.StatusForbidden, "permission_denied")
+					return
+				}
 				if state.MustChangePassword && r.URL.Path != "/api/auth/initial-password" && r.URL.Path != "/api/auth/logout" {
 					respondAuthError(w, ErrInitialPasswordRequired)
 					return

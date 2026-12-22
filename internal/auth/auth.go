@@ -47,6 +47,8 @@ type SessionInfo struct {
 	Authenticated      bool   `json:"authenticated"`
 	Username           string `json:"username,omitempty"`
 	MustChangePassword bool   `json:"mustChangePassword"`
+	FileUser           bool   `json:"fileUser,omitempty"`
+	Revision           string `json:"-"`
 }
 
 type account struct {
@@ -58,15 +60,18 @@ type account struct {
 
 type session struct {
 	mustChange bool
+	username   string
+	revision   string
 	created    time.Time
 	lastSeen   time.Time
 }
 
 type Service struct {
-	db       *sql.DB
-	mu       sync.Mutex
-	sessions map[[32]byte]session
-	now      func() time.Time
+	db        *sql.DB
+	mu        sync.Mutex
+	sessions  map[[32]byte]session
+	now       func() time.Time
+	FileLogin func(string, string) (string, error)
 }
 
 // Open creates the administrator database if needed. The initial, documented
@@ -215,7 +220,7 @@ func (s *Service) setSession(token string, mustChange bool) {
 			delete(s.sessions, key)
 		}
 	}
-	s.sessions[keyFor(token)] = session{mustChange: mustChange, created: now, lastSeen: now}
+	s.sessions[keyFor(token)] = session{mustChange: mustChange, username: Username, created: now, lastSeen: now}
 }
 
 // sessionLocked assumes s.mu is held and refreshes the authenticated session's idle timeout.
@@ -245,6 +250,9 @@ func (s *Service) Session(token string) SessionInfo {
 	if !ok {
 		return SessionInfo{}
 	}
+	if value.username != Username {
+		return SessionInfo{Authenticated: true, Username: value.username, FileUser: true, Revision: value.revision}
+	}
 	return info(value.mustChange)
 }
 
@@ -254,6 +262,23 @@ func (s *Service) Login(username, password, previousToken string) (SessionInfo, 
 	a, err := s.readAccount()
 	if err != nil {
 		return SessionInfo{}, "", err
+	}
+	if username != Username && s.FileLogin != nil && !a.mustChange {
+		revision, err := s.FileLogin(username, password)
+		if err != nil {
+			return SessionInfo{}, "", err
+		}
+		token, err := newToken()
+		if err != nil {
+			return SessionInfo{}, "", err
+		}
+		delete(s.sessions, keyFor(previousToken))
+		s.setSession(token, false)
+		value := s.sessions[keyFor(token)]
+		value.username = username
+		value.revision = revision
+		s.sessions[keyFor(token)] = value
+		return SessionInfo{Authenticated: true, Username: username, FileUser: true, Revision: revision}, token, nil
 	}
 	if err := s.checkLock(&a); err != nil {
 		return SessionInfo{}, "", err
@@ -287,7 +312,7 @@ func (s *Service) changePassword(token, current, replacement string, initial boo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	value, ok := s.sessionLocked(token)
-	if !ok {
+	if !ok || value.username != Username {
 		return SessionInfo{}, "", ErrSession
 	}
 	a, err := s.readAccount()

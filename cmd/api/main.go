@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/auth"
+	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/status"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
@@ -24,6 +25,22 @@ func writeJSON(w http.ResponseWriter, value any) {
 
 func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), readStorage func(context.Context) (storage.Inventory, error), webRoot string, authentication *auth.Service, volumes volumeService) http.Handler {
 	mux := http.NewServeMux()
+	if verifier, ok := volumes.(interface {
+		AuthenticateFileUser(context.Context, string, string) (sharing.Identity, error)
+	}); ok {
+		authentication.FileLogin = func(name, password string) (string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			id, err := verifier.AuthenticateFileUser(ctx, name, password)
+			switch storage.ErrorCode(err) {
+			case "invalid_credentials":
+				return "", auth.ErrCredentials
+			case "file_login_locked":
+				return "", auth.LockedError{RetryAfter: 60}
+			}
+			return id.Revision, err
+		}
+	}
 	authentication.Register(mux)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, struct {
@@ -63,9 +80,19 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 		registerDocker(mux, authentication, nil)
 	}
 	if service, ok := volumes.(fileService); ok {
-		registerFiles(mux, service)
+		registerFiles(mux, authentication, service)
 	} else {
-		registerFiles(mux, nil)
+		registerFiles(mux, authentication, nil)
+	}
+	if service, ok := volumes.(sftpService); ok {
+		registerSFTP(mux, service)
+	} else {
+		registerSFTP(mux, nil)
+	}
+	if service, ok := volumes.(packageService); ok {
+		registerPackageAdmin(mux, authentication, service)
+	} else {
+		registerPackageAdmin(mux, authentication, nil)
 	}
 	mux.HandleFunc("GET /api/", http.NotFound)
 	if webRoot != "" {

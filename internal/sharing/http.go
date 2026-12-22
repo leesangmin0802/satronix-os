@@ -12,9 +12,13 @@ func StatusFor(err error) int {
 	switch storage.ErrorCode(err) {
 	case "invalid_request", "invalid_user", "invalid_group", "invalid_share", "invalid_grant", "invalid_password", "confirmation_required":
 		return http.StatusBadRequest
+	case "invalid_credentials":
+		return http.StatusUnauthorized
+	case "file_login_locked":
+		return http.StatusTooManyRequests
 	case "account_not_found", "share_not_found":
 		return http.StatusNotFound
-	case "name_exists", "entry_limit", "sharing_config_changed", "share_volume_unavailable", "share_path_unsafe", "account_changed":
+	case "name_exists", "entry_limit", "sharing_config_changed", "share_volume_unavailable", "share_path_unsafe", "account_changed", "share_deleting":
 		return http.StatusConflict
 	default:
 		return http.StatusServiceUnavailable
@@ -31,6 +35,25 @@ func Write(w http.ResponseWriter, value any, err error) {
 }
 func Handler(manager *Manager) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /sharing/authenticate", func(w http.ResponseWriter, r *http.Request) {
+		if manager == nil {
+			Write(w, nil, storage.Failed("sharing_unavailable"))
+			return
+		}
+		var body struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder.DisallowUnknownFields()
+		var extra any
+		if decoder.Decode(&body) != nil || decoder.Decode(&extra) != io.EOF {
+			Write(w, nil, storage.Failed("invalid_request"))
+			return
+		}
+		id, err := manager.Authenticate(body.Username, body.Password)
+		Write(w, id, err)
+	})
 	mux.HandleFunc("GET /sharing", func(w http.ResponseWriter, r *http.Request) {
 		if manager == nil {
 			Write(w, nil, storage.Failed("sharing_unavailable"))

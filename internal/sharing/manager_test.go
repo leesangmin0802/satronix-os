@@ -57,6 +57,8 @@ func (b *fakeBackend) CreateDirectory(_ context.Context, share Share) error {
 	return nil
 }
 
+func (b *fakeBackend) DeleteDirectory(context.Context, Share) error { return nil }
+
 func TestSharingLifecycleAndPersistence(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -175,5 +177,52 @@ func TestNamesAndGrantsRejectConfigInjection(t *testing.T) {
 	}
 	if ValidPassword("fixture-password\nnewline") {
 		t.Fatal("password newline allowed")
+	}
+}
+
+func TestFileCredentialsAndRights(t *testing.T) {
+	ctx := context.Background()
+	backend := &fakeBackend{accounts: map[string]bool{}, volume: "b26757fe-4190-4fab-9167-ba79a66ebc6a"}
+	m, err := Open(ctx, t.TempDir(), backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	password := "temporary-password-123!"
+	apply := func(a Action) Snapshot {
+		t.Helper()
+		s, err := m.Perform(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	apply(Action{Action: "group-create", Name: "staff"})
+	apply(Action{Action: "user-create", Name: "reader", Password: password, Groups: []string{"staff"}})
+	apply(Action{Action: "user-create", Name: "writer", Password: password, Groups: []string{"staff"}})
+	s := apply(Action{Action: "share-create", Name: "Read", VolumeID: backend.volume, Grants: []Grant{{Kind: "group", Name: "staff", Access: "read"}, {Kind: "user", Name: "writer", Access: "write"}}})
+	shareID := s.Shares[0].ID
+	apply(Action{Action: "share-create", Name: "Private", VolumeID: backend.volume})
+	reader, err := m.Authenticate("reader", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := m.Authenticate("writer", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := m.SharesFor(ctx, reader); len(result) != 1 || result[0].Writable {
+		t.Fatal(result)
+	}
+	if !m.CheckAccess(writer, shareID, true) || m.CheckAccess(reader, shareID, true) {
+		t.Fatal("incorrect effective grant")
+	}
+	apply(Action{Action: "user-password", Name: "writer", Password: "new-temporary-password!"})
+	if m.CheckAccess(writer, shareID, false) {
+		t.Fatal("previous credential remains valid")
+	}
+	apply(Action{Action: "user-update", Name: "reader", Enabled: false, Groups: []string{"staff"}})
+	if m.CheckAccess(reader, shareID, false) {
+		t.Fatal("disabled account remains valid")
 	}
 }

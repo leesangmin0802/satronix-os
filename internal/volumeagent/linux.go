@@ -133,6 +133,9 @@ func (LinuxBackend) Format(ctx context.Context, job storage.Job, beforeWrite fun
 	if !storage.ValidJobID(job.ID) {
 		return storage.Failed("invalid_request")
 	}
+	if job.Raid != nil {
+		return formatRaid(ctx, job, beforeWrite)
+	}
 	if err := validateTarget(ctx, job.Request); err != nil {
 		return err
 	}
@@ -205,7 +208,13 @@ func verifiedFilesystem(ctx context.Context, job storage.Job) (*os.File, error) 
 }
 
 func (LinuxBackend) Formatted(ctx context.Context, job storage.Job) bool {
-	file, err := verifiedFilesystem(ctx, job)
+	var file *os.File
+	var err error
+	if job.Raid != nil {
+		_, file, err = verifiedRaidFilesystem(ctx, job)
+	} else {
+		file, err = verifiedFilesystem(ctx, job)
+	}
 	if err != nil {
 		return false
 	}
@@ -317,7 +326,14 @@ func installUnit(name, content string) error {
 func (LinuxBackend) Mount(ctx context.Context, job storage.Job) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	file, err := verifiedFilesystem(ctx, job)
+	identity := job.Request.Disk
+	var file *os.File
+	var err error
+	if job.Raid != nil {
+		identity, file, err = verifiedRaidFilesystem(ctx, job)
+	} else {
+		file, err = verifiedFilesystem(ctx, job)
+	}
 	if err != nil {
 		return err
 	}
@@ -325,7 +341,7 @@ func (LinuxBackend) Mount(ctx context.Context, job storage.Job) error {
 	if err := prepareMountDirectory(ctx, job); err != nil {
 		return err
 	}
-	if _, err := command(ctx, nil, "/usr/bin/udevadm", "trigger", "--action=change", filepath.Join("/sys/class/block", filepath.Base(job.Request.Disk.Device))); err != nil {
+	if _, err := command(ctx, nil, "/usr/bin/udevadm", "trigger", "--action=change", filepath.Join("/sys/class/block", filepath.Base(identity.Device))); err != nil {
 		return storage.Failed("mount_device_unavailable")
 	}
 	if _, err := command(ctx, nil, "/usr/bin/udevadm", "settle", "--timeout=10"); err != nil {
@@ -333,7 +349,7 @@ func (LinuxBackend) Mount(ctx context.Context, job storage.Job) error {
 	}
 	byUUID := "/dev/disk/by-uuid/" + job.ID
 	var stat unix.Stat_t
-	if err := unix.Stat(byUUID, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFBLK || fmt.Sprintf("%d:%d", unix.Major(uint64(stat.Rdev)), unix.Minor(uint64(stat.Rdev))) != job.Request.Disk.MajorMinor || checkDescriptor(file, job.Request.Disk) != nil {
+	if err := unix.Stat(byUUID, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFBLK || fmt.Sprintf("%d:%d", unix.Major(uint64(stat.Rdev)), unix.Minor(uint64(stat.Rdev))) != identity.MajorMinor || checkDescriptor(file, identity) != nil {
 		return storage.Failed("mount_device_unavailable")
 	}
 	unit := "srv-satronix-volumes-" + strings.ReplaceAll(job.ID, "-", "") + ".mount"

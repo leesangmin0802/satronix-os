@@ -2,13 +2,14 @@ import { Progress } from "./components/ui/progress";
 import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { HardDrive, RefreshCw, Plus } from "lucide-react";
+import { HardDrive, RefreshCw } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { formatCapacity } from "./capacity";
 import { ko } from "./messages";
 import { VolumeCreation } from "./volume-jobs";
+import { RaidManagement } from "./raid";
 
 export type StorageRole = "system" | "data" | "unknown";
 export type Partition = { device: string; sizeBytes: number | null; filesystem: string; mountPoints: string[] };
@@ -18,7 +19,12 @@ export type Drive = {
   partitionTable: string; filesystem: string; partitions: Partition[]; mountPoints: string[];
 };
 export type Volume = { device: string; label: string; filesystem: string; mountPoints: string[]; role: StorageRole; sizeBytes: number | null; usedBytes: number | null; availableBytes: number | null };
-export type StorageArray = { device: string; level: string; sizeBytes: number | null; members: string[] };
+export type StorageArray = {
+  device: string; level: string; sizeBytes: number | null; members: string[];
+  filesystemUuid?: string; role?: StorageRole; state?: string; syncAction?: string; degraded?: number;
+  expectedMembers?: number; progress?: number; componentBytes?: number;
+  memberStates?: { device: string; state: string; slot?: number }[];
+};
 export type StorageInventory = { drives: Drive[]; volumes: Volume[]; arrays: StorageArray[]; systemIdentified: boolean };
 export type StorageView = { state: "pending" | "ready" | "unavailable"; inventory: StorageInventory | null; refresh: () => void };
 
@@ -59,7 +65,6 @@ function RoleBadge({ role, volume = false }: { role: StorageRole; volume?: boole
   return <Badge variant={role === "system" ? "info" : role === "data" ? "outline" : "warning"}>{label}</Badge>;
 }
 
-const values = (items: string[]) => items.length ? items.join(", ") : "—";
 const gb = (bytes: number | null) => formatCapacity(bytes, "GB");
 function MountList({ mounts }: { mounts: string[] }) {
   return mounts.length ? <div className="storage-mount-list">{mounts.map((mount) => <span key={mount}>{mount}</span>)}</div> : "—";
@@ -109,10 +114,6 @@ function VolumeTable({ volumes }: { volumes: Volume[] }) {
   ] }))} />;
 }
 
-function RaidTable({ arrays }: { arrays: StorageArray[] }) {
-  return <StorageTable columns={[ko.driveId, ko.raidLevel, ko.capacityGB, ko.raidMembers]} empty={ko.noRaidArrays} rows={arrays.map((array) => ({ key: array.device, cells: [array.device, array.level.toUpperCase(), gb(array.sizeBytes), values(array.members)] }))} />;
-}
-
 function InventoryNotice({ storage }: { storage: StorageView }) {
   if (storage.state === "pending" && !storage.inventory) return <StorageCard title={ko.storage}><p className="storage-message" role="status">{ko.storageLoading}</p></StorageCard>;
   if (storage.state === "unavailable" || !storage.inventory) return <StorageCard title={ko.storage}><div className="storage-message" role="status"><p>{ko.storageUnavailable}</p><Button variant="outline" onClick={storage.refresh}>{ko.retry}</Button></div></StorageCard>;
@@ -153,7 +154,7 @@ export function StoragePage({ page, storage }: { page: StoragePageName; storage:
         <StorageCard title={ko.partitions}><PartitionTable drives={inventory.drives} /></StorageCard>
       </>}
       {inventory && page === "volumes" && <StorageCard title={ko.volumes}><VolumeTable volumes={inventory.volumes} /><VolumeCreation storage={storage} /></StorageCard>}
-      {inventory && page === "raid" && <StorageCard title={ko.raidArrays}><RaidTable arrays={inventory.arrays} /><div className="action-row"><Button disabled><Plus size={16} />{ko.createRaid}</Button><p className="empty-copy">{ko.raidCreationPending}</p></div></StorageCard>}
+      {inventory && page === "raid" && <RaidManagement storage={storage} />}
     </div>
   </>;
 }

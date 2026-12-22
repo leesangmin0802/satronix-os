@@ -68,6 +68,21 @@ func (c *Client) Submit(ctx context.Context, request storage.CreateVolumeRequest
 	err := c.request(ctx, http.MethodPost, "/volumes", request, &job)
 	return job, err
 }
+func (c *Client) RaidVolumes(ctx context.Context) ([]storage.Job, error) {
+	var jobs []storage.Job
+	err := c.request(ctx, http.MethodGet, "/raid", nil, &jobs)
+	return jobs, err
+}
+func (c *Client) SubmitRaid(ctx context.Context, request storage.RaidRequest) (storage.Job, error) {
+	var job storage.Job
+	err := c.request(ctx, http.MethodPost, "/raid", request, &job)
+	return job, err
+}
+func (c *Client) SubmitRepair(ctx context.Context, request storage.RaidRepairRequest) (storage.Job, error) {
+	var job storage.Job
+	err := c.request(ctx, http.MethodPost, "/raid/repair", request, &job)
+	return job, err
+}
 func (c *Client) Jobs(ctx context.Context) ([]storage.Job, error) {
 	var jobs []storage.Job
 	err := c.request(ctx, http.MethodGet, "/jobs", nil, &jobs)

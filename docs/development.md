@@ -47,7 +47,7 @@ systemctl status satronix-api.service
 
 Debian의 `util-linux` 패키지에 포함된 `lsblk`를 일반 권한 계정으로 실행하여 명시한 JSON 항목을 읽고, `/proc/self/mountinfo` 및 Btrfs sysfs 멤버 목록으로 시스템 디스크의 물리 디스크 의존 관계를 구분합니다. 시스템 디스크를 확실히 확인할 수 없는 경우 나머지 디스크의 용도를 확인 필요로 표시합니다. 단일 디스크 Btrfs 볼륨 생성은 `satronix-agent.service`에서 처리합니다. 시험 VM에 `btrfs-progs`와 `util-linux`, systemd 및 udev가 필요합니다. API 계정 전용 Unix 소켓과 Linux 피어 UID 검증으로 통신하며, API와 에이전트 양쪽에서 시스템 디스크, 마운트 및 디스크 식별 정보를 다시 확인합니다. 빈 데이터 디스크만 허용하며 기존 파티션, 파일 시스템 및 `wipefs` 시그니처가 있는 디스크는 거부합니다. 생성 대화 상자에서 볼륨 이름과 디스크 장치 경로를 입력하여 확인합니다.
 
-`POST /api/storage/volumes`는 비동기 작업을 생성합니다. `GET /api/storage/jobs`와 `GET /api/storage/jobs/{id}/events`를 사용하여 작업 상태를 조회하고 WebSocket으로 진행 단계를 확인할 수 있습니다. 작업 상태는 루트 전용 `/var/lib/satronix-agent/jobs`에 보존합니다. 작업 UUID를 Btrfs 파일 시스템 UUID로 사용하고 `/srv/satronix/volumes/<UUID>`(하이픈 제외)에 마운트합니다. UUID 기반 systemd 마운트 유닛으로 재부팅 후 자동 마운트합니다. 포맷 완료 후 마운트에 실패하면 기존 UUID를 검증한 후 마운트만 다시 시도할 수 있습니다. RAID 생성은 후속 단계에서 구현합니다.
+`POST /api/storage/volumes`는 비동기 작업을 생성합니다. `GET /api/storage/jobs`와 `GET /api/storage/jobs/{id}/events`를 사용하여 작업 상태를 조회하고 WebSocket으로 진행 단계를 확인할 수 있습니다. 작업 상태는 루트 전용 `/var/lib/satronix-agent/jobs`에 보존합니다. 작업 UUID를 Btrfs 파일 시스템 UUID로 사용하고 `/srv/satronix/volumes/<UUID>`(하이픈 제외)에 마운트합니다. UUID 기반 systemd 마운트 유닛으로 재부팅 후 자동 마운트합니다. 포맷 완료 후 마운트에 실패하면 기존 UUID를 검증한 후 마운트만 다시 시도할 수 있습니다.
 
 ### SMB 파일 공유
 
@@ -110,3 +110,12 @@ Debian 패키지 `restic`(BSD-2-Clause)을 설치합니다. 데이터 백업은 
 Compose YAML 파싱 라이브러리 `go.yaml.in/yaml/v3`는 MIT 및 Apache-2.0 라이선스 고지를 제공합니다. Inter 및 Geist Mono 폰트는 SIL Open Font License 1.1, tw-animate-css는 MIT이며 웹 빌드의 라이선스 고지에 포함합니다.
 
 볼륨 작업 WebSocket은 `github.com/coder/websocket`(MIT)을 사용합니다. Go API의 관리자 인증에는 `golang.org/x/crypto`(BSD-3-Clause), SQLite 설정 저장에는 `modernc.org/sqlite`(BSD-3-Clause, SQLite는 퍼블릭 도메인)를 사용합니다. 컴파일되는 의존성의 MIT, BSD 및 관련 제3자 라이선스 고지는 [`deploy/licenses/backend-dependencies.txt`](../deploy/licenses/backend-dependencies.txt)에 포함하며, 배포 패키지에도 함께 제공합니다.
+
+
+## RAID 구성 및 디스크 교체
+
+Debian의 `mdadm` 패키지(GPL-2.0-or-later)를 별도 시스템 도구로 사용합니다. RAID 1(2개), RAID 5(3개 이상), RAID 6(4개 이상) 배열을 mdadm 메타데이터 1.2로 생성하고 그 위에 단일 Btrfs 파일 시스템을 만듭니다. 선택한 디스크는 API 및 루트 에이전트에서 다시 확인하며, 기존 파티션·파일 시스템·RAID 시그니처·마운트가 없는 데이터 디스크만 허용합니다. 기존 시스템 및 관리 볼륨은 보호됩니다.
+
+저장소의 RAID 관리에서 배열 이름, 레벨, 디스크를 선택한 후 배열 이름으로 확인합니다. 생성된 Btrfs 볼륨은 일반 볼륨, 공유 폴더, 파일 관리자 및 데이터 백업에서 사용할 수 있습니다. 디스크 교체는 고장 또는 누락된 구성원을 복구하는 기능이며, 배열이 복구 가능한 성능 저하 상태이고 별도 재구축이 실행되지 않을 때 빈 교체 디스크를 추가합니다. RAID5는 1개, RAID6는 2개까지의 고장을 허용하며 두 디스크가 누락된 RAID6도 순서대로 교체할 수 있습니다. 새 디스크는 기존 구성의 최소 물리 디스크 용량 이상이어야 합니다.
+
+`POST /api/storage/raid`와 `POST /api/storage/raid/repair`는 기존 저장소 작업 큐를 사용하며 작업 기록과 WebSocket은 `/api/storage/jobs`를 사용합니다. `GET /api/storage/raid`는 등록된 관리 배열을 조회하며, 커널 sysfs를 통해 배열 상태, 멤버 슬롯, 재구축 진행률을 표시합니다. mdadm 메타데이터 UUID와 Btrfs UUID를 확인하고 커널 장치 이름이 변경되어도 관리 볼륨을 식별합니다. 시스템의 mdadm/udev 자동 조립 및 기존 UUID 기반 systemd 마운트 유닛을 활용합니다. 중단된 작업은 자동으로 포맷을 반복하지 않습니다.

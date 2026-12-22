@@ -530,3 +530,29 @@ button:not(:disabled) { cursor: pointer; }
 .package-management-actions{display:flex;gap:5px;flex-wrap:wrap;width:100%;margin-top:7px}.installed-package-versions li:has(.package-management-actions){display:block}.installed-package-versions li>div:first-child{display:flex;gap:7px;flex-wrap:wrap;align-items:center}.package-job{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px}.package-job:last-child{border:0}
 
 .backup-service{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 20px}.backup-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.backup-summary [data-slot="card-panel"]{display:grid;gap:4px;padding:16px 20px}.backup-summary span,.backup-summary small,.backup-repo small,.backup-job small{font-size:12px;color:var(--muted-foreground)}.backup-summary strong{font-size:28px;font-weight:700;letter-spacing:-.035em}.backup-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.backup-repositories{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px}.backup-repo{display:grid;gap:12px;padding:14px;border:1px solid var(--border);border-radius:10px;min-width:0}.backup-repo-head,.backup-job-head,.backup-space{display:flex;align-items:center;gap:10px;justify-content:space-between}.backup-repo-head>div:nth-child(2),.backup-job-head>div{display:grid;gap:3px;flex:1;min-width:0;overflow-wrap:anywhere}.backup-space{font-size:12px;color:var(--muted-foreground)}.backup-table{white-space:nowrap;min-width:720px}.backup-job{display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}.backup-job:last-child{border:0}.backup-job strong{font-size:13px}.backup-job small{display:block}.backup-summary strong{font-variant-numeric:tabular-nums}@media(max-width:760px){.backup-summary{grid-template-columns:1fr;gap:8px}.backup-summary [data-slot="card-panel"]{padding:12px 14px;grid-template-columns:1fr auto;align-items:center}.backup-summary small{grid-column:1}.backup-summary strong{grid-row:1/span 2;grid-column:2;font-size:23px}.backup-service{padding:14px 12px}.backup-table{min-width:670px}}
+
+.raid-overview,.raid-card-header,.raid-card-actions,.raid-status-line,.raid-progress>div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.raid-title{display:flex;align-items:center;gap:13px;min-width:0}
+.raid-title p{margin:3px 0 0;font-size:13px;color:var(--muted-foreground)}
+.raid-icon{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--border);border-radius:var(--radius);flex:none}
+.raid-status-line{font-size:13px;color:var(--muted-foreground);margin-bottom:16px}
+.raid-status-line strong{color:var(--foreground)}
+.raid-members{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:9px}
+.raid-member{display:flex;align-items:center;gap:10px;border:1px solid var(--border);padding:13px;border-radius:var(--radius);min-width:0}
+.raid-member>div{flex:1;display:grid;min-width:0;gap:2px}
+.raid-member strong{overflow:hidden;text-overflow:ellipsis}
+.raid-member small,.raid-estimate small{color:var(--muted-foreground);font-size:12px}
+.raid-member-missing{border-style:dashed;color:var(--muted-foreground)}
+.raid-progress{display:grid;gap:7px;margin:0 0 12px;font-size:13px}
+.raid-empty{display:grid;place-items:center;gap:8px;text-align:center;padding:36px 12px;color:var(--muted-foreground)}
+.raid-empty strong{color:var(--foreground)}
+.raid-empty p{margin:0;font-size:13px}
+.raid-level-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.raid-level-option{display:flex;align-items:flex-start;gap:8px;border:1px solid var(--border);border-radius:var(--radius);padding:12px;cursor:pointer}
+.raid-level-option.selected{border-color:var(--foreground);box-shadow:0 0 0 1px var(--foreground)}
+.raid-level-option span{display:grid;gap:4px}
+.raid-level-option small{color:var(--muted-foreground);font-size:12px}
+.raid-estimate{border:1px solid var(--border);border-radius:var(--radius);padding:13px;display:grid;gap:5px}
+.raid-estimate>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.raid-estimate strong{font-size:19px}
+@media(max-width:600px){.raid-level-options{grid-template-columns:1fr}.raid-overview>button{width:100%}.raid-card-actions{width:100%;justify-content:space-between}.raid-card-header{align-items:flex-start}}

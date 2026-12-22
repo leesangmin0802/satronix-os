@@ -35,7 +35,7 @@ func (b LinuxBackend) Inventory(ctx context.Context) (storage.Inventory, error) 
 	for i := range inventory.Drives {
 		disk := &inventory.Drives[i]
 		for _, job := range jobs {
-			if job.ID == disk.FilesystemUUID || (!job.Terminal() && job.Request.Disk == disk.Identity()) {
+			if job.ID == disk.FilesystemUUID || (!job.Terminal() && job.UsesDisk(disk.Identity())) {
 				disk.InUse = true
 			}
 			for _, part := range disk.Partitions {

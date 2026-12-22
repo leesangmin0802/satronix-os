@@ -20,6 +20,12 @@ type volumeService interface {
 	Retry(context.Context, string) (storage.Job, error)
 }
 
+type raidService interface {
+	RaidVolumes(context.Context) ([]storage.Job, error)
+	SubmitRaid(context.Context, storage.RaidRequest) (storage.Job, error)
+	SubmitRepair(context.Context, storage.RaidRepairRequest) (storage.Job, error)
+}
+
 func volumeReply(w http.ResponseWriter, status int, value any, err error) {
 	if err != nil {
 		status = volumeagent.StatusFor(err)
@@ -56,6 +62,67 @@ func registerVolumes(mux *http.ServeMux, readStorage func(context.Context) (stor
 			return
 		}
 		job, err := volumes.Submit(r.Context(), request)
+		volumeReply(w, http.StatusAccepted, job, err)
+	})
+	raid, _ := volumes.(raidService)
+	mux.HandleFunc("GET /api/storage/raid", func(w http.ResponseWriter, r *http.Request) {
+		if raid == nil {
+			volumeReply(w, 0, nil, storage.Failed("agent_unavailable"))
+			return
+		}
+		jobs, err := raid.RaidVolumes(r.Context())
+		volumeReply(w, http.StatusOK, jobs, err)
+	})
+	mux.HandleFunc("POST /api/storage/raid", func(w http.ResponseWriter, r *http.Request) {
+		var request storage.RaidRequest
+		if !auth.ReadJSONRequestLimit(w, r, &request, 16384) {
+			return
+		}
+		if err := request.Validate(); err != nil {
+			volumeReply(w, 0, nil, err)
+			return
+		}
+		inventory, err := readStorage(r.Context())
+		if err == nil {
+			for _, disk := range request.Disks {
+				if _, err = storage.ValidateTarget(inventory, request.Target(disk)); err != nil {
+					break
+				}
+			}
+		}
+		if err != nil {
+			volumeReply(w, 0, nil, err)
+			return
+		}
+		if raid == nil {
+			volumeReply(w, 0, nil, storage.Failed("agent_unavailable"))
+			return
+		}
+		job, err := raid.SubmitRaid(r.Context(), request)
+		volumeReply(w, http.StatusAccepted, job, err)
+	})
+	mux.HandleFunc("POST /api/storage/raid/repair", func(w http.ResponseWriter, r *http.Request) {
+		var request storage.RaidRepairRequest
+		if !auth.ReadJSONRequest(w, r, &request) {
+			return
+		}
+		if err := request.Validate(); err != nil {
+			volumeReply(w, 0, nil, err)
+			return
+		}
+		inventory, err := readStorage(r.Context())
+		if err == nil {
+			_, err = storage.ValidateTarget(inventory, request.Target())
+		}
+		if err != nil {
+			volumeReply(w, 0, nil, err)
+			return
+		}
+		if raid == nil {
+			volumeReply(w, 0, nil, storage.Failed("agent_unavailable"))
+			return
+		}
+		job, err := raid.SubmitRepair(r.Context(), request)
 		volumeReply(w, http.StatusAccepted, job, err)
 	})
 	mux.HandleFunc("GET /api/storage/jobs", func(w http.ResponseWriter, r *http.Request) {

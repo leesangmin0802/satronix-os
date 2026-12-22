@@ -10,17 +10,20 @@ import { formatCapacity } from "./capacity";
 import { ko } from "./messages";
 import type { Drive, StorageView } from "./storage";
 
-type JobState = "queued" | "checking" | "formatting" | "mounting" | "complete" | "failed";
-type DiskIdentity = Pick<Drive, "device" | "majorMinor" | "diskSequence" | "sizeBytes" | "serial" | "wwn">;
-type VolumeJob = {
+export type JobState = "queued" | "checking" | "formatting" | "mounting" | "rebuilding" | "complete" | "failed";
+export type DiskIdentity = Pick<Drive, "device" | "majorMinor" | "diskSequence" | "sizeBytes" | "serial" | "wwn">;
+export type VolumeJob = {
   id: string; request: { disk: DiskIdentity; name: string; confirmation: string };
+  raid?: { name: string; level: string; disks: DiskIdentity[]; confirmation: string };
+  repair?: { arrayId: string; disk: DiskIdentity; confirmation: string };
+  progress?: number;
   state: JobState; error?: string; formatted: boolean; mountPoint: string; updatedAt: string;
 };
-const jobLabels: Record<JobState, string> = {
+export const jobLabels: Record<JobState, string> = {
   queued: ko.volumeQueued, checking: ko.volumeChecking, formatting: ko.volumeFormatting,
-  mounting: ko.volumeMounting, complete: ko.volumeComplete, failed: ko.volumeFailed,
+  mounting: ko.volumeMounting, rebuilding: ko.raidRebuilding, complete: ko.volumeComplete, failed: ko.volumeFailed,
 };
-const terminal = (job: VolumeJob) => job.state === "complete" || job.state === "failed";
+export const terminal = (job: VolumeJob) => job.state === "complete" || job.state === "failed";
 const failures: Record<string, string> = {
   protected_disk: ko.systemProtected, system_disks_unknown: ko.storageUncertain,
   disk_changed: ko.volumeDiskChanged, disk_read_only: ko.diskReadOnly,
@@ -32,14 +35,21 @@ const failures: Record<string, string> = {
   mount_device_unavailable: ko.volumeMountFailed, mount_configuration_failed: ko.volumeMountFailed,
   mount_configuration_changed: ko.volumeConfigChanged, mount_directory_unsafe: ko.volumeConfigChanged,
   mount_retry_unavailable: ko.volumeRetryUnavailable, operation_interrupted: ko.volumeInterrupted,
+  raid_disk_count: ko.raidDiskCountError, raid_duplicate_disk: ko.raidDuplicateDisk,
+  raid_not_managed: ko.raidExternal, raid_not_degraded: ko.raidNotDegraded,
+  raid_disk_too_small: ko.raidDiskTooSmall, raid_create_failed: ko.raidCreateFailed,
+  raid_array_unavailable: ko.raidArrayUnavailable, raid_array_changed: ko.raidArrayChanged,
+  raid_add_failed: ko.raidAddFailed, raid_remove_failed: ko.raidRemoveFailed,
+  raid_rebuild_failed: ko.raidRebuildFailed, raid_unavailable: ko.volumeAgentUnavailable,
+  raid_array_exists: ko.raidArrayChanged,
 };
-const failureText = (code?: string) => failures[code ?? ""] ?? ko.volumeOperationUnavailable;
+export const failureText = (code?: string) => failures[code ?? ""] ?? ko.volumeOperationUnavailable;
 
-function eligible(drive: Drive, systemIdentified: boolean) {
+export function eligible(drive: Drive, systemIdentified: boolean) {
   return systemIdentified && drive.role === "data" && !!drive.diskSequence && !!drive.sizeBytes &&
     !drive.readOnly && !drive.inUse && !drive.mountPoints.length && !drive.partitions.length && !drive.partitionTable && !drive.filesystem;
 }
-function diskReason(drive: Drive, systemIdentified: boolean) {
+export function diskReason(drive: Drive, systemIdentified: boolean) {
   if (drive.role === "system") return ko.systemProtected;
   if (!systemIdentified || drive.role !== "data" || !drive.diskSequence || !drive.sizeBytes) return ko.storageUncertain;
   if (drive.readOnly) return ko.diskReadOnly;
@@ -48,7 +58,7 @@ function diskReason(drive: Drive, systemIdentified: boolean) {
   return ko.volumeDiskAvailable;
 }
 
-async function requestJob(path: string, body: object) {
+export async function requestJob(path: string, body: object) {
   const response = await fetch(path, {
     method: "POST", headers: { "Content-Type": "application/json", "X-Satronix-Request": "1" },
     body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
@@ -135,12 +145,11 @@ function JobCard({ job, busy, onJob }: { job: VolumeJob; busy: boolean; onJob: (
   </div>;
 }
 
-export function VolumeCreation({ storage }: { storage: StorageView }) {
+export function useVolumeJobs(refresh: () => void) {
   const [jobs, setJobs] = useState<VolumeJob[]>([]);
   const [available, setAvailable] = useState(false);
   const [checked, setChecked] = useState(false);
   const seen = useRef(new Map<string, string>());
-  const refresh = storage.refresh;
   function merge(incoming: VolumeJob[]) {
     setJobs((current) => {
       const byID = new Map(current.map((job) => [job.id, job]));
@@ -182,12 +191,18 @@ export function VolumeCreation({ storage }: { storage: StorageView }) {
       if (previous && previous !== job.state && terminal(job)) refresh();
     }
   }, [jobs, refresh]);
+  return { jobs, available, checked, activeID, merge };
+}
+
+export function VolumeCreation({ storage }: { storage: StorageView }) {
+  const { jobs, available, checked, activeID, merge } = useVolumeJobs(storage.refresh);
+  const singleJobs = jobs.filter(job => !job.raid && !job.repair);
   const inventory = storage.inventory;
   const hasCandidate = !!inventory?.drives.some((drive) => eligible(drive, inventory.systemIdentified));
   const disabled = storage.state !== "ready" || !available || !!activeID || !hasCandidate;
   const description = !checked ? ko.volumeJobLoading : !available ? ko.volumeAgentUnavailable : activeID ? ko.volumeBusy : !hasCandidate ? ko.volumeNoDisk : ko.volumeAvailableDescription;
   return <>
     <div className="action-row"><CreateDialog storage={storage} disabled={disabled} onJob={(job) => merge([job])} /><p className="empty-copy">{description}</p></div>
-    {jobs.length > 0 && <section className="volume-job-list" aria-label={ko.volumeJobs}><h3>{ko.volumeJobs}</h3>{jobs.slice(0, 5).map((job) => <JobCard key={job.id} job={job} busy={!!activeID || !available} onJob={(job) => merge([job])} />)}</section>}
+    {singleJobs.length > 0 && <section className="volume-job-list" aria-label={ko.volumeJobs}><h3>{ko.volumeJobs}</h3>{singleJobs.slice(0, 5).map((job) => <JobCard key={job.id} job={job} busy={!!activeID || !available} onJob={(job) => merge([job])} />)}</section>}
   </>;
 }

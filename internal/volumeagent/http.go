@@ -17,13 +17,13 @@ func write(w http.ResponseWriter, status int, value any) {
 
 func StatusFor(err error) int {
 	switch storage.ErrorCode(err) {
-	case "invalid_request", "confirmation_required":
+	case "invalid_request", "confirmation_required", "raid_disk_count", "raid_duplicate_disk":
 		return http.StatusBadRequest
 	case "protected_disk", "system_disks_unknown":
 		return http.StatusForbidden
-	case "job_not_found":
+	case "job_not_found", "raid_not_managed":
 		return http.StatusNotFound
-	case "disk_changed", "disk_read_only", "disk_not_empty", "disk_in_use", "storage_busy", "mount_retry_unavailable":
+	case "disk_changed", "disk_read_only", "disk_not_empty", "disk_in_use", "storage_busy", "mount_retry_unavailable", "raid_not_degraded", "raid_disk_too_small", "raid_array_changed", "raid_array_unavailable":
 		return http.StatusConflict
 	default:
 		return http.StatusServiceUnavailable
@@ -39,7 +39,11 @@ func reply(w http.ResponseWriter, code int, value any, err error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	limit := int64(4096)
+	if r.URL.Path == "/raid" {
+		limit = 16384
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	var extra any
 	if decoder.Decode(value) != nil || decoder.Decode(&extra) != io.EOF {
@@ -57,6 +61,23 @@ func Handler(manager *Manager) http.Handler {
 			return
 		}
 		job, err := manager.Submit(r.Context(), req)
+		reply(w, http.StatusAccepted, job, err)
+	})
+	mux.HandleFunc("GET /raid", func(w http.ResponseWriter, r *http.Request) { write(w, http.StatusOK, manager.RaidVolumes()) })
+	mux.HandleFunc("POST /raid", func(w http.ResponseWriter, r *http.Request) {
+		var req storage.RaidRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		job, err := manager.SubmitRaid(r.Context(), req)
+		reply(w, http.StatusAccepted, job, err)
+	})
+	mux.HandleFunc("POST /raid/repair", func(w http.ResponseWriter, r *http.Request) {
+		var req storage.RaidRepairRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		job, err := manager.SubmitRepair(r.Context(), req)
 		reply(w, http.StatusAccepted, job, err)
 	})
 	mux.HandleFunc("GET /jobs", func(w http.ResponseWriter, r *http.Request) { write(w, http.StatusOK, manager.Jobs()) })

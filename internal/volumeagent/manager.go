@@ -1,4 +1,4 @@
-// Package volumeagent implements the restricted single-disk volume worker.
+// Package volumeagent implements the restricted storage worker.
 package volumeagent
 
 import (
@@ -22,6 +22,12 @@ type Backend interface {
 	Format(context.Context, storage.Job, func() error) error
 	Mount(context.Context, storage.Job) error
 	Formatted(context.Context, storage.Job) bool
+}
+
+type raidBackend interface {
+	CheckRaid(context.Context, storage.RaidRequest) error
+	CheckRepair(context.Context, storage.Job, storage.RaidRepairRequest) error
+	Repair(context.Context, storage.Job, storage.RaidRepairRequest, func(float64) error) error
 }
 
 type Manager struct {
@@ -71,13 +77,13 @@ func (m *Manager) load(ctx context.Context) error {
 			return err
 		}
 		var job storage.Job
-		if err := json.Unmarshal(data, &job); err != nil || job.ID != id || job.Request.Validate() != nil || job.MountPoint != job.ExpectedMountPoint() {
+		if err := json.Unmarshal(data, &job); err != nil || job.ID != id || !job.ValidRequest() || job.MountPoint != job.ExpectedMountPoint() {
 			return errors.New("invalid job state")
 		}
 		if !job.Terminal() {
 			// Never automatically repeat mkfs after an interrupted operation. A verified
 			// filesystem with this job's UUID can be mounted through the retry action.
-			if job.State == storage.Formatting || job.State == storage.Mounting {
+			if job.Repair == nil && (job.State == storage.Formatting || job.State == storage.Mounting) {
 				job.Formatted = m.backend.Formatted(ctx, job)
 			}
 			job.State = storage.FailedJob
@@ -139,7 +145,7 @@ func (m *Manager) Submit(ctx context.Context, req storage.CreateVolumeRequest) (
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if job, ok := m.active(); ok {
-		if job.Request == req {
+		if job.Raid == nil && job.Repair == nil && job.Request == req {
 			return job, nil
 		}
 		return storage.Job{}, storage.Failed("storage_busy")
@@ -147,12 +153,58 @@ func (m *Manager) Submit(ctx context.Context, req storage.CreateVolumeRequest) (
 	if err := m.backend.Check(ctx, req); err != nil {
 		return storage.Job{}, err
 	}
+	return m.enqueue(storage.Job{Request: req})
+}
+
+func (m *Manager) SubmitRaid(ctx context.Context, req storage.RaidRequest) (storage.Job, error) {
+	if err := req.Validate(); err != nil {
+		return storage.Job{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, busy := m.active(); busy {
+		return storage.Job{}, storage.Failed("storage_busy")
+	}
+	backend, ok := m.backend.(raidBackend)
+	if !ok {
+		return storage.Job{}, storage.Failed("raid_unavailable")
+	}
+	if err := backend.CheckRaid(ctx, req); err != nil {
+		return storage.Job{}, err
+	}
+	return m.enqueue(storage.Job{Request: storage.CreateVolumeRequest{Name: req.Name}, Raid: &req})
+}
+
+func (m *Manager) SubmitRepair(ctx context.Context, req storage.RaidRepairRequest) (storage.Job, error) {
+	if err := req.Validate(); err != nil {
+		return storage.Job{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, busy := m.active(); busy {
+		return storage.Job{}, storage.Failed("storage_busy")
+	}
+	array, ok := m.jobs[req.ArrayID]
+	if !ok || array.Raid == nil || array.State != storage.Complete {
+		return storage.Job{}, storage.Failed("raid_not_managed")
+	}
+	backend, ok := m.backend.(raidBackend)
+	if !ok {
+		return storage.Job{}, storage.Failed("raid_unavailable")
+	}
+	if err := backend.CheckRepair(ctx, array, req); err != nil {
+		return storage.Job{}, err
+	}
+	return m.enqueue(storage.Job{Request: storage.CreateVolumeRequest{Name: array.Request.Name}, Repair: &req})
+}
+
+func (m *Manager) enqueue(job storage.Job) (storage.Job, error) {
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return storage.Job{}, err
 	}
 	now := time.Now().UTC()
-	job := storage.Job{ID: id.String(), Request: req, State: storage.Queued, CreatedAt: now, UpdatedAt: now}
+	job.ID, job.State, job.CreatedAt, job.UpdatedAt = id.String(), storage.Queued, now, now
 	job.MountPoint = job.ExpectedMountPoint()
 	if err := m.save(job); err != nil {
 		return storage.Job{}, err
@@ -172,7 +224,7 @@ func (m *Manager) Retry(ctx context.Context, id string) (storage.Job, error) {
 	if _, ok := m.active(); ok {
 		return storage.Job{}, storage.Failed("storage_busy")
 	}
-	if !job.CanResume() || !m.backend.Formatted(ctx, job) {
+	if job.Repair != nil || !job.CanResume() || !m.backend.Formatted(ctx, job) {
 		return storage.Job{}, storage.Failed("mount_retry_unavailable")
 	}
 	job.State = storage.Queued
@@ -207,6 +259,33 @@ func (m *Manager) Jobs() []storage.Job {
 	return result[:min(len(result), 50)]
 }
 
+// ManagedJobs retains volume registrations and in-flight disk reservations even
+// when older operations fall outside the bounded UI job history.
+func (m *Manager) ManagedJobs() []storage.Job {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result := []storage.Job{}
+	for _, job := range m.jobs {
+		if job.Repair == nil || !job.Terminal() {
+			result = append(result, job)
+		}
+	}
+	return result
+}
+
+func (m *Manager) RaidVolumes() []storage.Job {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result := []storage.Job{}
+	for _, job := range m.jobs {
+		if job.Raid != nil && job.State == storage.Complete {
+			result = append(result, job)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].CreatedAt.Before(result[j].CreatedAt) })
+	return result
+}
+
 func (m *Manager) update(job *storage.Job, state storage.JobState, code string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -221,7 +300,7 @@ func (m *Manager) update(job *storage.Job, state storage.JobState, code string) 
 }
 
 func (m *Manager) fail(ctx context.Context, job *storage.Job, err error) {
-	if job.State == storage.Formatting && !job.Formatted {
+	if job.Repair == nil && job.State == storage.Formatting && !job.Formatted {
 		probeCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		job.Formatted = m.backend.Formatted(probeCtx, *job)
 		cancel()
@@ -240,6 +319,10 @@ func (m *Manager) fail(ctx context.Context, job *storage.Job, err error) {
 }
 
 func (m *Manager) run(ctx context.Context, job storage.Job) {
+	if job.Repair != nil {
+		m.runRepair(ctx, job)
+		return
+	}
 	if !job.Formatted {
 		if err := m.update(&job, storage.Checking, ""); err != nil {
 			m.fail(ctx, &job, err)
@@ -264,6 +347,34 @@ func (m *Manager) run(ctx context.Context, job storage.Job) {
 		return
 	}
 	log.Printf("volume job %s completed", job.ID)
+}
+
+func (m *Manager) runRepair(ctx context.Context, job storage.Job) {
+	array, err := m.Job(job.Repair.ArrayID)
+	if err != nil {
+		m.fail(ctx, &job, err)
+		return
+	}
+	backend, ok := m.backend.(raidBackend)
+	if !ok {
+		m.fail(ctx, &job, storage.Failed("raid_unavailable"))
+		return
+	}
+	if err = m.update(&job, storage.Checking, ""); err != nil {
+		m.fail(ctx, &job, err)
+		return
+	}
+	err = backend.Repair(ctx, array, *job.Repair, func(progress float64) error {
+		job.Progress = &progress
+		return m.update(&job, storage.Rebuilding, "")
+	})
+	if err != nil {
+		m.fail(ctx, &job, err)
+		return
+	}
+	if err = m.update(&job, storage.Complete, ""); err != nil {
+		m.fail(ctx, &job, err)
+	}
 }
 
 func (m *Manager) worker(ctx context.Context) {

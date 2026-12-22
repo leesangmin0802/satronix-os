@@ -76,7 +76,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	sharingManager, err := sharing.Open(ctx, *state, sharing.LinuxBackend{Jobs: manager.Jobs})
+	sharingManager, err := sharing.Open(ctx, *state, sharing.LinuxBackend{Jobs: manager.ManagedJobs})
 	if err != nil {
 		log.Printf("SMB sharing unavailable: %v", err)
 	} else {
@@ -118,7 +118,7 @@ func main() {
 	}
 	var backups *backupadmin.Manager
 	if sharingManager != nil {
-		backend := backupadmin.LinuxBackend{StateDir: filepath.Join(*state, "backup"), ManagedJobs: manager.Jobs, OpenDisk: volumeagent.OpenVerifiedDisk, Format: (volumeagent.LinuxBackend{}).Format, SourceShares: func(ctx context.Context) []backupadmin.Share {
+		backend := backupadmin.LinuxBackend{StateDir: filepath.Join(*state, "backup"), ManagedJobs: manager.ManagedJobs, OpenDisk: volumeagent.OpenVerifiedDisk, Format: (volumeagent.LinuxBackend{}).Format, SourceShares: func(ctx context.Context) []backupadmin.Share {
 			shares, volumes := sharingManager.FileShares(ctx)
 			result := []backupadmin.Share{}
 			for _, share := range shares {

@@ -76,3 +76,48 @@ func TestVolumeAPIAuthorizationAndProgress(t *testing.T) {
 		t.Fatalf("job %v: %v", job, err)
 	}
 }
+
+type fakeRaidService struct{ fakeVolumes }
+
+func (f *fakeRaidService) RaidVolumes(context.Context) ([]storage.Job, error) {
+	return []storage.Job{}, nil
+}
+func (f *fakeRaidService) SubmitRaid(_ context.Context, req storage.RaidRequest) (storage.Job, error) {
+	f.calls++
+	f.job.Raid = &req
+	return f.job, nil
+}
+func (f *fakeRaidService) SubmitRepair(_ context.Context, req storage.RaidRepairRequest) (storage.Job, error) {
+	f.calls++
+	f.job.Repair = &req
+	return f.job, nil
+}
+
+func TestRaidAPIProtectsSystemAndRequiresConfirmation(t *testing.T) {
+	size := uint64(20_000_000_000)
+	system := storage.Drive{Device: "/dev/vda", MajorMinor: "254:0", DiskSequence: "1", SizeBytes: &size, Role: storage.System}
+	one := storage.Drive{Device: "/dev/vdb", MajorMinor: "254:16", DiskSequence: "2", SizeBytes: &size, Role: storage.Data}
+	two := storage.Drive{Device: "/dev/vdc", MajorMinor: "254:32", DiskSequence: "3", SizeBytes: &size, Role: storage.Data}
+	inventory := storage.Inventory{SystemIdentified: true, Drives: []storage.Drive{system, one, two}}
+	service := &fakeRaidService{}
+	handler := newHandler(testStatus, testPackages, func(context.Context) (storage.Inventory, error) { return inventory, nil }, "", authenticationForTest(t), service)
+	body := func(a, b storage.Drive, confirm string) string {
+		value, _ := json.Marshal(storage.RaidRequest{Name: "Data", Level: "raid1", Disks: []storage.DiskIdentity{a.Identity(), b.Identity()}, Confirmation: confirm})
+		return string(value)
+	}
+	path := "/api/storage/raid"
+	assertCode(t, request(handler, http.MethodPost, path, body(one, two, "Data"), nil), 401)
+	initial := login(t, handler, "admin")
+	assertCode(t, request(handler, http.MethodPost, path, body(one, two, "Data"), initial), 403)
+	ready := rotate(t, handler, initial)
+	assertCode(t, request(handler, http.MethodPost, path, body(system, one, "Data"), ready), 403)
+	assertCode(t, request(handler, http.MethodPost, path, body(one, one, "Data"), ready), 400)
+	assertCode(t, request(handler, http.MethodPost, path, body(one, two, "wrong"), ready), 400)
+	if service.calls != 0 {
+		t.Fatal("invalid request reached agent")
+	}
+	assertCode(t, request(handler, http.MethodPost, path, body(one, two, "Data"), ready), 202)
+	if service.calls != 1 {
+		t.Fatal("valid RAID request did not reach agent")
+	}
+}

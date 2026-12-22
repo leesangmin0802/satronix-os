@@ -130,12 +130,16 @@ const (
 	Checking   JobState = "checking"
 	Formatting JobState = "formatting"
 	Mounting   JobState = "mounting"
+	Rebuilding JobState = "rebuilding"
 	Complete   JobState = "complete"
 	FailedJob  JobState = "failed"
 )
 
 type Job struct {
 	ID         string              `json:"id"`
+	Raid       *RaidRequest        `json:"raid,omitempty"`
+	Repair     *RaidRepairRequest  `json:"repair,omitempty"`
+	Progress   *float64            `json:"progress,omitempty"`
 	Request    CreateVolumeRequest `json:"request"`
 	State      JobState            `json:"state"`
 	Error      string              `json:"error,omitempty"`

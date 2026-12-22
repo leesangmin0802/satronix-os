@@ -11,6 +11,7 @@ import (
 	"path"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -72,10 +73,68 @@ type Volume struct {
 }
 
 type Array struct {
-	Device    string   `json:"device"`
-	Level     string   `json:"level"`
-	SizeBytes *uint64  `json:"sizeBytes"`
-	Members   []string `json:"members"`
+	Device          string       `json:"device"`
+	Level           string       `json:"level"`
+	SizeBytes       *uint64      `json:"sizeBytes"`
+	Members         []string     `json:"members"`
+	FilesystemUUID  string       `json:"filesystemUuid,omitempty"`
+	Role            Role         `json:"role"`
+	MajorMinor      string       `json:"majorMinor"`
+	State           string       `json:"state"`
+	SyncAction      string       `json:"syncAction"`
+	Degraded        *int         `json:"degraded,omitempty"`
+	ExpectedMembers *int         `json:"expectedMembers,omitempty"`
+	Progress        *float64     `json:"progress,omitempty"`
+	ComponentBytes  *uint64      `json:"componentBytes,omitempty"`
+	MemberStates    []RaidMember `json:"memberStates"`
+}
+
+type RaidMember struct {
+	Device string `json:"device"`
+	State  string `json:"state"`
+	Slot   *int   `json:"slot,omitempty"`
+}
+
+func readRaidDetails(root fs.FS, array *Array, name string) {
+	base := path.Join("sys/class/block", name, "md")
+	read := func(file string) string {
+		data, _ := fs.ReadFile(root, path.Join(base, file))
+		return strings.TrimSpace(string(data))
+	}
+	number := func(file string) *int {
+		n, err := strconv.Atoi(read(file))
+		if err != nil || n < 0 {
+			return nil
+		}
+		return &n
+	}
+	array.State, array.SyncAction = read("array_state"), read("sync_action")
+	array.Degraded, array.ExpectedMembers = number("degraded"), number("raid_disks")
+	if size, err := strconv.ParseUint(read("component_size"), 10, 64); err == nil && size <= ^uint64(0)/1024 {
+		bytes := size * 1024
+		array.ComponentBytes = &bytes
+	}
+	var done, total uint64
+	fields := strings.Fields(read("sync_completed"))
+	if len(fields) == 3 && fields[1] == "/" {
+		done, _ = strconv.ParseUint(fields[0], 10, 64)
+		total, _ = strconv.ParseUint(fields[2], 10, 64)
+		if total > 0 && done <= total {
+			percent := float64(done) / float64(total) * 100
+			array.Progress = &percent
+		}
+	}
+	array.MemberStates = []RaidMember{}
+	entries, _ := fs.ReadDir(root, base)
+	for _, entry := range entries {
+		member, ok := strings.CutPrefix(entry.Name(), "dev-")
+		if !ok || member == "" {
+			continue
+		}
+		array.MemberStates = append(array.MemberStates, RaidMember{
+			Device: devicePath(member), State: read(path.Join(entry.Name(), "state")), Slot: number(path.Join(entry.Name(), "slot")),
+		})
+	}
 }
 
 // Explicit columns keep JSON stable across util-linux releases. Properties are
@@ -393,7 +452,23 @@ func (g deviceGraph) inventory(root fs.FS) Inventory {
 				members = append(members, devicePath(parent))
 			}
 			sort.Strings(members)
-			result.Arrays = append(result.Arrays, Array{Device: devicePath(name), Level: node.Type, SizeBytes: node.Size, Members: members})
+			role := Data
+			ancestors, complete := g.physicalAncestors(name)
+			if !complete || !identified {
+				role = Unknown
+			}
+			for disk := range ancestors {
+				if roles[disk] == System {
+					role = System
+					break
+				}
+				if roles[disk] != Data {
+					role = Unknown
+				}
+			}
+			array := Array{Device: devicePath(name), MajorMinor: node.MajorMinor, Level: node.Type, SizeBytes: node.Size, Members: members, FilesystemUUID: node.UUID, Role: role}
+			readRaidDetails(root, &array, name)
+			result.Arrays = append(result.Arrays, array)
 		}
 	}
 	for _, volume := range volumes {

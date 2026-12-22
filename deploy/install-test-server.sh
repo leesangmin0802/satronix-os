@@ -68,7 +68,17 @@ fi
 if ! getent group satronix-files >/dev/null; then
     /usr/sbin/groupadd --system satronix-files
 fi
-for dir in /etc/satronix /etc/satronix/samba /etc/satronix/nftables /var/lib/satronix-smb /var/lib/satronix-smb/private /var/lib/satronix-smb/state /var/lib/satronix-smb/cache /var/lib/satronix-smb/lock /var/lib/satronix-smb/logs; do
+if [ -L /etc/satronix ]; then
+    echo "Unsafe TLS parent directory: /etc/satronix" >&2
+    exit 1
+fi
+if [ ! -e /etc/satronix ]; then
+    install -d -m 0750 -o root -g satronix-api /etc/satronix
+else
+    chown root:satronix-api /etc/satronix
+    chmod 0750 /etc/satronix
+fi
+for dir in /etc/satronix/samba /etc/satronix/nftables /var/lib/satronix-smb /var/lib/satronix-smb/private /var/lib/satronix-smb/state /var/lib/satronix-smb/cache /var/lib/satronix-smb/lock /var/lib/satronix-smb/logs; do
     if [ -L "$dir" ]; then
         echo "Unsafe SMB directory: $dir" >&2
         exit 1
@@ -81,6 +91,17 @@ for dir in /etc/satronix /etc/satronix/samba /etc/satronix/nftables /var/lib/sat
         exit 1
     fi
 done
+
+if [ -L /etc/satronix/tls ]; then
+    echo "Unsafe TLS directory: /etc/satronix/tls" >&2
+    exit 1
+fi
+if [ ! -e /etc/satronix/tls ]; then
+    install -d -m 0750 -o root -g satronix-api /etc/satronix/tls
+else
+    chown root:satronix-api /etc/satronix/tls
+    chmod 0750 /etc/satronix/tls
+fi
 
 # Managed mount paths must be real root-owned directories.
 for mount_dir in /srv /srv/satronix /srv/satronix/volumes; do

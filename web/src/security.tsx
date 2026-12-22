@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Plus, RefreshCw, RotateCcw, Shield, Trash2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 import { Badge } from "./components/ui/badge";
@@ -20,6 +20,7 @@ import { Switch } from "./components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { ko } from "./messages";
 import { InfoCard, InfoRows } from "./system-information";
+import { TLSSection } from "./tls";
 
 export type FirewallServicePort = {
   id: string;
@@ -69,6 +70,8 @@ export type FirewallSnapshot = {
 
 const serviceLabels: Record<string, string> = {
   "web-ui": ko.firewallServiceWebUi,
+  https: ko.firewallServiceHttps,
+  "acme-http": ko.firewallServiceAcmeHttp,
   ssh: ko.firewallServiceSsh,
   smb: ko.firewallServiceSmb,
   sftp: ko.firewallServiceSftp,
@@ -155,6 +158,7 @@ export function FirewallView({
   onAddRule,
   onToggleRule,
   onDeleteRule,
+  tlsSection,
 }: {
   snapshot: FirewallSnapshot | null;
   loading?: boolean;
@@ -169,6 +173,7 @@ export function FirewallView({
   onAddRule?: (payload: { protocol: "tcp" | "udp"; port: string; sourceCidr?: string; comment?: string; enabled: boolean }) => Promise<boolean>;
   onToggleRule?: (payload: { id: string; enabled: boolean }) => Promise<void>;
   onDeleteRule?: (id: string) => Promise<void>;
+  tlsSection?: ReactNode;
 }) {
   const [enabled, setEnabled] = useState(snapshot?.enabled ?? false);
   const [allowSsh, setAllowSsh] = useState(snapshot?.allowSsh ?? true);
@@ -574,10 +579,12 @@ export function FirewallView({
         </div>
       </InfoCard>
 
-      <InfoCard title={ko.firewallHttpsTitle}>
-        <InfoRows rows={[{ label: ko.https, value: ko.pendingData }]} />
-        <p className="empty-copy">{ko.firewallHttpsPending}</p>
-      </InfoCard>
+      {tlsSection ?? (
+        <InfoCard title={ko.firewallHttpsTitle}>
+          <InfoRows rows={[{ label: ko.https, value: ko.pendingData }]} />
+          <p className="empty-copy">{ko.firewallHttpsPending}</p>
+        </InfoCard>
+      )}
     </div>
   );
 }
@@ -645,6 +652,7 @@ export function SecurityPage({ onSessionExpired }: { onSessionExpired?: () => vo
       onDeleteRule={async (id) => {
         await runRequest(`/api/security/firewall/rules/${encodeURIComponent(id)}`, "DELETE", {});
       }}
+      tlsSection={<TLSSection onSessionExpired={onSessionExpired} onPolicyChanged={refresh} />}
     />
   );
 }

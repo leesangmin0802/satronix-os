@@ -209,6 +209,10 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	if sshPort <= 0 || sshPort > 65535 {
 		sshPort = SSHPort
 	}
+	httpsPort := services.HTTPSPort
+	if httpsPort <= 0 || httpsPort > 65535 {
+		httpsPort = 443
+	}
 	serviceViews := []ServicePortView{
 		{
 			ID:            "web-ui",
@@ -217,6 +221,21 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 			ServiceActive: services.WebUI,
 			Allowed:       true,
 			SourceCIDR:    m.state.WebUISourceCIDR,
+		},
+		{
+			ID:            "https",
+			Protocol:      "tcp",
+			Port:          httpsPort,
+			ServiceActive: services.HTTPSEnabled,
+			Allowed:       !m.state.Enabled || services.HTTPSEnabled,
+			SourceCIDR:    m.state.WebUISourceCIDR,
+		},
+		{
+			ID:            "acme-http",
+			Protocol:      "tcp",
+			Port:          80,
+			ServiceActive: services.HTTPOpen,
+			Allowed:       !m.state.Enabled || services.HTTPOpen,
 		},
 		{
 			ID:            "ssh",

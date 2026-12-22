@@ -75,6 +75,7 @@ curl -fsS http://127.0.0.1:8080/api/health
 | SMART | `internal/smartadmin` | 메모리 캐시와 물리 디스크의 SMART 검사 기록 |
 | 네트워크·mDNS | `internal/networkadmin` | `/var/lib/satronix-agent/network/network.sqlite`, `/etc/netplan/60-satronix.yaml`, `/etc/satronix/avahi/avahi-daemon.conf` |
 | 방화벽 | `internal/firewalladmin` | `/var/lib/satronix-agent/firewall/firewall.sqlite`, `/etc/satronix/nftables/satronix.nft` |
+| HTTPS·TLS | `internal/tlsadmin`, `cmd/api/tls*.go` | `/var/lib/satronix-agent/tls/tls.sqlite`, `/etc/satronix/tls/{cert.pem,key.pem,config.json}` |
 | 시스템·SSH·시간 | `internal/systemadmin` | `/var/lib/satronix-agent/system/system.sqlite`, `/etc/ssh/sshd_config.d/60-satronix.conf`, `/etc/systemd/timesyncd.conf.d/60-satronix.conf` |
 | 웹 화면 | `web/src` | `web/dist` 빌드 결과 및 배포된 웹 자산 |
 
@@ -160,7 +161,13 @@ Debian 시스템 패키지 `netplan.io`, `avahi-daemon`(LGPL-2.1-or-later) 및 `
 
 Debian 시스템 패키지 `nftables`(GPL-2.0-only)를 사용합니다. `flush ruleset`을 실행하지 않고 전용 테이블 `table inet satronix_firewall`을 `/etc/satronix/nftables/satronix.nft`에서 원자적으로 교체하므로 Docker의 `iptables`/`nf_tables` 체인 및 기존 `/etc/nftables.conf`를 보존합니다. 부팅 시에는 `satronix-firewall.service`가 활성 규칙을 복원하며, 관리 파일이 외부에서 수정되면 차이를 표시하고 덮어쓰기를 중단합니다.
 
-활성화 시 기본 `input` 정책을 `drop`으로 전환하고, 웹 관리 UI(`8080/tcp`), SSH(`22/tcp`, 선택 가능), 켜진 서비스(SMB `445/tcp`, SFTP `2222/tcp`, mDNS `5353/udp`), 필수 ICMP/DHCP 및 사용자 정의 허용 규칙만 열어 둡니다. 정책 변경에는 90초 확정 및 자동 복구 타이머가 동작합니다.
+활성화 시 기본 `input` 정책을 `drop`으로 전환하고, 웹 관리 UI(`8080/tcp`), SSH(`22/tcp`, 선택 가능), 켜진 서비스(SMB `445/tcp`, SFTP `2222/tcp`, HTTPS, ACME HTTP `80/tcp`, mDNS `5353/udp`), 필수 ICMP/DHCP 및 사용자 정의 허용 규칙만 열어 둡니다. 정책 변경에는 90초 확정 및 자동 복구 타이머가 동작합니다.
+
+### HTTPS와 Let's Encrypt
+
+Go 표준 `crypto/tls`와 기존 의존성 `golang.org/x/crypto/acme`(BSD-3-Clause)을 사용해 별도 리버스 프록시 없이 내장 HTTPS 및 ACME HTTP-01 인증서 발급·갱신을 제공합니다. 일반 권한 `satronix-api`는 systemd `CAP_NET_BIND_SERVICE` 최소 권한만으로 HTTPS 포트(기본 `443` 또는 `1024~65535`)와 ACME/리디렉션용 HTTP `80` 포트를 바인딩하며, `/etc/satronix/tls/key.pem`은 `0640 root:satronix-api` 권한으로 보호합니다.
+
+기본 출시 상태는 HTTPS와 Let's Encrypt 자동 발급 모두 꺼짐입니다. 자체 서명 인증서 생성, PEM 인증서·개인 키 등록, Let's Encrypt(스테이징·운영, 만료 30일 전 자동 갱신)를 지원하며, HTTPS·리디렉션 정책 변경에는 90초 자동 복구 타이머가 동작하고 관리 파일이 외부에서 수정되면 덮어쓰기를 중단합니다.
 
 ## 의존성 라이선스
 
@@ -181,6 +188,6 @@ Compose YAML 파싱 라이브러리 `go.yaml.in/yaml/v3`는 MIT 및 Apache-2.0 �
 
 ## 현재 검증 범위와 후속 개발
 
-[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 13단계까지 작업을 마쳤습니다. ARM64·AMD64 시험 패키지 빌드와 `make test`를 확인했으며 ARM64 시험 VM에서 상태·인증·저장소·공유·Docker·파일·백업·RAID·SMART·네트워크·mDNS·방화벽 기능을 순차적으로 검증했습니다.
+[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 14단계까지 작업을 마쳤습니다. ARM64·AMD64 시험 패키지 빌드와 `make test`를 확인했으며 ARM64 시험 VM에서 상태·인증·저장소·공유·Docker·파일·백업·RAID·SMART·네트워크·mDNS·방화벽·HTTPS(포트·리디렉션·인증서·자동 복구) 기능을 순차적으로 검증했습니다.
 
-다음 작업은 14단계 HTTPS와 Let's Encrypt 기능입니다. 인증서 등록·검증, HTTPS 리스닝 및 Let's Encrypt 자동 발급·갱신 설정을 구현하고 시험 VM에서 검증합니다. 보안 점검 및 자동 업데이트는 15단계에서 구현합니다.
+다음 작업은 15단계 보안 점검(Lynis·debsecan) 및 자동 보안 업데이트 기능입니다. 시스템 설정 백업·복원·초기화는 16단계에서 구현합니다.

@@ -31,6 +31,9 @@ type ObservedServices struct {
 	SMB          bool `json:"smb"`
 	SFTP         bool `json:"sftp"`
 	MDNS         bool `json:"mdns"`
+	HTTPSEnabled bool `json:"httpsEnabled"`
+	HTTPSPort    int  `json:"httpsPort,omitempty"`
+	HTTPOpen     bool `json:"httpOpen"`
 }
 
 type ServicePortView struct {

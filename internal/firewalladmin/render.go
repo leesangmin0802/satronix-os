@@ -33,6 +33,16 @@ func RenderNFT(state State, services ObservedServices) string {
 
 	// Web management UI is kept reachable (with optional source CIDR restriction).
 	writePortRule(&b, "tcp", WebUIPort, WebUIPort, state.WebUISourceCIDR)
+	if services.HTTPSEnabled {
+		httpsPort := services.HTTPSPort
+		if httpsPort <= 0 || httpsPort > 65535 {
+			httpsPort = 443
+		}
+		writePortRule(&b, "tcp", httpsPort, httpsPort, state.WebUISourceCIDR)
+	}
+	if services.HTTPOpen {
+		writePortRule(&b, "tcp", 80, 80, "")
+	}
 
 	if state.AllowSSH {
 		sshPort := services.SSHPort

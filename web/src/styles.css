@@ -621,3 +621,12 @@ button:not(:disabled) { cursor: pointer; }
 .package-manage-tabs [data-slot="tabs-list"] { border-bottom: 1px solid var(--border); margin-bottom: 10px; }
 .package-manage-panel { min-height: 76px; }
 @media (max-width: 560px) { .package-version-summary { grid-template-columns: 1fr; } }
+
+.tls-stack { display: grid; gap: 18px; }
+.tls-policy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tls-tab-form { display: grid; gap: 14px; padding-top: 10px; }
+.tls-pem-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tls-file-picker { display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.tls-file-picker input { display: none; }
+.tls-link-btn { display: inline-flex; align-items: center; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; margin-right: 8px; }
+@media (max-width: 640px) { .tls-policy-grid { grid-template-columns: 1fr; } }

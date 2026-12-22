@@ -25,6 +25,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
 	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
+	"github.com/leesangmin0802/satronix-os/internal/tlsadmin"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
 )
@@ -161,6 +162,42 @@ func main() {
 	}
 	var systemManager *systemadmin.Manager
 	var firewallManager *firewalladmin.Manager
+	var tlsManager *tlsadmin.Manager
+	tlsManager, err = tlsadmin.Open(ctx, *state, tlsadmin.LinuxBackend{
+		HostIPs: func(ctx context.Context) []string {
+			if networkManager == nil {
+				return nil
+			}
+			snap, err := networkManager.Snapshot(ctx)
+			if err != nil {
+				return nil
+			}
+			ips := []string{}
+			for _, iface := range snap.Interfaces {
+				for _, addr := range iface.Addresses {
+					ips = append(ips, addr.Address)
+				}
+			}
+			return ips
+		},
+	},
+		tlsadmin.WithSSHPortLookup(func(ctx context.Context) int {
+			if systemManager == nil {
+				return systemadmin.DefaultSSHPort
+			}
+			return systemManager.ActiveSSHPort(ctx)
+		}),
+		tlsadmin.WithOnChange(func(ctx context.Context) {
+			if firewallManager != nil {
+				firewallManager.SyncIfEnabled(ctx)
+			}
+		}),
+	)
+	if err != nil {
+		log.Printf("TLS management unavailable: %v", err)
+	} else {
+		defer tlsManager.Close()
+	}
 	systemManager, err = systemadmin.Open(*state, systemadmin.LinuxBackend{
 		Services: func(ctx context.Context) systemadmin.ServiceStates {
 			var s systemadmin.ServiceStates
@@ -191,6 +228,9 @@ func main() {
 			}
 			if systemManager != nil {
 				_, _, s.SSH, _ = (systemadmin.LinuxBackend{}).SSHRuntime(ctx)
+			}
+			if tlsManager != nil {
+				s.HTTPS, _, _ = tlsManager.RuntimeState(ctx)
 			}
 			return s
 		},
@@ -223,6 +263,9 @@ func main() {
 			}
 			if systemManager != nil {
 				obs.SSHPort = systemManager.ActiveSSHPort(ctx)
+			}
+			if tlsManager != nil {
+				obs.HTTPSEnabled, obs.HTTPSPort, obs.HTTPOpen = tlsManager.RuntimeState(ctx)
 			}
 			if sharingManager != nil {
 				obs.SMB = sharingManager.Snapshot(ctx).Active
@@ -258,6 +301,9 @@ func main() {
 	firewallHandler := firewalladmin.Handler(firewallManager)
 	mux.Handle("/security/firewall", firewallHandler)
 	mux.Handle("/security/firewall/", firewallHandler)
+	tlsHandler := tlsadmin.Handler(tlsManager)
+	mux.Handle("/security/tls", tlsHandler)
+	mux.Handle("/security/tls/", tlsHandler)
 	networkHandler := syncFirewallAfter(networkadmin.Handler(networkManager))
 	mux.Handle("/network", networkHandler)
 	mux.Handle("/network/", networkHandler)

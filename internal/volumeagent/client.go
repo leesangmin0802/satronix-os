@@ -20,6 +20,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
+	"github.com/leesangmin0802/satronix-os/internal/tlsadmin"
 )
 
 const SocketPath = "/run/satronix-agent/agent.sock"
@@ -339,4 +340,64 @@ func (c *Client) ExternalDevices(ctx context.Context) (systemadmin.ExternalDevic
 	var snap systemadmin.ExternalDevicesSnapshot
 	err := c.request(ctx, http.MethodGet, "/system/external-devices", nil, &snap)
 	return snap, err
+}
+
+func (c *Client) TLS(ctx context.Context) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodGet, "/security/tls", nil, &snap)
+	return snap, err
+}
+func (c *Client) ApplyTLSPolicy(ctx context.Context, req tlsadmin.PolicyRequest) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/tls/policy", req, &snap)
+	return snap, err
+}
+func (c *Client) ConfirmTLS(ctx context.Context) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/tls/confirm", struct{}{}, &snap)
+	return snap, err
+}
+func (c *Client) RollbackTLS(ctx context.Context) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/tls/rollback", struct{}{}, &snap)
+	return snap, err
+}
+func (c *Client) GenerateSelfSignedTLS(ctx context.Context, req tlsadmin.SelfSignedRequest) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/tls/self-signed", req, &snap)
+	return snap, err
+}
+func (c *Client) UploadCustomTLS(ctx context.Context, req tlsadmin.CustomCertRequest) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/tls/custom", req, &snap)
+	return snap, err
+}
+func (c *Client) SetACMEConfig(ctx context.Context, req tlsadmin.ACMEConfigRequest) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPut, "/security/tls/acme/config", req, &snap)
+	return snap, err
+}
+func (c *Client) IssueACME(ctx context.Context, req tlsadmin.ACMEIssueRequest) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/tls/acme/issue", req, &snap)
+	return snap, err
+}
+func (c *Client) TLSChallenge(ctx context.Context, token string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://satronix-agent/security/tls/challenge/"+token, nil)
+	if err != nil {
+		return "", err
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", storage.Failed("not_found")
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }

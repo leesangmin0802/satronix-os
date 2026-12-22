@@ -38,6 +38,7 @@ type ServiceStates struct {
 	Firewall bool `json:"firewall"`
 	MDNS     bool `json:"mdns"`
 	SSH      bool `json:"ssh"`
+	HTTPS    bool `json:"https"`
 }
 
 type Overview struct {

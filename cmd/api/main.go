@@ -14,6 +14,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/status"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
+	"github.com/leesangmin0802/satronix-os/internal/tlsadmin"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 )
 
@@ -24,6 +25,10 @@ func writeJSON(w http.ResponseWriter, value any) {
 }
 
 func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), readStorage func(context.Context) (storage.Inventory, error), webRoot string, authentication *auth.Service, volumes volumeService) http.Handler {
+	return newHandlerWithTLS(readStatus, readPackages, readStorage, webRoot, authentication, volumes, nil)
+}
+
+func newHandlerWithTLS(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), readStorage func(context.Context) (storage.Inventory, error), webRoot string, authentication *auth.Service, volumes volumeService, onTLSReload func()) http.Handler {
 	mux := http.NewServeMux()
 	if verifier, ok := volumes.(interface {
 		AuthenticateFileUser(context.Context, string, string) (sharing.Identity, error)
@@ -77,6 +82,8 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 	registerFirewall(mux, firewall)
 	system, _ := volumes.(systemService)
 	registerSystem(mux, authentication, system)
+	tlsSvc, _ := volumes.(tlsService)
+	registerTLS(mux, tlsSvc, onTLSReload)
 	if service, ok := volumes.(sharingService); ok {
 		registerSharing(mux, service)
 	} else {
@@ -142,11 +149,21 @@ func main() {
 	defer authentication.Close()
 	root := os.DirFS("/")
 	sampler := status.NewSampler(root)
+	client := volumeagent.NewClient(*agentSocket)
+	var tlsCtrl *tlsController
+	baseHandler := newHandlerWithTLS(sampler.Snapshot, func() ([]status.InstalledPackage, error) {
+		return status.ReadInstalledPackages(root)
+	}, storage.Read, *webRoot, authentication, client, func() {
+		if tlsCtrl != nil {
+			tlsCtrl.TriggerReload()
+		}
+	})
+	tlsCtrl = newTLSController(*address, tlsadmin.ManagedConfigPath, baseHandler, client)
+	tlsCtrl.Start()
+	defer tlsCtrl.Close()
 	server := &http.Server{
-		Addr: *address,
-		Handler: newHandler(sampler.Snapshot, func() ([]status.InstalledPackage, error) {
-			return status.ReadInstalledPackages(root)
-		}, storage.Read, *webRoot, authentication, volumeagent.NewClient(*agentSocket)),
+		Addr:              *address,
+		Handler:           tlsCtrl.WrapHTTP(baseHandler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

@@ -21,6 +21,7 @@ export type DashboardOverview = {
     docker: boolean;
     backup: boolean;
     firewall: boolean;
+    https: boolean;
     mdns: boolean;
     ssh: boolean;
   };
@@ -106,6 +107,7 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
     { name: ko.docker, active: overview?.services.docker },
     { name: ko.dataBackup, active: overview?.services.backup },
     { name: ko.firewall, active: overview?.services.firewall },
+    { name: ko.https, active: overview?.services.https },
     { name: ko.dashboardMdnsService, active: overview?.services.mdns },
     { name: ko.sshService, active: overview?.services.ssh },
   ];

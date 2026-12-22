@@ -17,6 +17,7 @@ let root;
 let storageComponents;
 let networkComponents;
 let securityComponents;
+let tlsComponents;
 let packageControls;
 let systemAdmin;
 
@@ -34,6 +35,7 @@ before(async () => {
   storageComponents = await server.ssrLoadModule("/src/storage.tsx");
   networkComponents = await server.ssrLoadModule("/src/network.tsx");
   securityComponents = await server.ssrLoadModule("/src/security.tsx");
+  tlsComponents = await server.ssrLoadModule("/src/tls.tsx");
   packageControls = await server.ssrLoadModule("/src/package-controls.tsx");
   systemAdmin = await server.ssrLoadModule("/src/system-admin.tsx");
 });
@@ -330,4 +332,78 @@ test("SSH, time/region, and external devices views render real management contro
     snapshot: { available: true, devices: [{ device: "/dev/sdc", model: "USB Backup", serial: "S1", transport: "usb", sizeBytes: 24_000_000_000, filesystem: "btrfs", mountPoints: [], inUse: false, backupRegistered: true, partitions: [] }] },
   }));
   for (const text of ["/dev/sdc", "USB Backup", "24 GB", "백업 저장소 등록됨"]) assert.ok(ext.includes(text), text);
+});
+
+test("TLS view renders HTTPS policy, pending rollback, certificate info, conflict, and dashboard HTTPS status", () => {
+  const snapshot = {
+    available: true,
+    enabled: true,
+    httpsPort: 443,
+    redirectHttp: true,
+    certificate: {
+      present: true,
+      source: "letsencrypt",
+      subject: "CN=nas.example.com",
+      issuer: "CN=Let's Encrypt Test CA",
+      dnsNames: ["nas.example.com"],
+      ipAddresses: ["192.168.64.2"],
+      notBefore: "2026-12-01T00:00:00Z",
+      notAfter: "2027-03-01T00:00:00Z",
+      fingerprintSha256: "AA:BB:CC:DD",
+      selfSigned: false,
+    },
+    acme: {
+      autoRenew: true,
+      domain: "nas.example.com",
+      email: "admin@example.com",
+      staging: true,
+      lastAttempt: "2026-12-22T00:00:00Z",
+      lastSuccess: "2026-12-22T00:01:00Z",
+      lastError: "",
+    },
+    pending: {
+      previousEnabled: false,
+      previousPort: 443,
+      targetEnabled: true,
+      targetPort: 443,
+      appliedAt: new Date().toISOString(),
+      deadline: new Date(Date.now() + 60_000).toISOString(),
+      secondsRemaining: 60,
+      applying: false,
+    },
+    issuing: true,
+    configConflict: true,
+    configIssue: "/etc/satronix/tls/cert.pem · 외부 변경",
+    lastRollbackReason: "",
+    revision: 4,
+  };
+  const markup = renderToStaticMarkup(createElement(tlsComponents.TLSView, { snapshot }));
+  for (const text of [
+    "HTTPS 및 인증서",
+    "HTTPS 켜짐",
+    "HTTP → HTTPS 자동 이동",
+    "HTTPS 설정 확인 대기 중",
+    "변경 유지 확정",
+    "지금 이전 설정으로 복구",
+    "외부 TLS 설정 또는 인증서 변경 감지",
+    "CN=nas.example.com",
+    "AA:BB:CC:DD",
+    "자체 서명 생성",
+    "인증서 등록",
+    "Let&#x27;s Encrypt",
+    "HTTP-01 인증 및 인증서 발급을 진행 중입니다",
+  ]) {
+    assert.ok(markup.includes(text), text);
+  }
+
+  const dash = renderToStaticMarkup(createElement(dashboard.Dashboard, {
+    insecure: true,
+    status,
+    storage,
+    overview: {
+      services: { smb: false, sftp: false, webFiles: false, docker: false, backup: false, firewall: true, https: true, mdns: true, ssh: true },
+      clients: [],
+    },
+  }));
+  assert.ok(dash.includes("HTTPS"), "Dashboard includes HTTPS service row");
 });

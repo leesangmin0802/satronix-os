@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Package, FolderOpen, Network, Settings, RefreshCw,
   Folder, FolderTree, Files, Users, Globe, Shield, Terminal, Info, Clock, Bell, Container,
-  HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, LifeBuoy, ChevronDown, UserCog,
+  HardDrive, Database, Layers, Server, Usb, Download, Save, Archive, RotateCcw, LifeBuoy, ChevronDown, UserCog,
   type LucideIcon,
 } from "lucide-react";
 import { useState, useEffect, type RefObject } from "react";
@@ -31,6 +31,7 @@ export const pages = {
   "external-devices": { label: ko.externalDevices, path: "#/system/external-devices", icon: Usb },
   updates: { label: ko.systemUpdate, path: "#/maintenance/updates", icon: Download },
   "settings-backup": { label: ko.settingsBackup, path: "#/maintenance/settings-backup", icon: Save },
+  "data-backup": { label: ko.dataBackup, path: "#/maintenance/data-backup", icon: Archive },
   "system-reset": { label: ko.systemReset, path: "#/maintenance/reset", icon: RotateCcw },
   "system-recovery": { label: ko.systemRecovery, path: "#/maintenance/recovery", icon: LifeBuoy },
 } as const;
@@ -42,7 +43,7 @@ const menuGroups: MenuGroup[] = [
   { id: "files", label: ko.fileSharing, icon: FolderOpen, children: ["shares", "file-services", "users"] },
   { id: "connectivity", label: ko.connectivity, icon: Network, children: ["external-access", "network", "security", "terminal"] },
   { id: "system", label: ko.system, icon: Settings, children: ["system-info", "admin-settings", "region", "notifications", "drive-standby", "external-devices"] },
-  { id: "maintenance", label: ko.updateBackup, icon: RefreshCw, children: ["updates", "settings-backup", "system-reset", "system-recovery"] },
+  { id: "maintenance", label: ko.updateBackup, icon: RefreshCw, children: ["updates", "data-backup", "settings-backup", "system-reset", "system-recovery"] },
 ];
 
 export function pageFromHash(hash: string): Page {

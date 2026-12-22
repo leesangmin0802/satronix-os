@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { FileManagerPage } from "./file-manager";
+import { BackupPage } from "./backup";
 import { DockerPage } from "./docker";
 import { SharingPage } from "./sharing";
 import { InfoCard, InfoRows, EmptyTable, NetworkInformation } from "./system-information";
@@ -13,7 +14,7 @@ import { LogoutButton, PasswordForm, type AdminActions } from "./auth";
 import type { ServerStatus, ConnectionState } from "./server-status";
 
 type SettingsPage = Exclude<Page, "dashboard" | "system-info">;
-const descriptions: Record<Exclude<SettingsPage, "packages" | "docker" | "file-manager" | StoragePageName>, string> = {
+const descriptions: Record<Exclude<SettingsPage, "packages" | "docker" | "file-manager" | "data-backup" | StoragePageName>, string> = {
   shares: ko.shareDescription,
   "file-services": ko.fileServiceDescription,
   users: ko.usersDescription,
@@ -57,6 +58,7 @@ export function SettingsPage({ page, status, connection, admin, storage }: { pag
   if (page === "packages") return <PackagesPage />;
   if (page === "docker") return <DockerPage />;
   if (page === "file-manager") return <FileManagerPage />;
+  if (page === "data-backup") return <BackupPage />;
   if (page === "disks" || page === "volumes" || page === "raid") return <StoragePage page={page} storage={storage} />;
   let content: ReactNode;
   switch (page) {

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
@@ -115,7 +116,32 @@ func main() {
 	} else {
 		defer packages.Close()
 	}
+	var backups *backupadmin.Manager
+	if sharingManager != nil {
+		backend := backupadmin.LinuxBackend{StateDir: filepath.Join(*state, "backup"), ManagedJobs: manager.Jobs, OpenDisk: volumeagent.OpenVerifiedDisk, Format: (volumeagent.LinuxBackend{}).Format, SourceShares: func(ctx context.Context) []backupadmin.Share {
+			shares, volumes := sharingManager.FileShares(ctx)
+			result := []backupadmin.Share{}
+			for _, share := range shares {
+				for _, volume := range volumes {
+					if share.VolumeID == volume.ID {
+						result = append(result, backupadmin.Share{ID: share.ID, Name: share.Name, VolumeID: volume.ID, VolumeName: volume.Name})
+						break
+					}
+				}
+			}
+			return result
+		}}
+		backups, err = backupadmin.Open(ctx, *state, backend)
+		if err != nil {
+			log.Printf("Backup management unavailable: %v", err)
+		} else {
+			defer backups.Close()
+		}
+	}
 	mux := http.NewServeMux()
+	backupHandler := backupadmin.Handler(backups)
+	mux.Handle("/backup", backupHandler)
+	mux.Handle("/backup/", backupHandler)
 	packageHandler := packageadmin.Handler(packages)
 	mux.Handle("/package-admin", packageHandler)
 	mux.Handle("/package-admin/", packageHandler)

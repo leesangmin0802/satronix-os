@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
@@ -47,7 +49,11 @@ func (c *Client) request(ctx context.Context, method, path string, body, result 
 		return storage.Failed("agent_unavailable")
 	}
 	defer response.Body.Close()
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
+	limit := int64(1 << 20)
+	if strings.HasPrefix(path, "/backup") {
+		limit = 32 << 20
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, limit))
 	if response.StatusCode >= 400 {
 		var failure storage.OperationError
 		if err := decoder.Decode(&failure); err != nil || failure.Code == "" {
@@ -151,4 +157,58 @@ func (c *Client) PackageJob(ctx context.Context, id string) (packageadmin.Job, e
 	var job packageadmin.Job
 	err := c.request(ctx, http.MethodGet, "/package-admin/jobs/"+id, nil, &job)
 	return job, err
+}
+
+func (c *Client) BackupStatus(ctx context.Context) (backupadmin.Status, error) {
+	var data backupadmin.Status
+	err := c.request(ctx, http.MethodGet, "/backup", nil, &data)
+	return data, err
+}
+func (c *Client) BackupEnabled(ctx context.Context, enabled bool) error {
+	return c.request(ctx, http.MethodPut, "/backup/settings", struct {
+		Enabled bool `json:"enabled"`
+	}{enabled}, &struct{}{})
+}
+func (c *Client) BackupPlan(ctx context.Context, plan backupadmin.Plan) (backupadmin.Plan, error) {
+	var result backupadmin.Plan
+	err := c.request(ctx, http.MethodPost, "/backup/plans", plan, &result)
+	return result, err
+}
+func (c *Client) BackupDeletePlan(ctx context.Context, id string) error {
+	if !storage.ValidJobID(id) {
+		return storage.Failed("backup_not_found")
+	}
+	return c.request(ctx, http.MethodDelete, "/backup/plans/"+id, nil, &struct{}{})
+}
+func (c *Client) BackupAction(ctx context.Context, a backupadmin.Action) (backupadmin.Job, error) {
+	var job backupadmin.Job
+	err := c.request(ctx, http.MethodPost, "/backup/actions", a, &job)
+	return job, err
+}
+func (c *Client) BackupJob(ctx context.Context, id string) (backupadmin.Job, error) {
+	var job backupadmin.Job
+	if !storage.ValidJobID(id) {
+		return job, storage.Failed("backup_not_found")
+	}
+	err := c.request(ctx, http.MethodGet, "/backup/jobs/"+id, nil, &job)
+	return job, err
+}
+func (c *Client) BackupKey(ctx context.Context, id string) (string, error) {
+	var result struct {
+		Key string `json:"key"`
+	}
+	if !storage.ValidJobID(id) {
+		return "", storage.Failed("backup_not_found")
+	}
+	err := c.request(ctx, http.MethodGet, "/backup/repositories/"+id+"/key", nil, &result)
+	return result.Key, err
+}
+
+func (c *Client) BackupDisconnect(ctx context.Context, id, confirmation string) error {
+	if !storage.ValidJobID(id) {
+		return storage.Failed("backup_not_found")
+	}
+	return c.request(ctx, http.MethodDelete, "/backup/repositories/"+id, struct {
+		Confirmation string `json:"confirmation"`
+	}{confirmation}, &struct{}{})
 }

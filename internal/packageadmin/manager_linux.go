@@ -127,7 +127,7 @@ func installed(ctx context.Context, name string) (Package, bool) {
 }
 func protected(ctx context.Context, name string) bool {
 	switch name {
-	case "apt", "dpkg", "systemd", "systemd-sysv", "sudo", "openssh-server", "openssh-client", "samba", "samba-vfs-modules", "smbclient", "btrfs-progs", "util-linux", "udev", "libc6", "linux-image-arm64", "linux-image-amd64", "debian-archive-keyring", "ca-certificates", "bash", "coreutils", "passwd":
+	case "apt", "dpkg", "systemd", "systemd-sysv", "sudo", "openssh-server", "openssh-client", "samba", "samba-vfs-modules", "smbclient", "btrfs-progs", "util-linux", "udev", "libc6", "linux-image-arm64", "linux-image-amd64", "debian-archive-keyring", "ca-certificates", "restic", "bash", "coreutils", "passwd":
 		return true
 	}
 	value, _ := output(ctx, "/usr/bin/dpkg-query", "-W", "-f=${Essential} ${Priority}", name)

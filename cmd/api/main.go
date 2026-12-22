@@ -94,6 +94,11 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 	} else {
 		registerPackageAdmin(mux, authentication, nil)
 	}
+	if service, ok := volumes.(backupService); ok {
+		registerBackup(mux, authentication, service)
+	} else {
+		registerBackup(mux, authentication, nil)
+	}
 	mux.HandleFunc("GET /api/", http.NotFound)
 	if webRoot != "" {
 		mux.Handle("GET /", http.FileServer(http.Dir(webRoot)))

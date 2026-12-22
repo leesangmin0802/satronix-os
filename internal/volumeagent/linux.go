@@ -365,3 +365,7 @@ func (LinuxBackend) Mount(ctx context.Context, job storage.Job) error {
 		}
 	}
 }
+
+// OpenVerifiedDisk pins a freshly observed disk identity for another restricted
+// storage operation. The caller is responsible for locking and closing it.
+func OpenVerifiedDisk(identity storage.DiskIdentity) (*os.File, error) { return openDisk(identity) }

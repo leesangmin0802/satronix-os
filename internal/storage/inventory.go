@@ -45,15 +45,19 @@ type Drive struct {
 	InUse          bool        `json:"inUse"`
 	PartitionTable string      `json:"partitionTable"`
 	Filesystem     string      `json:"filesystem"`
+	FilesystemUUID string      `json:"filesystemUuid,omitempty"`
 	Partitions     []Partition `json:"partitions"`
 	MountPoints    []string    `json:"mountPoints"`
 }
 
 type Partition struct {
-	Device      string   `json:"device"`
-	SizeBytes   *uint64  `json:"sizeBytes"`
-	Filesystem  string   `json:"filesystem"`
-	MountPoints []string `json:"mountPoints"`
+	Device         string   `json:"device"`
+	MajorMinor     string   `json:"majorMinor,omitempty"`
+	ReadOnly       bool     `json:"readOnly,omitempty"`
+	FilesystemUUID string   `json:"filesystemUuid,omitempty"`
+	SizeBytes      *uint64  `json:"sizeBytes"`
+	Filesystem     string   `json:"filesystem"`
+	MountPoints    []string `json:"mountPoints"`
 }
 
 type Volume struct {
@@ -304,12 +308,12 @@ func (g deviceGraph) inventory(root fs.FS) Inventory {
 		}
 		roles[name] = role
 		sequence, _ := fs.ReadFile(root, path.Join("sys/class/block", name, "diskseq"))
-		drive := Drive{Device: devicePath(name), MajorMinor: node.MajorMinor, DiskSequence: strings.TrimSpace(string(sequence)), Model: node.Model, Serial: node.Serial, WWN: node.WWN, Transport: node.Transport, SizeBytes: node.Size, Role: role, ReadOnly: node.ReadOnly, Removable: node.Removable, PartitionTable: node.PartTable, Filesystem: node.Filesystem, Partitions: []Partition{}, MountPoints: []string{}}
+		drive := Drive{Device: devicePath(name), MajorMinor: node.MajorMinor, DiskSequence: strings.TrimSpace(string(sequence)), Model: node.Model, Serial: node.Serial, WWN: node.WWN, Transport: node.Transport, SizeBytes: node.Size, Role: role, ReadOnly: node.ReadOnly, Removable: node.Removable, PartitionTable: node.PartTable, Filesystem: node.Filesystem, FilesystemUUID: node.UUID, Partitions: []Partition{}, MountPoints: []string{}}
 		for _, child := range g.descendants(name) {
 			child.MountPoints = namedMounts(append(append([]string{}, child.MountPoints...), btrfsMounts[child.KName]...))
 			drive.MountPoints = append(drive.MountPoints, child.MountPoints...)
 			if child.Type == "part" {
-				drive.Partitions = append(drive.Partitions, Partition{Device: devicePath(child.KName), SizeBytes: child.Size, Filesystem: child.Filesystem, MountPoints: child.MountPoints})
+				drive.Partitions = append(drive.Partitions, Partition{Device: devicePath(child.KName), MajorMinor: child.MajorMinor, ReadOnly: child.ReadOnly, FilesystemUUID: child.UUID, SizeBytes: child.Size, Filesystem: child.Filesystem, MountPoints: child.MountPoints})
 			}
 			if len(child.MountPoints) > 0 || (child.KName != name && child.Type != "part") {
 				drive.InUse = true

@@ -15,6 +15,7 @@ let packages;
 let authentication;
 let root;
 let storageComponents;
+let networkComponents;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -28,6 +29,7 @@ before(async () => {
   authentication = await server.ssrLoadModule("/src/auth.tsx");
   root = await server.ssrLoadModule("/src/auth-root.tsx");
   storageComponents = await server.ssrLoadModule("/src/storage.tsx");
+  networkComponents = await server.ssrLoadModule("/src/network.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -207,4 +209,50 @@ test("SMART disk cards distinguish measured warning and unsupported devices", ()
   const summary = renderToStaticMarkup(createElement(dashboard.Dashboard, { insecure: false, status, storage, smart }));
   assert.match(summary, /보류 섹터 감지/);
   assert.match(summary, /\/dev\/vdb/);
+});
+
+test("network view renders mDNS discovery, interface controls, pending rollback banner, and conflict notice", () => {
+  const snapshot = {
+    available: true,
+    hostname: "satronix-test",
+    defaultGateway: "192.168.64.1",
+    dnsServers: ["192.168.64.1"],
+    interfaces: [
+      {
+        name: "enp0s1",
+        up: true,
+        state: "up",
+        macAddress: "c6:59:ad:30:0f:6a",
+        speedMbps: 1000,
+        addresses: [{ address: "192.168.64.2", subnetMask: "255.255.255.0", prefix: 24 }],
+        mode: "dhcp",
+        configured: { name: "enp0s1", mode: "dhcp" },
+      },
+    ],
+    mdns: {
+      enabled: true,
+      active: true,
+      hostname: "satronix",
+      fqdn: "satronix.local",
+      packageInstalled: true,
+      conflict: false,
+    },
+    pending: {
+      interface: "enp0s1",
+      mode: "static",
+      previousMode: "dhcp",
+      targetAddress: "192.168.64.50",
+      appliedAt: new Date().toISOString(),
+      deadline: new Date(Date.now() + 60_000).toISOString(),
+      secondsRemaining: 60,
+      applying: false,
+    },
+    netplanConflict: true,
+    netplanIssue: "/etc/netplan/60-satronix.yaml · line 3",
+    revision: 2,
+  };
+  const markup = renderToStaticMarkup(createElement(networkComponents.NetworkView, { snapshot, status }));
+  for (const text of ["satronix.local", "enp0s1", "192.168.64.2", "네트워크 설정 확인 대기 중", "변경 유지 확정", "지금 이전 설정으로 복구", "외부 네트워크 설정 변경 감지", "192.168.64.50"]) {
+    assert.ok(markup.includes(text), text);
+  }
 });

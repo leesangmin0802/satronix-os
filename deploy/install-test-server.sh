@@ -32,7 +32,7 @@ if [ "$(cat "$source_dir/architecture")" != "$host_arch" ]; then
     exit 1
 fi
 
-for tool in systemctl flock curl lsblk mkfs.btrfs blkid wipefs findmnt udevadm smbd smbpasswd testparm pdbedit useradd userdel runuser docker docker-compose restic mdadm smartctl; do
+for tool in systemctl flock curl lsblk mkfs.btrfs blkid wipefs findmnt udevadm smbd smbpasswd testparm pdbedit useradd userdel runuser docker docker-compose restic mdadm smartctl netplan avahi-daemon; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Missing dependency: $tool" >&2
         exit 1

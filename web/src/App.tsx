@@ -64,7 +64,7 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
         <div className="content" key={page}>
           {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} storage={storage} smart={smart} /> :
             page === "system-info" ? <SystemInformation status={status} connection={connection} storage={storage} smart={smart} /> :
-              <SettingsPage page={page} status={status} connection={connection} admin={admin} storage={storage} smart={smart} />}
+              <SettingsPage page={page} status={status} connection={connection} admin={admin} storage={storage} smart={smart} onSessionExpired={onSessionExpired} />}
         </div>
       </main>
     </div>

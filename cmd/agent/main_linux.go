@@ -19,6 +19,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
+	"github.com/leesangmin0802/satronix-os/internal/networkadmin"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
@@ -140,7 +141,16 @@ func main() {
 		}
 	}
 	smart := smartadmin.New(ctx, smartadmin.LinuxBackend{OpenDisk: volumeagent.OpenVerifiedDisk})
+	networkManager, err := networkadmin.Open(ctx, *state, networkadmin.LinuxBackend{})
+	if err != nil {
+		log.Printf("Network management unavailable: %v", err)
+	} else {
+		defer networkManager.Close()
+	}
 	mux := http.NewServeMux()
+	networkHandler := networkadmin.Handler(networkManager)
+	mux.Handle("/network", networkHandler)
+	mux.Handle("/network/", networkHandler)
 	smartHandler := smartadmin.Handler(smart)
 	mux.Handle("/smart", smartHandler)
 	mux.Handle("/smart/", smartHandler)

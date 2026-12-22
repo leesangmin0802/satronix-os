@@ -13,6 +13,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
+	"github.com/leesangmin0802/satronix-os/internal/networkadmin"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
@@ -238,4 +239,30 @@ func (c *Client) SmartAction(ctx context.Context, request smartadmin.Request) (s
 	var job smartadmin.Job
 	err := c.request(ctx, http.MethodPost, "/smart/actions", request, &job)
 	return job, err
+}
+
+func (c *Client) Network(ctx context.Context) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodGet, "/network", nil, &snapshot)
+	return snapshot, err
+}
+func (c *Client) ApplyNetworkInterface(ctx context.Context, req networkadmin.ApplyInterfaceRequest) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/network/interface", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) ConfirmNetwork(ctx context.Context) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/network/confirm", struct{}{}, &snapshot)
+	return snapshot, err
+}
+func (c *Client) RollbackNetwork(ctx context.Context) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/network/rollback", struct{}{}, &snapshot)
+	return snapshot, err
+}
+func (c *Client) SetNetworkMDNS(ctx context.Context, req networkadmin.MDNSRequest) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodPut, "/network/mdns", req, &snapshot)
+	return snapshot, err
 }

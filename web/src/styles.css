@@ -578,3 +578,28 @@ button:not(:disabled) { cursor: pointer; }
 .smart-alert-list a,.smart-dialog-panel a { text-decoration:underline; text-underline-offset:3px; }
 .smart-reason-list { margin:4px 0 8px; padding-left:16px; list-style:disc; }
 @media(max-width:600px) { .smart-measurements {grid-template-columns:repeat(2,minmax(0,1fr));} }
+
+.network-stack { display: grid; gap: 18px; }
+.network-interfaces { display: grid; gap: 16px; }
+.network-card-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.network-form { display: grid; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.network-field-block { display: grid; gap: 8px; }
+.network-field-label { font-size: 13px; font-weight: 600; }
+.network-radio-row { flex-direction: row; flex-wrap: wrap; gap: 18px; }
+.network-radio-option { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.network-static-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.network-input-group { display: grid; gap: 6px; font-size: 13px; align-content: start; }
+.network-input-group > span { font-weight: 550; }
+.network-input-group small { font-size: 12px; color: var(--muted-foreground); }
+.network-prefix-row { display: flex; align-items: center; gap: 10px; }
+.network-prefix-row [data-slot="input"] { max-width: 110px; }
+.network-apply-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.network-apply-row small { font-size: 12px; color: var(--muted-foreground); }
+.network-switch-row { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 550; cursor: pointer; }
+.network-mdns-input { display: flex; align-items: center; gap: 8px; }
+.network-mdns-input span { font-size: 13px; color: var(--muted-foreground); font-family: var(--font-mono); }
+.network-fqdn { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 13px; }
+.network-target-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 13px; }
+.network-target-links a { text-decoration: underline; text-underline-offset: 3px; font-family: var(--font-mono); }
+.network-empty { display: grid; place-items: center; gap: 8px; padding: 28px 12px; color: var(--muted-foreground); }
+@media (max-width: 720px) { .network-static-grid { grid-template-columns: 1fr; } }

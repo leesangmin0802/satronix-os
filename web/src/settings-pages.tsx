@@ -7,6 +7,7 @@ import { DockerPage } from "./docker";
 import { SharingPage } from "./sharing";
 import { InfoCard, InfoRows, EmptyTable } from "./system-information";
 import { NetworkPage } from "./network";
+import { SecurityPage } from "./security";
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
 import { PackagesPage } from "./packages";
@@ -67,7 +68,7 @@ export function SettingsPage({ page, status, connection, admin, storage, smart, 
     case "shares": case "file-services": case "users": content = <SharingPage page={page} />; break;
     case "external-access": content = <PendingSettings title={ko.externalConnection} labels={[ko.connection, ko.externalAccess]} actions={[ko.configure]} />; break;
     case "network": content = <NetworkPage status={status} onSessionExpired={onSessionExpired} />; break;
-    case "security": content = <PendingSettings title={ko.security} labels={[ko.firewall, ko.https]} actions={[ko.configure]} />; break;
+    case "security": content = <SecurityPage onSessionExpired={onSessionExpired} />; break;
     case "terminal": content = <PendingSettings title={ko.terminal} labels={[ko.sshService, ko.sshPort, ko.terminalSession]} actions={[ko.configure]} />; break;
     case "admin-settings": content = <AdminSettings {...admin} />; break;
     case "region": content = <InfoCard title={ko.region}><InfoRows rows={[{label: ko.language, value: ko.korean}, {label: ko.timezone, value: status?.details?.time.timezone ?? ko.pendingData}]} /><div className="action-row"><Button disabled>{ko.edit}</Button></div><p className="empty-copy">{ko.unavailableControl}</p></InfoCard>; break;

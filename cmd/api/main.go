@@ -73,6 +73,8 @@ func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status
 	registerSmart(mux, readStorage, authentication, smart)
 	network, _ := volumes.(networkService)
 	registerNetwork(mux, network)
+	firewall, _ := volumes.(firewallService)
+	registerFirewall(mux, firewall)
 	if service, ok := volumes.(sharingService); ok {
 		registerSharing(mux, service)
 	} else {

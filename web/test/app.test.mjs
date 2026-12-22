@@ -16,6 +16,7 @@ let authentication;
 let root;
 let storageComponents;
 let networkComponents;
+let securityComponents;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -30,6 +31,7 @@ before(async () => {
   root = await server.ssrLoadModule("/src/auth-root.tsx");
   storageComponents = await server.ssrLoadModule("/src/storage.tsx");
   networkComponents = await server.ssrLoadModule("/src/network.tsx");
+  securityComponents = await server.ssrLoadModule("/src/security.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -253,6 +255,40 @@ test("network view renders mDNS discovery, interface controls, pending rollback 
   };
   const markup = renderToStaticMarkup(createElement(networkComponents.NetworkView, { snapshot, status }));
   for (const text of ["satronix.local", "enp0s1", "192.168.64.2", "네트워크 설정 확인 대기 중", "변경 유지 확정", "지금 이전 설정으로 복구", "외부 네트워크 설정 변경 감지", "192.168.64.50"]) {
+    assert.ok(markup.includes(text), text);
+  }
+});
+
+test("firewall view renders active status, service ports, custom rules, pending banner, and conflict notice", () => {
+  const snapshot = {
+    available: true,
+    packageInstalled: true,
+    active: true,
+    enabled: true,
+    allowSsh: true,
+    webUiSourceCidr: "192.168.64.0/24",
+    services: [
+      { id: "web-ui", protocol: "tcp", port: 8080, serviceActive: true, allowed: true, sourceCidr: "192.168.64.0/24" },
+      { id: "smb", protocol: "tcp", port: 445, serviceActive: false, allowed: false },
+    ],
+    rules: [
+      { id: "11111111-1111-1111-1111-111111111111", protocol: "tcp", portStart: 8096, portEnd: 8096, sourceCidr: "192.168.64.0/24", comment: "미디어", enabled: true },
+    ],
+    pending: {
+      action: "policy",
+      previousEnabled: false,
+      targetEnabled: true,
+      appliedAt: new Date().toISOString(),
+      deadline: new Date(Date.now() + 60_000).toISOString(),
+      secondsRemaining: 60,
+      applying: false,
+    },
+    configConflict: true,
+    configIssue: "/etc/satronix/nftables/satronix.nft · line 2",
+    revision: 3,
+  };
+  const markup = renderToStaticMarkup(createElement(securityComponents.FirewallView, { snapshot }));
+  for (const text of ["방화벽", "활성 · 보호중", "8080/tcp", "445/tcp", "8096", "미디어", "방화벽 설정 확인 대기 중", "외부 방화벽 설정 변경 감지", "HTTPS 및 인증서"]) {
     assert.ok(markup.includes(text), text);
   }
 });

@@ -13,6 +13,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
+	"github.com/leesangmin0802/satronix-os/internal/firewalladmin"
 	"github.com/leesangmin0802/satronix-os/internal/networkadmin"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
@@ -264,5 +265,46 @@ func (c *Client) RollbackNetwork(ctx context.Context) (networkadmin.Snapshot, er
 func (c *Client) SetNetworkMDNS(ctx context.Context, req networkadmin.MDNSRequest) (networkadmin.Snapshot, error) {
 	var snapshot networkadmin.Snapshot
 	err := c.request(ctx, http.MethodPut, "/network/mdns", req, &snapshot)
+	return snapshot, err
+}
+
+func (c *Client) Firewall(ctx context.Context) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodGet, "/security/firewall", nil, &snapshot)
+	return snapshot, err
+}
+func (c *Client) ApplyFirewallPolicy(ctx context.Context, req firewalladmin.PolicyRequest) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/policy", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) ConfirmFirewall(ctx context.Context) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/confirm", struct{}{}, &snapshot)
+	return snapshot, err
+}
+func (c *Client) RollbackFirewall(ctx context.Context) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/rollback", struct{}{}, &snapshot)
+	return snapshot, err
+}
+func (c *Client) SyncFirewall(ctx context.Context) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/sync", struct{}{}, &snapshot)
+	return snapshot, err
+}
+func (c *Client) AddFirewallRule(ctx context.Context, req firewalladmin.RuleRequest) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/rules", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) ToggleFirewallRule(ctx context.Context, req firewalladmin.ToggleRuleRequest) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPut, "/security/firewall/rules/toggle", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) DeleteFirewallRule(ctx context.Context, id string) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodDelete, "/security/firewall/rules/"+id, struct{}{}, &snapshot)
 	return snapshot, err
 }

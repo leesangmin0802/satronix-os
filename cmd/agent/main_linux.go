@@ -19,6 +19,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/filemanager"
+	"github.com/leesangmin0802/satronix-os/internal/firewalladmin"
 	"github.com/leesangmin0802/satronix-os/internal/networkadmin"
 	"github.com/leesangmin0802/satronix-os/internal/packageadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
@@ -26,6 +27,16 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
 	"golang.org/x/sys/unix"
 )
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
 
 type peerListener struct {
 	*net.UnixListener
@@ -147,8 +158,45 @@ func main() {
 	} else {
 		defer networkManager.Close()
 	}
+	firewallManager, err := firewalladmin.Open(ctx, *state, firewalladmin.LinuxBackend{
+		Services: func(ctx context.Context) firewalladmin.ObservedServices {
+			obs := firewalladmin.ObservedServices{
+				WebUI:        true,
+				SSHListening: firewalladmin.SSHServiceActive(ctx),
+			}
+			if sharingManager != nil {
+				obs.SMB = sharingManager.Snapshot(ctx).Active
+			}
+			if sftpManager != nil {
+				obs.SFTP = sftpManager.Status().Active
+			}
+			if networkManager != nil {
+				if snap, err := networkManager.Snapshot(ctx); err == nil {
+					obs.MDNS = snap.MDNS.Active
+				}
+			}
+			return obs
+		},
+	})
+	if err != nil {
+		log.Printf("Firewall management unavailable: %v", err)
+	} else {
+		defer firewallManager.Close()
+	}
+	syncFirewallAfter := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r)
+			if r.Method != http.MethodGet && rec.status < 400 && firewallManager != nil {
+				firewallManager.SyncIfEnabled(r.Context())
+			}
+		})
+	}
 	mux := http.NewServeMux()
-	networkHandler := networkadmin.Handler(networkManager)
+	firewallHandler := firewalladmin.Handler(firewallManager)
+	mux.Handle("/security/firewall", firewallHandler)
+	mux.Handle("/security/firewall/", firewallHandler)
+	networkHandler := syncFirewallAfter(networkadmin.Handler(networkManager))
 	mux.Handle("/network", networkHandler)
 	mux.Handle("/network/", networkHandler)
 	smartHandler := smartadmin.Handler(smart)
@@ -160,7 +208,7 @@ func main() {
 	packageHandler := packageadmin.Handler(packages)
 	mux.Handle("/package-admin", packageHandler)
 	mux.Handle("/package-admin/", packageHandler)
-	sftpHandler := filemanager.SFTPHandler(sftpManager)
+	sftpHandler := syncFirewallAfter(filemanager.SFTPHandler(sftpManager))
 	mux.Handle("/sftp", sftpHandler)
 	mux.Handle("/sftp/", sftpHandler)
 	fileHandler := filemanager.Handler(files)
@@ -169,8 +217,9 @@ func main() {
 	dockerHandler := dockeradmin.Handler(dockerManager)
 	mux.Handle("/docker", dockerHandler)
 	mux.Handle("/docker/", dockerHandler)
-	mux.Handle("/sharing", sharing.Handler(sharingManager))
-	mux.Handle("/sharing/", sharing.Handler(sharingManager))
+	sharingHandler := syncFirewallAfter(sharing.Handler(sharingManager))
+	mux.Handle("/sharing", sharingHandler)
+	mux.Handle("/sharing/", sharingHandler)
 	mux.Handle("/", volumeagent.Handler(manager))
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: *socket, Net: "unix"})
 	if err != nil {

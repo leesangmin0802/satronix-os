@@ -18,7 +18,7 @@ if [ "${ID:-}" != debian ] || [ "${VERSION_ID:-}" != 13 ]; then
 fi
 
 source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ ! -f "$source_dir/satronix-smb.service" ] || [ ! -x "$source_dir/satronix-agent" ] || [ ! -f "$source_dir/satronix-agent.service" ] || [ ! -x "$source_dir/satronix-api" ] || [ ! -f "$source_dir/web/index.html" ] || [ ! -f "$source_dir/satronix-api.service" ] || [ ! -f "$source_dir/architecture" ] || [ ! -f "$source_dir/LICENSE" ] || [ ! -f "$source_dir/licenses/backend-dependencies.txt" ]; then
+if [ ! -f "$source_dir/satronix-smb.service" ] || [ ! -f "$source_dir/satronix-firewall.service" ] || [ ! -x "$source_dir/satronix-agent" ] || [ ! -f "$source_dir/satronix-agent.service" ] || [ ! -x "$source_dir/satronix-api" ] || [ ! -f "$source_dir/web/index.html" ] || [ ! -f "$source_dir/satronix-api.service" ] || [ ! -f "$source_dir/architecture" ] || [ ! -f "$source_dir/LICENSE" ] || [ ! -f "$source_dir/licenses/backend-dependencies.txt" ]; then
     echo "Incomplete SatronixOS test-server package." >&2
     exit 1
 fi
@@ -32,7 +32,7 @@ if [ "$(cat "$source_dir/architecture")" != "$host_arch" ]; then
     exit 1
 fi
 
-for tool in systemctl flock curl lsblk mkfs.btrfs blkid wipefs findmnt udevadm smbd smbpasswd testparm pdbedit useradd userdel runuser docker docker-compose restic mdadm smartctl netplan avahi-daemon; do
+for tool in systemctl flock curl lsblk mkfs.btrfs blkid wipefs findmnt udevadm smbd smbpasswd testparm pdbedit useradd userdel runuser docker docker-compose restic mdadm smartctl netplan avahi-daemon nft; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "Missing dependency: $tool" >&2
         exit 1
@@ -68,7 +68,7 @@ fi
 if ! getent group satronix-files >/dev/null; then
     /usr/sbin/groupadd --system satronix-files
 fi
-for dir in /etc/satronix /etc/satronix/samba /var/lib/satronix-smb /var/lib/satronix-smb/private /var/lib/satronix-smb/state /var/lib/satronix-smb/cache /var/lib/satronix-smb/lock /var/lib/satronix-smb/logs; do
+for dir in /etc/satronix /etc/satronix/samba /etc/satronix/nftables /var/lib/satronix-smb /var/lib/satronix-smb/private /var/lib/satronix-smb/state /var/lib/satronix-smb/cache /var/lib/satronix-smb/lock /var/lib/satronix-smb/logs; do
     if [ -L "$dir" ]; then
         echo "Unsafe SMB directory: $dir" >&2
         exit 1
@@ -102,7 +102,7 @@ release=$(mktemp -d "$base/release.XXXXXX")
 tmp_link="$base/.current.$$"
 unit_backup=$(mktemp -d "$base/.units.XXXXXX")
 units_changed=false
-for unit in satronix-api.service satronix-agent.service satronix-smb.service; do
+for unit in satronix-api.service satronix-agent.service satronix-smb.service satronix-firewall.service; do
     if [ -f "$vendor/$unit" ]; then
         cp -p "$vendor/$unit" "$unit_backup/$unit"
     fi
@@ -116,7 +116,7 @@ cleanup() {
     if [ "$units_changed" = true ]; then
         systemctl stop satronix-agent.service || true
         systemctl disable satronix-agent.service || true
-        for unit in satronix-api.service satronix-agent.service satronix-smb.service; do
+        for unit in satronix-api.service satronix-agent.service satronix-smb.service satronix-firewall.service; do
             if [ -f "$unit_backup/$unit" ]; then
                 cp -p "$unit_backup/$unit" "$vendor/$unit"
             else
@@ -171,6 +171,7 @@ fi
 install -m 0644 "$source_dir/satronix-api.service" "$vendor/satronix-api.service"
 install -m 0644 "$source_dir/satronix-agent.service" "$vendor/satronix-agent.service"
 install -m 0644 "$source_dir/satronix-smb.service" "$vendor/satronix-smb.service"
+install -m 0644 "$source_dir/satronix-firewall.service" "$vendor/satronix-firewall.service"
 systemctl daemon-reload
 ln -s "$release" "$tmp_link"
 mv -Tf "$tmp_link" "$current"

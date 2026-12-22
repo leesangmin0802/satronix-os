@@ -1,0 +1,15 @@
+[Unit]
+Description=SatronixOS managed nftables firewall
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ConditionPathExists=/etc/satronix/nftables/satronix.nft
+ExecStart=/usr/sbin/nft -f /etc/satronix/nftables/satronix.nft
+ExecStop=-/usr/sbin/nft delete table inet satronix_firewall
+
+[Install]
+WantedBy=multi-user.target

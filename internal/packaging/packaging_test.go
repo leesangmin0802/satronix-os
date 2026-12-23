@@ -54,6 +54,8 @@ func TestDebControlAndMaintainerScripts(t *testing.T) {
 		"deploy/deb/postrm",
 		"deploy/deb/build-deb.sh",
 		"deploy/apt/build-repo.sh",
+		"deploy/satronix-boot-check.sh",
+		"deploy/satronix-profile-boot-check.sh",
 		"deploy/iso/satronix-installer.sh",
 		"deploy/iso/build-iso.sh",
 	} {
@@ -61,6 +63,16 @@ func TestDebControlAndMaintainerScripts(t *testing.T) {
 		out, err := exec.Command("sh", "-n", full).CombinedOutput()
 		if err != nil {
 			t.Fatalf("shell syntax error in %s: %v\n%s", rel, err, string(out))
+		}
+	}
+
+	bootChk, err := os.ReadFile(filepath.Join(root, "deploy", "satronix-boot-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/proc/meminfo", "/api/health", "satronix-agent.service", "satronix-api.service", "부팅 성공"} {
+		if !strings.Contains(string(bootChk), want) {
+			t.Fatalf("boot check script missing %q", want)
 		}
 	}
 
@@ -106,6 +118,16 @@ func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 	for _, want := range []string{"background_image /boot/grub/grub-background.png", "satronix.autoinstall=1", "SatronixOS Developer @VERSION@ 설치", "quiet splash"} {
 		if !strings.Contains(string(grubCfg), want) {
 			t.Fatalf("grub.cfg missing %q", want)
+		}
+	}
+
+	bootChk, err := os.ReadFile(filepath.Join(root, "deploy", "satronix-boot-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/proc/meminfo", "/api/health", "satronix-agent.service", "satronix-api.service", "부팅 성공"} {
+		if !strings.Contains(string(bootChk), want) {
+			t.Fatalf("boot check script missing %q", want)
 		}
 	}
 

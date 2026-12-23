@@ -193,6 +193,12 @@ install -m 0644 "$source_dir/satronix-api.service" "$vendor/satronix-api.service
 install -m 0644 "$source_dir/satronix-agent.service" "$vendor/satronix-agent.service"
 install -m 0644 "$source_dir/satronix-smb.service" "$vendor/satronix-smb.service"
 install -m 0644 "$source_dir/satronix-firewall.service" "$vendor/satronix-firewall.service"
+if [ -f "$source_dir/satronix-boot-check.sh" ]; then
+    install -m 0755 "$source_dir/satronix-boot-check.sh" /usr/bin/satronix-boot-check
+fi
+if [ -f "$source_dir/satronix-profile-boot-check.sh" ] && [ -d /etc/profile.d ]; then
+    install -m 0644 "$source_dir/satronix-profile-boot-check.sh" /etc/profile.d/60-satronix-boot-check.sh
+fi
 if [ -f "$source_dir/satronix-motd.sh" ] && [ -d /etc/update-motd.d ]; then
     install -m 0755 "$source_dir/satronix-motd.sh" /etc/update-motd.d/10-satronix
     chmod 0644 /etc/update-motd.d/10-uname 2>/dev/null || true

@@ -27,7 +27,9 @@ mkdir -p \
     "$STAGE_DIR/DEBIAN" \
     "$STAGE_DIR/opt/satronix-os/pkg/web" \
     "$STAGE_DIR/opt/satronix-os/pkg/licenses" \
+    "$STAGE_DIR/usr/bin" \
     "$STAGE_DIR/usr/lib/systemd/system" \
+    "$STAGE_DIR/etc/profile.d" \
     "$STAGE_DIR/etc/update-motd.d" \
     "$STAGE_DIR/usr/share/doc/satronix-os"
 
@@ -43,6 +45,8 @@ install -m 0644 "$ROOT_DIR/deploy/licenses/backend-dependencies.txt" "$STAGE_DIR
 for unit in satronix-api.service satronix-agent.service satronix-smb.service satronix-firewall.service; do
     install -m 0644 "$ROOT_DIR/deploy/${unit}" "$STAGE_DIR/usr/lib/systemd/system/${unit}"
 done
+install -m 0755 "$ROOT_DIR/deploy/satronix-boot-check.sh" "$STAGE_DIR/usr/bin/satronix-boot-check"
+install -m 0644 "$ROOT_DIR/deploy/satronix-profile-boot-check.sh" "$STAGE_DIR/etc/profile.d/60-satronix-boot-check.sh"
 install -m 0755 "$ROOT_DIR/deploy/satronix-motd.sh" "$STAGE_DIR/etc/update-motd.d/10-satronix"
 
 INSTALLED_SIZE=$(du -sk "$STAGE_DIR/opt" "$STAGE_DIR/usr" "$STAGE_DIR/etc" | awk '{s+=$1} END {print s+0}')

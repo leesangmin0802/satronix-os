@@ -292,6 +292,16 @@ def install_os(
                 'GRUB_BACKGROUND="/boot/grub/grub-background.png"\n'
             )
 
+        # Configure local physical console (tty1) autologin so local boot lands directly on status MOTD/shell
+        tty_dropin = os.path.join(TARGET_ROOT, "etc", "systemd", "system", "getty@tty1.service.d")
+        os.makedirs(tty_dropin, exist_ok=True)
+        with open(os.path.join(tty_dropin, "autologin.conf"), "w", encoding="utf-8") as fp:
+            fp.write(
+                "[Service]\n"
+                "ExecStart=\n"
+                "ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM\n"
+            )
+
         # Step 6: Bind mounts & install GRUB UEFI (+ removable fallback) + Plymouth + services
         on_progress(5, 90, f"GNU GRUB({grub_target}), 부팅 스플래시 및 서비스를 설정하는 중...")
         binds = ["/dev", "/dev/pts", "/proc", "/sys", "/sys/firmware/efi/efivars"]
@@ -329,14 +339,14 @@ def install_os(
 
 # ---------------- Subiquity-style Korean Curses UI ---------------- #
 
-STEP_LABELS = ["1. 디스크 선택", "2. 설정 및 확인", "3. 설치 진행"]
+STEP_LABELS = ["1. 디스크 선택", "2. 설정 확인", "3. 설치"]
 INSTALL_PHASES = [
     "기존 파티션 마운트 해제",
     "GPT UEFI 파티션 분할",
     "EFI 및 루트 파일 시스템 포맷",
     "SatronixOS 시스템 이미지 복사",
-    "네트워크·호스트명 및 부팅 화면 설정",
-    "GNU GRUB·스플래시 및 서비스 활성화",
+    "네트워크, 호스트명 및 부팅 설정",
+    "GNU GRUB, 스플래시 및 서비스 활성화",
 ]
 
 
@@ -388,33 +398,33 @@ def draw_box(stdscr: "curses.window", y: int, x: int, height: int, width: int, t
 def screen_select_disk(stdscr: "curses.window", disks: List[DiskInfo], selected: int) -> Tuple[str, int]:
     while True:
         top, left, bh, bw = draw_chrome(
-            stdscr, 0, "위/아래: 디스크 선택   Enter: 다음 단계   R: 새로고침   Q: 복구 셸"
+            stdscr, 0, "위/아래: 선택   Enter: 다음   R: 새로고침   Q: 복구 셸"
         )
         safe_addstr(
             stdscr,
             top,
             left,
-            "SatronixOS(Debian 13 UEFI)를 설치할 대상 디스크를 선택하세요.",
+            "SatronixOS(Debian 13 UEFI)를 설치할 디스크를 선택하세요.",
             curses.color_pair(1),
         )
         box_y = top + 2
         box_h = min(max(7, len(disks) + 4), bh - 3)
-        draw_box(stdscr, box_y, left, box_h, bw, "설치 가능한 디스크 목록")
+        draw_box(stdscr, box_y, left, box_h, bw, "설치 가능한 디스크")
 
         if not disks:
             safe_addstr(
                 stdscr,
                 box_y + 2,
                 left + 2,
-                "설치할 수 있는 디스크가 없습니다. R 키로 다시 검색하거나 Q 키로 셸을 여세요.",
+                "설치할 디스크가 없습니다. R 키로 다시 검색하거나 Q 키로 셸을 여세요.",
                 curses.color_pair(5) | curses.A_BOLD,
             )
         else:
-            hdr = f"{pad_disp('장치 경로', 14)} {pad_disp('용량', 10)} {pad_disp('방식', 8)} {pad_disp('모델', 22)} {'상태'}"
+            hdr = f"{pad_disp('장치', 13)} {pad_disp('용량', 9)} {pad_disp('방식', 7)} {pad_disp('모델', 18)} {'상태'}"
             safe_addstr(stdscr, box_y + 1, left + 3, hdr, curses.color_pair(4) | curses.A_BOLD)
             for idx, d in enumerate(disks[: box_h - 3]):
                 row_y = box_y + 2 + idx
-                line = f"{pad_disp(d.device, 14)} {pad_disp(d.size_label, 10)} {pad_disp(d.transport, 8)} {pad_disp(d.model, 22)} {d.note}"
+                line = f"{pad_disp(d.device, 13)} {pad_disp(d.size_label, 9)} {pad_disp(d.transport, 7)} {pad_disp(d.model, 18)} {d.note}"
                 if idx == selected:
                     safe_addstr(stdscr, row_y, left + 2, pad_disp(f"> {line}", max(10, bw - 4)), curses.color_pair(2) | curses.A_BOLD)
                 else:
@@ -424,7 +434,7 @@ def screen_select_disk(stdscr: "curses.window", disks: List[DiskInfo], selected:
             stdscr,
             box_y + box_h + 1,
             left,
-            "안내: 설치용 라이브 미디어는 실수로 포맷되지 않도록 목록에서 자동 제외됩니다.",
+            "안내: 설치용 라이브 미디어는 목록에서 자동 제외됩니다.",
             curses.color_pair(4),
         )
         stdscr.refresh()
@@ -446,12 +456,12 @@ def edit_hostname_modal(stdscr: "curses.window", current: str) -> str:
     err = ""
     while True:
         h, w = stdscr.getmaxyx()
-        bw = min(62, w - 6)
+        bw = min(60, w - 6)
         bh = 9
         by = max(2, (h - bh) // 2)
         bx = max(2, (w - bw) // 2)
         draw_box(stdscr, by, bx, bh, bw, "호스트명 변경")
-        safe_addstr(stdscr, by + 2, bx + 3, "영문 소문자, 숫자, 하이픈(-)만 입력 (.local 주소에 사용):", curses.color_pair(1))
+        safe_addstr(stdscr, by + 2, bx + 3, "영문 소문자, 숫자, 하이픈(-) 입력:", curses.color_pair(1))
         safe_addstr(stdscr, by + 4, bx + 3, pad_disp(f"> {value}_", bw - 6), curses.color_pair(2) | curses.A_BOLD)
         if err:
             safe_addstr(stdscr, by + 6, bx + 3, err, curses.color_pair(5) | curses.A_BOLD)
@@ -465,7 +475,7 @@ def edit_hostname_modal(stdscr: "curses.window", current: str) -> str:
             cand = value.strip()
             if valid_hostname(cand):
                 return cand
-            err = "올바른 호스트명을 입력하세요 (예: satronix, nas-01)."
+            err = "올바른 호스트명을 입력하세요 (예: satronix)."
         elif ch in (curses.KEY_BACKSPACE, 127, 8):
             value = value[:-1]
             err = ""
@@ -483,12 +493,12 @@ def confirm_erase_modal(stdscr: "curses.window", disk: DiskInfo) -> bool:
         by = max(2, (h - bh) // 2)
         bx = max(2, (w - bw) // 2)
         draw_box(stdscr, by, bx, bh, bw, "디스크 초기화 확인")
-        safe_addstr(stdscr, by + 2, bx + 3, f"설치 대상: {disk.device} ({disk.size_label} · {disk.model[:22]})", curses.color_pair(3) | curses.A_BOLD)
-        safe_addstr(stdscr, by + 4, bx + 3, "선택한 디스크의 모든 기존 데이터와 파티션이 영구 삭제됩니다.", curses.color_pair(5) | curses.A_BOLD)
+        safe_addstr(stdscr, by + 2, bx + 3, f"대상: {disk.device} ({disk.size_label}, {disk.model[:20]})", curses.color_pair(3) | curses.A_BOLD)
+        safe_addstr(stdscr, by + 4, bx + 3, "선택한 디스크의 모든 데이터가 영구 삭제됩니다.", curses.color_pair(5) | curses.A_BOLD)
         c_attr = (curses.color_pair(2) | curses.A_BOLD) if choice == 0 else curses.color_pair(1)
         y_attr = (curses.color_pair(5) | curses.A_REVERSE | curses.A_BOLD) if choice == 1 else curses.color_pair(1)
         safe_addstr(stdscr, by + 7, bx + 6, "[ 취소 ]", c_attr)
-        safe_addstr(stdscr, by + 7, bx + 24, "[ 초기화 후 설치 ]", y_attr)
+        safe_addstr(stdscr, by + 7, bx + 22, "[ 초기화 후 설치 ]", y_attr)
         stdscr.refresh()
         ch = stdscr.getch()
         if ch in (27, ord("n"), ord("N")):
@@ -500,29 +510,29 @@ def confirm_erase_modal(stdscr: "curses.window", disk: DiskInfo) -> bool:
 
 
 def screen_options(stdscr: "curses.window", disk: DiskInfo, rootfs: str, hostname: str) -> Tuple[str, str, str]:
-    focus = 3  # 기본 포커스를 [ 설치 시작 ]에 두어 확인 후 바로 Enter 가능
+    focus = 3  # 기본 포커스를 [ SatronixOS 설치 시작 ]에 둠
     while True:
         top, left, bh, bw = draw_chrome(
-            stdscr, 1, "위/아래: 항목 이동   Enter/Space: 변경 또는 실행   Esc: 이전"
+            stdscr, 1, "위/아래: 이동   Enter/Space: 변경·실행   Esc: 이전"
         )
-        safe_addstr(stdscr, top, left, "디스크에 기록하기 전 설치 구성을 확인하세요:", curses.color_pair(1))
+        safe_addstr(stdscr, top, left, "설치할 디스크와 기본 구성을 확인하세요:", curses.color_pair(1))
         box_y = top + 2
         draw_box(stdscr, box_y, left, 11, bw, "설치 설정 요약")
 
-        safe_addstr(stdscr, box_y + 2, left + 3, f"대상 디스크   : {disk.device} ({disk.size_label} · {disk.model[:24]})", curses.color_pair(1))
-        safe_addstr(stdscr, box_y + 3, left + 3, "파티션 구조   : GPT UEFI (512 MB EFI + 루트 영역)", curses.color_pair(4))
-        safe_addstr(stdscr, box_y + 4, left + 3, "네트워크      : 자동 DHCP + mDNS (.local 접속)", curses.color_pair(4))
+        safe_addstr(stdscr, box_y + 2, left + 3, f"대상 디스크  : {disk.device} ({disk.size_label}, {disk.model[:22]})", curses.color_pair(1))
+        safe_addstr(stdscr, box_y + 3, left + 3, "파티션 구성  : GPT UEFI (512 MB EFI + 루트)", curses.color_pair(4))
+        safe_addstr(stdscr, box_y + 4, left + 3, "네트워크     : 자동 DHCP + mDNS (.local) + 자동 콘솔", curses.color_pair(4))
 
-        fs_label = f"파일 시스템   : < {rootfs} >   (Enter/Space로 ext4 ↔ btrfs 전환)"
-        host_label = f"호스트명      : {hostname}   (Enter를 눌러 변경)"
+        fs_label = f"파일 시스템  : < {rootfs} >  (Enter로 ext4/btrfs 전환)"
+        host_label = f"호스트명     : {hostname}  (Enter로 변경)"
         safe_addstr(stdscr, box_y + 6, left + 3, fs_label, (curses.color_pair(2) | curses.A_BOLD) if focus == 0 else curses.color_pair(1))
         safe_addstr(stdscr, box_y + 7, left + 3, host_label, (curses.color_pair(2) | curses.A_BOLD) if focus == 1 else curses.color_pair(1))
 
         back_attr = (curses.color_pair(2) | curses.A_BOLD) if focus == 2 else curses.color_pair(1)
         inst_attr = (curses.color_pair(2) | curses.A_BOLD) if focus == 3 else curses.color_pair(3) | curses.A_BOLD
         btn_y = box_y + 9
-        safe_addstr(stdscr, btn_y, left + 3, "[ 이전으로 ]", back_attr)
-        safe_addstr(stdscr, btn_y, left + 20, "[ SatronixOS 설치 시작 ]", inst_attr)
+        safe_addstr(stdscr, btn_y, left + 3, "[ 이전 ]", back_attr)
+        safe_addstr(stdscr, btn_y, left + 16, "[ SatronixOS 설치 시작 ]", inst_attr)
 
         stdscr.refresh()
         ch = stdscr.getch()

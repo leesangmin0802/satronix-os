@@ -18,7 +18,7 @@ export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
 if [ -e /dev/fb0 ] && command -v fbterm >/dev/null 2>&1; then
-    if fbterm -n "NanumGothic,DejaVu Sans Mono" -s 18 -- /usr/bin/env TERM=linux LANG=C.UTF-8 LC_ALL=C.UTF-8 /usr/bin/python3 /usr/local/sbin/satronix-installer-tui.py "$@"; then
+    if fbterm -n "Unifont,DejaVu Sans Mono" -s 16 -- /usr/bin/env TERM=linux LANG=C.UTF-8 LC_ALL=C.UTF-8 /usr/bin/python3 /usr/local/sbin/satronix-installer-tui.py "$@"; then
         exit 0
     fi
 fi

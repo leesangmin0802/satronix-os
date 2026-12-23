@@ -115,7 +115,7 @@ func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	tui := string(tuiBytes)
-	for _, want := range []string{`x86_64`, `arm64-efi`, `live_disk`, `confirm_erase_modal`, `10-satronix-dhcp.yaml`, `grub-background.png`, `--removable`, `plymouth-set-default-theme`, `satronix-agent.service`, `satronix-api.service`} {
+	for _, want := range []string{`x86_64`, `arm64-efi`, `live_disk`, `confirm_erase_modal`, `10-satronix-dhcp.yaml`, `autologin.conf`, `grub-background.png`, `--removable`, `plymouth-set-default-theme`, `satronix-agent.service`, `satronix-api.service`} {
 		if !strings.Contains(tui, want) {
 			t.Fatalf("TUI installer missing guard/feature %q", want)
 		}

@@ -87,7 +87,7 @@ e2fsprogs
 btrfs-progs
 python3
 fbterm
-fonts-nanum
+fonts-unifont
 plymouth
 plymouth-themes
 whiptail
@@ -129,7 +129,7 @@ k=$(ls -1 live/vmlinuz* 2>/dev/null | head -n 1 || true)
 i=$(ls -1 live/initrd.img* 2>/dev/null | head -n 1 || true)
 if [ -n "$k" ] && [ -n "$i" ] && [ -f boot/grub/grub.cfg.in ]; then
     sed -e "s|@KERNEL@|/${k}|g" -e "s|@INITRD@|/${i}|g" boot/grub/grub.cfg.in > boot/grub/grub.cfg
-    rm -f boot/grub/grub.cfg.in
+    rm -f boot/grub/grub.cfg.in boot/grub/splash.png
 fi
 HOOK
 chmod 0755 config/hooks/live/010-satronix-grub.hook.binary

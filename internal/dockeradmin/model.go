@@ -23,10 +23,13 @@ var containerID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var projectName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 var resourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 var imageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$`)
+var imageID = regexp.MustCompile(`^(sha256:)?[a-f0-9]{12,64}$`)
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
 func ValidContainerID(id string) bool   { return containerID.MatchString(id) }
 func ValidProjectName(name string) bool { return projectName.MatchString(name) }
+func ValidImageRef(ref string) bool     { return imageName.MatchString(ref) }
+func ValidImageID(id string) bool       { return imageID.MatchString(id) }
 
 type Container struct {
 	ID      string `json:"id"`
@@ -36,6 +39,14 @@ type Container struct {
 	Status  string `json:"status"`
 	Ports   string `json:"ports"`
 	Project string `json:"project"`
+}
+type Image struct {
+	ID        string `json:"id"`
+	Reference string `json:"reference"`
+	Tag       string `json:"tag"`
+	SizeBytes uint64 `json:"sizeBytes"`
+	CreatedAt string `json:"createdAt"`
+	InUse     bool   `json:"inUse"`
 }
 type Project struct {
 	ID                   string    `json:"id"`
@@ -69,6 +80,7 @@ func (job Job) Terminal() bool { return job.State == "complete" || job.State == 
 type Snapshot struct {
 	Available  bool        `json:"available"`
 	Containers []Container `json:"containers"`
+	Images     []Image     `json:"images"`
 	Projects   []Project   `json:"projects"`
 	Jobs       []Job       `json:"jobs"`
 	BindPaths  []string    `json:"bindPaths"`

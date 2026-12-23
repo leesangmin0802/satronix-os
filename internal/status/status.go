@@ -31,8 +31,13 @@ type CPU struct {
 }
 
 type Memory struct {
-	TotalBytes uint64 `json:"totalBytes"`
-	UsedBytes  uint64 `json:"usedBytes"`
+	TotalBytes     uint64  `json:"totalBytes"`
+	UsedBytes      uint64  `json:"usedBytes"`
+	AvailableBytes *uint64 `json:"availableBytes,omitempty"`
+	CachedBytes    *uint64 `json:"cachedBytes,omitempty"`
+	FreeBytes      *uint64 `json:"freeBytes,omitempty"`
+	SwapTotalBytes *uint64 `json:"swapTotalBytes,omitempty"`
+	SwapUsedBytes  *uint64 `json:"swapUsedBytes,omitempty"`
 }
 
 type Network struct {
@@ -120,15 +125,18 @@ func parseUptime(data string) *uint64 {
 }
 
 func parseMemory(data string) *Memory {
-	values := make(map[string]uint64, 2)
+	values := make(map[string]uint64, 8)
 	for _, line := range strings.Split(data, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 3 || fields[2] != "kB" || (fields[0] != "MemTotal:" && fields[0] != "MemAvailable:") {
+		if len(fields) < 3 || fields[2] != "kB" {
 			continue
 		}
-		value, err := strconv.ParseUint(fields[1], 10, 64)
-		if err == nil && value <= (1<<64-1)/1024 {
-			values[fields[0]] = value * 1024
+		switch fields[0] {
+		case "MemTotal:", "MemAvailable:", "MemFree:", "Buffers:", "Cached:", "SReclaimable:", "SwapTotal:", "SwapFree:":
+			value, err := strconv.ParseUint(fields[1], 10, 64)
+			if err == nil && value <= (1<<64-1)/1024 {
+				values[fields[0]] = value * 1024
+			}
 		}
 	}
 	total, hasTotal := values["MemTotal:"]
@@ -136,8 +144,31 @@ func parseMemory(data string) *Memory {
 	if !hasTotal || !hasAvailable || total == 0 || available > total {
 		return nil
 	}
-	return &Memory{TotalBytes: total, UsedBytes: total - available}
+	mem := &Memory{
+		TotalBytes:     total,
+		UsedBytes:      total - available,
+		AvailableBytes: uint64Ptr(available),
+	}
+	if free, ok := values["MemFree:"]; ok {
+		mem.FreeBytes = uint64Ptr(free)
+	}
+	if buf, hasBuf := values["Buffers:"]; hasBuf {
+		cached := buf + values["Cached:"] + values["SReclaimable:"]
+		mem.CachedBytes = uint64Ptr(cached)
+	} else if c, hasC := values["Cached:"]; hasC {
+		cached := c + values["SReclaimable:"]
+		mem.CachedBytes = uint64Ptr(cached)
+	}
+	if swapTotal, hasSwap := values["SwapTotal:"]; hasSwap {
+		mem.SwapTotalBytes = uint64Ptr(swapTotal)
+		if swapFree, hasFree := values["SwapFree:"]; hasFree && swapFree <= swapTotal {
+			mem.SwapUsedBytes = uint64Ptr(swapTotal - swapFree)
+		}
+	}
+	return mem
 }
+
+func uint64Ptr(v uint64) *uint64 { return &v }
 
 func parseCPU(data string) *cpuCounters {
 	line, _, _ := strings.Cut(data, "\n")

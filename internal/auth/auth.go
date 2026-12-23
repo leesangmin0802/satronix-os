@@ -7,14 +7,18 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"log"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -39,6 +43,9 @@ var (
 	ErrSession                  = errors.New("authentication required")
 	ErrInitialPasswordRequired  = errors.New("initial password change required")
 	ErrInitialPasswordCompleted = errors.New("initial password change already completed")
+	ErrSetupRequired            = errors.New("initial setup required")
+	ErrInvalidProfile           = errors.New("invalid profile fields")
+	emailPattern                = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 )
 
 type LockedError struct{ RetryAfter int }
@@ -49,18 +56,29 @@ func (e LockedError) Error() string { return "login temporarily locked" }
 type SessionInfo struct {
 	Authenticated      bool   `json:"authenticated"`
 	Username           string `json:"username,omitempty"`
+	Email              string `json:"email,omitempty"`
+	Description        string `json:"description,omitempty"`
 	MustChangePassword bool   `json:"mustChangePassword"`
 	SetupCompleted     bool   `json:"setupCompleted"`
 	FileUser           bool   `json:"fileUser,omitempty"`
 	Revision           string `json:"-"`
 }
 
+type ActiveSession struct {
+	ID       string    `json:"id"`
+	IP       string    `json:"ip"`
+	Created  time.Time `json:"created"`
+	LastSeen time.Time `json:"lastSeen"`
+	Current  bool      `json:"current"`
+}
+
 type account struct {
-	salt, hash     []byte
-	mustChange     bool
-	setupCompleted bool
-	failures       int
-	lockedUntil    int64
+	salt, hash         []byte
+	mustChange         bool
+	setupCompleted     bool
+	failures           int
+	lockedUntil        int64
+	email, description string
 }
 
 type session struct {
@@ -79,12 +97,20 @@ type ActiveClient struct {
 	LastSeen time.Time `json:"lastSeen"`
 }
 
+type ipAttempt struct {
+	failures    int
+	lockedUntil int64
+	lastSeen    int64
+}
+
 type Service struct {
-	db        *sql.DB
-	mu        sync.Mutex
-	sessions  map[[32]byte]session
-	now       func() time.Time
-	FileLogin func(string, string) (string, error)
+	db             *sql.DB
+	mu             sync.Mutex
+	sessions       map[[32]byte]session
+	ipAttempts     map[string]ipAttempt
+	now            func() time.Time
+	FileLogin      func(string, string) (string, error)
+	OnLoginFailure func(string)
 }
 
 // Open creates the administrator database if needed. The initial, documented
@@ -117,7 +143,7 @@ func Open(stateDir string) (*Service, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Service{db: db, sessions: make(map[[32]byte]session), now: time.Now}
+	s := &Service{db: db, sessions: make(map[[32]byte]session), ipAttempts: make(map[string]ipAttempt), now: time.Now}
 	if err := s.initialize(); err != nil {
 		db.Close()
 		return nil, err
@@ -150,6 +176,17 @@ func (s *Service) initialize() error {
 		}
 		if _, err := s.db.Exec(`UPDATE administrator SET setup_completed = 1 WHERE id = 1 AND must_change = 0`); err != nil {
 			return err
+		}
+	}
+	for _, col := range []string{"email", "description"} {
+		hasCol, err := s.hasColumn("administrator", col)
+		if err != nil {
+			return err
+		}
+		if !hasCol {
+			if _, err := s.db.Exec(`ALTER TABLE administrator ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
 		}
 	}
 	var exists int
@@ -214,7 +251,7 @@ func validNewPassword(password string) bool {
 
 func (s *Service) readAccount() (account, error) {
 	var a account
-	err := s.db.QueryRow(`SELECT salt, password_hash, must_change, setup_completed, failed_attempts, locked_until FROM administrator WHERE id = 1`).Scan(&a.salt, &a.hash, &a.mustChange, &a.setupCompleted, &a.failures, &a.lockedUntil)
+	err := s.db.QueryRow(`SELECT salt, password_hash, must_change, setup_completed, failed_attempts, locked_until, email, description FROM administrator WHERE id = 1`).Scan(&a.salt, &a.hash, &a.mustChange, &a.setupCompleted, &a.failures, &a.lockedUntil, &a.email, &a.description)
 	return a, err
 }
 
@@ -301,7 +338,120 @@ func (s *Service) Session(token string) SessionInfo {
 	if value.username != Username {
 		return SessionInfo{Authenticated: true, Username: value.username, SetupCompleted: true, FileUser: true, Revision: value.revision}
 	}
-	return info(value.mustChange, value.setupCompleted)
+	res := info(value.mustChange, value.setupCompleted)
+	if a, err := s.readAccount(); err == nil {
+		res.Email = a.email
+		res.Description = a.description
+	}
+	return res
+}
+
+func validProfileField(value string, maxLen int, isEmail bool) bool {
+	if len(value) > maxLen || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	if isEmail && value != "" && !emailPattern.MatchString(value) {
+		return false
+	}
+	return true
+}
+
+func (s *Service) UpdateAdminProfile(token, email, description string) (SessionInfo, error) {
+	email = strings.TrimSpace(email)
+	description = strings.TrimSpace(description)
+	if !validProfileField(email, 128, true) || !validProfileField(description, 200, false) {
+		return SessionInfo{}, ErrInvalidProfile
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value, ok := s.sessionLocked(token)
+	if !ok || value.username != Username {
+		return SessionInfo{}, ErrSession
+	}
+	if _, err := s.db.Exec(`UPDATE administrator SET email = ?, description = ? WHERE id = 1`, email, description); err != nil {
+		return SessionInfo{}, err
+	}
+	res := info(value.mustChange, value.setupCompleted)
+	res.Email = email
+	res.Description = description
+	return res, nil
+}
+
+func (s *Service) listSessionsLocked(currentKey [32]byte, username string) []ActiveSession {
+	now := s.now()
+	result := []ActiveSession{}
+	for key, sess := range s.sessions {
+		if s.expired(sess, now) {
+			delete(s.sessions, key)
+			continue
+		}
+		if sess.username != username {
+			continue
+		}
+		result = append(result, ActiveSession{
+			ID:       hex.EncodeToString(key[:6]),
+			IP:       sess.clientIP,
+			Created:  sess.created,
+			LastSeen: sess.lastSeen,
+			Current:  key == currentKey,
+		})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Current != result[j].Current {
+			return result[i].Current
+		}
+		return result[i].LastSeen.After(result[j].LastSeen)
+	})
+	return result
+}
+
+func (s *Service) ListSessions(token string) ([]ActiveSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value, ok := s.sessionLocked(token)
+	if !ok {
+		return nil, ErrSession
+	}
+	return s.listSessionsLocked(keyFor(token), value.username), nil
+}
+
+func (s *Service) RevokeOtherSessions(token string) ([]ActiveSession, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value, ok := s.sessionLocked(token)
+	if !ok {
+		return nil, 0, ErrSession
+	}
+	currentKey := keyFor(token)
+	revoked := 0
+	for key, sess := range s.sessions {
+		if sess.username == value.username && key != currentKey {
+			delete(s.sessions, key)
+			revoked++
+		}
+	}
+	return s.listSessionsLocked(currentKey, value.username), revoked, nil
+}
+
+func (s *Service) RevokeUserSessions(username string) int {
+	if username == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	revoked := 0
+	for key, sess := range s.sessions {
+		if sess.username == username {
+			delete(s.sessions, key)
+			revoked++
+		}
+	}
+	return revoked
 }
 
 func NormalizeClientIP(remoteAddr string) string {
@@ -372,9 +522,61 @@ func (s *Service) ActiveClients() []ActiveClient {
 	return result
 }
 
+func (s *Service) checkIPLockLocked(ip string) error {
+	if ip == "" {
+		return nil
+	}
+	now := s.now().Unix()
+	for k, v := range s.ipAttempts {
+		if now-v.lastSeen > 600 && v.lockedUntil <= now {
+			delete(s.ipAttempts, k)
+		}
+	}
+	attempt, ok := s.ipAttempts[ip]
+	if !ok {
+		return nil
+	}
+	if attempt.lockedUntil > now {
+		return LockedError{RetryAfter: int(attempt.lockedUntil - now)}
+	}
+	if attempt.lockedUntil != 0 {
+		delete(s.ipAttempts, ip)
+	}
+	return nil
+}
+
+func (s *Service) recordIPFailureLocked(ip string) error {
+	if ip == "" {
+		return ErrCredentials
+	}
+	now := s.now().Unix()
+	attempt := s.ipAttempts[ip]
+	if attempt.lockedUntil != 0 && attempt.lockedUntil <= now {
+		attempt = ipAttempt{}
+	}
+	attempt.failures++
+	attempt.lastSeen = now
+	if attempt.failures >= failureLimit {
+		attempt.lockedUntil = s.now().Add(lockDuration).Unix()
+		s.ipAttempts[ip] = attempt
+		return LockedError{RetryAfter: int(lockDuration.Seconds())}
+	}
+	s.ipAttempts[ip] = attempt
+	return ErrCredentials
+}
+
 func (s *Service) Login(username, password, previousToken string) (SessionInfo, string, error) {
+	return s.LoginFrom(username, password, previousToken, "")
+}
+
+func (s *Service) LoginFrom(username, password, previousToken, remoteAddr string) (SessionInfo, string, error) {
+	ip := NormalizeClientIP(remoteAddr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkIPLockLocked(ip); err != nil {
+		log.Printf("auth: login blocked by ip rate limit ip=%q", ip)
+		return SessionInfo{}, "", err
+	}
 	a, err := s.readAccount()
 	if err != nil {
 		return SessionInfo{}, "", err
@@ -382,37 +584,84 @@ func (s *Service) Login(username, password, previousToken string) (SessionInfo, 
 	if username != Username && s.FileLogin != nil && !a.mustChange {
 		revision, err := s.FileLogin(username, password)
 		if err != nil {
+			if errors.Is(err, ErrCredentials) && ip != "" {
+				err = s.recordIPFailureLocked(ip)
+			}
+			log.Printf("auth: file user login failed user=%q ip=%q", username, ip)
 			return SessionInfo{}, "", err
 		}
 		token, err := newToken()
 		if err != nil {
 			return SessionInfo{}, "", err
 		}
+		delete(s.ipAttempts, ip)
 		delete(s.sessions, keyFor(previousToken))
 		s.setSession(token, false, true)
 		value := s.sessions[keyFor(token)]
 		value.username = username
 		value.revision = revision
 		s.sessions[keyFor(token)] = value
+		log.Printf("auth: file user login succeeded user=%q ip=%q", username, ip)
 		return SessionInfo{Authenticated: true, Username: username, SetupCompleted: true, FileUser: true, Revision: revision}, token, nil
 	}
-	if err := s.checkLock(&a); err != nil {
-		return SessionInfo{}, "", err
+	if ip == "" {
+		if err := s.checkLock(&a); err != nil {
+			return SessionInfo{}, "", err
+		}
 	}
 	// Hash even when the username differs so invalid credentials have comparable timing.
 	if !a.verifies(password) || username != Username {
+		if ip != "" {
+			failErr := s.recordIPFailureLocked(ip)
+			log.Printf("auth: admin login failed user=%q ip=%q locked=%t", username, ip, !errors.Is(failErr, ErrCredentials))
+			return SessionInfo{}, "", failErr
+		}
 		return SessionInfo{}, "", s.failed(a)
 	}
 	token, err := newToken()
 	if err != nil {
 		return SessionInfo{}, "", err
 	}
-	if _, err := s.db.Exec(`UPDATE administrator SET failed_attempts = 0, locked_until = 0 WHERE id = 1`); err != nil {
-		return SessionInfo{}, "", err
+	if ip == "" {
+		if _, err := s.db.Exec(`UPDATE administrator SET failed_attempts = 0, locked_until = 0 WHERE id = 1`); err != nil {
+			return SessionInfo{}, "", err
+		}
+	} else {
+		delete(s.ipAttempts, ip)
 	}
 	delete(s.sessions, keyFor(previousToken))
 	s.setSession(token, a.mustChange, a.setupCompleted)
+	log.Printf("auth: admin login succeeded ip=%q mustChange=%t", ip, a.mustChange)
 	return info(a.mustChange, a.setupCompleted), token, nil
+}
+
+// VerifyAdminPassword confirms the administrator's current password before sensitive actions such as system reset.
+func (s *Service) VerifyAdminPassword(token, password string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value, ok := s.sessionLocked(token)
+	if !ok || value.username != Username {
+		return ErrSession
+	}
+	a, err := s.readAccount()
+	if err != nil {
+		return err
+	}
+	if a.mustChange {
+		return ErrInitialPasswordRequired
+	}
+	if err := s.checkLock(&a); err != nil {
+		return err
+	}
+	if password == "" || !a.verifies(password) {
+		return s.failed(a)
+	}
+	if a.failures != 0 || a.lockedUntil != 0 {
+		if _, err := s.db.Exec(`UPDATE administrator SET failed_attempts = 0, locked_until = 0 WHERE id = 1`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetInitialPassword completes the one-time setup for a newly initialized account.

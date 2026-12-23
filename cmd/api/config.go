@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/auth"
@@ -84,11 +87,24 @@ func registerConfig(mux *http.ServeMux, authentication *auth.Service, service co
 	})
 
 	mux.HandleFunc("POST /api/system/reset", func(w http.ResponseWriter, r *http.Request) {
-		var req configadmin.ResetRequest
+		var req struct {
+			Confirmation    string `json:"confirmation"`
+			CurrentPassword string `json:"currentPassword"`
+		}
 		if !auth.ReadJSONRequest(w, r, &req) || !available(w) {
 			return
 		}
-		res, err := service.SystemReset(r.Context(), req)
+		if err := authentication.VerifyAdminPassword(auth.TokenFromRequest(r), req.CurrentPassword); err != nil {
+			var locked auth.LockedError
+			if errors.As(err, &locked) {
+				w.Header().Set("Retry-After", strconv.Itoa(locked.RetryAfter))
+				configadmin.Reply(w, 0, nil, storage.Failed("login_locked"))
+				return
+			}
+			configadmin.Reply(w, 0, nil, storage.Failed("reset_password_invalid"))
+			return
+		}
+		res, err := service.SystemReset(r.Context(), configadmin.ResetRequest{Confirmation: req.Confirmation})
 		if err != nil {
 			configadmin.Reply(w, 0, nil, err)
 			return
@@ -97,6 +113,7 @@ func registerConfig(mux *http.ServeMux, authentication *auth.Service, service co
 			configadmin.Reply(w, 0, nil, storage.Failed("reset_auth_failed"))
 			return
 		}
+		log.Printf("auth: system reset executed ip=%q", auth.NormalizeClientIP(r.RemoteAddr))
 		auth.ClearCookie(w, r)
 		if onTLSReload != nil {
 			onTLSReload()

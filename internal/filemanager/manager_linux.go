@@ -24,6 +24,7 @@ type Manager struct {
 	catalog     catalog
 	Permissions func(context.Context, sharing.Identity) []sharing.AccessibleShare
 	CheckAccess func(sharing.Identity, string, bool) bool
+	UserLimits  func(string) (quotaMB int, speedKBps int)
 	enabled     bool
 	generation  context.Context
 	cancel      context.CancelFunc
@@ -130,6 +131,8 @@ type access struct {
 	gid        int
 	share      sharing.Share
 	write      bool
+	quotaMB    int
+	speedKBps  int
 	check      func(bool) bool
 	close      func()
 }
@@ -161,11 +164,15 @@ func (m *Manager) acquire(request context.Context, id string) (*access, error) {
 		return nil, storage.Failed("file_disabled")
 	}
 	var check func(bool) bool
+	user := identity(ctx)
 	if m.CheckAccess != nil {
-		user := identity(ctx)
 		check = func(write bool) bool { return m.CheckAccess(user, share.ID, write) }
 	}
-	return &access{Context: ctx, generation: generation, root: root, gid: gid, share: share, write: writable, check: check, close: func() { unix.Close(root); cleanup() }}, nil
+	var quotaMB, speedKBps int
+	if m.UserLimits != nil {
+		quotaMB, speedKBps = m.UserLimits(user.Username)
+	}
+	return &access{Context: ctx, generation: generation, root: root, gid: gid, share: share, write: writable, quotaMB: quotaMB, speedKBps: speedKBps, check: check, close: func() { unix.Close(root); cleanup() }}, nil
 }
 
 // Commit authorizes the final atomic operation again after a potentially long

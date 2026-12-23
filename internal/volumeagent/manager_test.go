@@ -12,6 +12,8 @@ import (
 type fakeBackend struct {
 	formats   atomic.Int32
 	mounts    atomic.Int32
+	wipes     atomic.Int32
+	scrubs    atomic.Int32
 	formatted atomic.Bool
 	failMount atomic.Bool
 	gate      chan struct{}
@@ -49,6 +51,21 @@ func (b *fakeBackend) Mount(context.Context, storage.Job) error {
 	return nil
 }
 func (b *fakeBackend) Formatted(context.Context, storage.Job) bool { return b.formatted.Load() }
+func (b *fakeBackend) WipeDisk(_ context.Context, req storage.WipeDiskRequest) error {
+	if req.Disk.Device == "/dev/vda" {
+		return storage.Failed("protected_disk")
+	}
+	b.wipes.Add(1)
+	return nil
+}
+func (b *fakeBackend) ScrubVolume(_ context.Context, mount string, start bool) (storage.VolumeScrubResult, error) {
+	b.scrubs.Add(1)
+	status := "finished"
+	if start {
+		status = "running"
+	}
+	return storage.VolumeScrubResult{MountPoint: mount, Status: status, Summary: "ok"}, nil
+}
 func fixture() storage.CreateVolumeRequest {
 	return storage.CreateVolumeRequest{Disk: storage.DiskIdentity{Device: "/dev/vdb", MajorMinor: "254:16", DiskSequence: "2", SizeBytes: 20_000_000_000}, Name: "Data", Confirmation: "/dev/vdb"}
 }
@@ -120,5 +137,37 @@ func TestQueueAndMountRetry(t *testing.T) {
 	persisted := awaitJob(t, second, job.ID, storage.Complete)
 	if persisted.MountPoint != complete.MountPoint {
 		t.Fatal("mount path changed")
+	}
+}
+
+func TestWipeDiskAndScrubVolume(t *testing.T) {
+	backend := &fakeBackend{}
+	ctx, cancel := context.WithCancel(context.Background())
+	manager, err := NewManager(ctx, t.TempDir(), backend)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	defer func() { cancel(); manager.Wait() }()
+
+	req := storage.WipeDiskRequest{Disk: storage.DiskIdentity{Device: "/dev/vdb", MajorMinor: "254:16", DiskSequence: "2", SizeBytes: 20_000_000_000}, Confirmation: "/dev/vdb"}
+	if err := manager.WipeDisk(ctx, req); err != nil {
+		t.Fatalf("unexpected wipe failure: %v", err)
+	}
+	if backend.wipes.Load() != 1 {
+		t.Fatalf("expected 1 wipe call, got %d", backend.wipes.Load())
+	}
+	bad := req
+	bad.Confirmation = "wrong"
+	if err := manager.WipeDisk(ctx, bad); storage.ErrorCode(err) != "confirmation_required" {
+		t.Fatalf("expected confirmation_required, got %v", err)
+	}
+	mount := "/srv/satronix/volumes/0123456789abcdef0123456789abcdef"
+	res, err := manager.ScrubVolume(ctx, mount, true)
+	if err != nil || res.Status != "running" || backend.scrubs.Load() != 1 {
+		t.Fatalf("unexpected scrub result: %+v err=%v", res, err)
+	}
+	if _, err := manager.ScrubVolume(ctx, "/mnt/other", false); storage.ErrorCode(err) != "invalid_request" {
+		t.Fatalf("expected invalid_request for non-managed mount, got %v", err)
 	}
 }

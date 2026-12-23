@@ -109,6 +109,7 @@ const messages: Record<string, string> = {
   file_cross_volume: "다른 볼륨으로 이동하려면 다운로드 후 업로드하세요.",
   file_preview_unsupported: ko.fileManagerPreviewUnsupported,
   file_preview_too_large: ko.fileManagerPreviewLarge,
+  file_quota_exceeded: ko.fileManagerQuotaExceeded,
   file_unavailable: ko.fileManagerUnavailable,
   agent_unavailable: ko.fileManagerUnavailable,
   confirmation_required: ko.fileManagerConfirm,
@@ -134,9 +135,9 @@ function fileSize(size: number) {
   // File sizes remain legible while storage capacity elsewhere stays in GB.
   if (size < 1000) return `${size} B`;
   if (size < 1_000_000)
-    return `${(size / 1000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })} KB`;
+    return `${(size / 1000).toLocaleString("ko-KR", { maximumFractionDigits: 2 })} KB`;
   if (size < 1_000_000_000)
-    return `${(size / 1_000_000).toLocaleString("ko-KR", { maximumFractionDigits: 1 })} MB`;
+    return `${(size / 1_000_000).toLocaleString("ko-KR", { maximumFractionDigits: 2 })} MB`;
   return `${(size / 1_000_000_000).toLocaleString("ko-KR", { maximumFractionDigits: 2 })} GB`;
 }
 async function json<T>(
@@ -163,7 +164,7 @@ async function json<T>(
     throw new Error(failure((await result.json().catch(() => ({}))).code));
   return (await result.json()) as T;
 }
-function useFileSettings(poll = false) {
+export function useFileSettings(poll = false) {
   const [data, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -219,18 +220,25 @@ function useFileSettings(poll = false) {
 export function FileManagerSettings() {
   const settings = useFileSettings();
   return (
-    <Card className="info-card">
+    <Card className="package-card">
       <CardHeader>
-        <CardTitle>{ko.fileManagerService}</CardTitle>
+        <span className="package-icon">
+          <FolderOpen size={24} strokeWidth={1.7} aria-hidden="true" />
+        </span>
+        <CardTitle render={<h3 />}>{ko.fileManagerService}</CardTitle>
+        <p className="empty-copy">{ko.fileManagerServiceHint}</p>
       </CardHeader>
-      <CardPanel>
+      <CardPanel className="grid gap-3">
         <div className="file-setting">
-          <div className="volume-job-icon">
-            <FolderOpen size={20} />
-          </div>
           <div className="file-setting-copy">
-            <strong>{ko.fileManagerService}</strong>
-            <p>{ko.fileManagerServiceHint}</p>
+            <strong>{ko.status}</strong>
+            <p>
+              {settings.data
+                ? settings.data.enabled
+                  ? ko.active
+                  : ko.inactive
+                : ko.pendingData}
+            </p>
           </div>
           <Switch
             aria-label={ko.fileManagerService}
@@ -245,14 +253,14 @@ export function FileManagerSettings() {
               {settings.data.enabled ? ko.active : ko.inactive}
             </Badge>
             {settings.data.enabled && (
-              <Button variant="outline" render={<a href="#/files/manager" />}>
+              <Button size="sm" variant="outline" render={<a href="#/files/manager" />}>
                 {ko.fileManager}
               </Button>
             )}
           </div>
         )}
         {settings.error && (
-          <Alert variant="error" className="mt-3">
+          <Alert variant="error">
             <AlertTitle>{settings.error}</AlertTitle>
             <Button variant="outline" size="sm" onClick={settings.refresh}>
               {ko.retry}

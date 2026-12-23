@@ -77,6 +77,84 @@ func GenerateSelfSigned(req SelfSignedRequest, now time.Time) (string, string, C
 	return certPEM, keyPEM, info, nil
 }
 
+func GenerateCSR(req CSRRequest, extraDNS, extraIPs []string) (csrPEM, keyPEM, commonName string, err error) {
+	cn := strings.TrimSpace(req.CommonName)
+	if cn == "" || len([]rune(cn)) > 128 {
+		return "", "", "", storage.Failed("invalid_domain")
+	}
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", "", "", storage.Failed("tls_cert_generate_failed")
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		return "", "", "", storage.Failed("tls_cert_generate_failed")
+	}
+
+	org := strings.TrimSpace(req.Organization)
+	if org == "" {
+		org = "SatronixOS"
+	}
+	subject := pkix.Name{
+		CommonName:   cn,
+		Organization: []string{org},
+	}
+	country := strings.ToUpper(strings.TrimSpace(req.Country))
+	if len(country) == 2 {
+		subject.Country = []string{country}
+	}
+
+	seenDNS := map[string]bool{}
+	dnsNames := []string{}
+	addDNS := func(v string) {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v != "" && net.ParseIP(v) == nil && !seenDNS[v] {
+			seenDNS[v] = true
+			dnsNames = append(dnsNames, v)
+		}
+	}
+	if net.ParseIP(cn) == nil {
+		addDNS(cn)
+	}
+	for _, d := range req.DNSNames {
+		addDNS(d)
+	}
+	for _, d := range extraDNS {
+		addDNS(d)
+	}
+
+	seenIP := map[string]bool{}
+	var ips []net.IP
+	addIP := func(v string) {
+		if ip := net.ParseIP(strings.TrimSpace(v)); ip != nil && !seenIP[ip.String()] {
+			seenIP[ip.String()] = true
+			ips = append(ips, ip)
+		}
+	}
+	if net.ParseIP(cn) != nil {
+		addIP(cn)
+	}
+	for _, ipStr := range req.IPAddresses {
+		addIP(ipStr)
+	}
+	for _, ipStr := range extraIPs {
+		addIP(ipStr)
+	}
+
+	tmpl := x509.CertificateRequest{
+		Subject:     subject,
+		DNSNames:    dnsNames,
+		IPAddresses: ips,
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &tmpl, priv)
+	if err != nil {
+		return "", "", "", storage.Failed("tls_cert_generate_failed")
+	}
+	csrPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
+	keyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+	return csrPEM, keyPEM, cn, nil
+}
+
 func ValidateCertificatePair(certPEM, keyPEM, source string, now time.Time) (CertificateInfo, error) {
 	if strings.TrimSpace(certPEM) == "" || strings.TrimSpace(keyPEM) == "" {
 		return CertificateInfo{}, storage.Failed("tls_certificate_invalid")

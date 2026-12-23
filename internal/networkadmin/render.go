@@ -17,6 +17,7 @@ const (
 	avahiDaemonBinary   = "/usr/sbin/avahi-daemon"
 	netplanBinary       = "/usr/sbin/netplan"
 	systemctlBinary     = "/usr/bin/systemctl"
+	tcBinary            = "/usr/sbin/tc"
 )
 
 type netplanDocument struct {

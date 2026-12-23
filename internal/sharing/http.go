@@ -12,6 +12,8 @@ func StatusFor(err error) int {
 	switch storage.ErrorCode(err) {
 	case "invalid_request", "invalid_user", "invalid_group", "invalid_share", "invalid_grant", "invalid_password", "confirmation_required":
 		return http.StatusBadRequest
+	case "group_protected":
+		return http.StatusForbidden
 	case "invalid_credentials":
 		return http.StatusUnauthorized
 	case "file_login_locked":
@@ -44,7 +46,7 @@ func Handler(manager *Manager) http.Handler {
 			Username string `json:"username"`
 			Password string `json:"password"`
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 		decoder.DisallowUnknownFields()
 		var extra any
 		if decoder.Decode(&body) != nil || decoder.Decode(&extra) != io.EOF {
@@ -67,7 +69,7 @@ func Handler(manager *Manager) http.Handler {
 			return
 		}
 		var action Action
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 		decoder.DisallowUnknownFields()
 		var extra any
 		if decoder.Decode(&action) != nil || decoder.Decode(&extra) != io.EOF {

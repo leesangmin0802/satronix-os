@@ -12,9 +12,9 @@ func Reply(w http.ResponseWriter, status int, value any, err error) {
 	if err != nil {
 		code := storage.ErrorCode(err)
 		switch code {
-		case "invalid_request", "invalid_interface", "invalid_ip_address", "invalid_prefix", "invalid_gateway", "invalid_dns", "invalid_mdns_hostname", "network_config_invalid":
+		case "invalid_request", "invalid_interface", "invalid_ip_address", "invalid_prefix", "invalid_gateway", "invalid_dns", "invalid_mdns_hostname", "network_config_invalid", "invalid_port", "invalid_protocol", "invalid_traffic_limit":
 			status = http.StatusBadRequest
-		case "network_interface_not_found", "network_pending_confirmation", "network_not_pending", "network_applying", "network_config_changed", "mdns_config_changed":
+		case "network_interface_not_found", "network_pending_confirmation", "network_not_pending", "network_applying", "network_config_changed", "mdns_config_changed", "traffic_rule_limit", "traffic_rule_not_found":
 			status = http.StatusConflict
 		default:
 			status = http.StatusServiceUnavailable
@@ -88,6 +88,35 @@ func Handler(manager *Manager) http.Handler {
 			return
 		}
 		snapshot, err := manager.SetMDNS(r.Context(), req)
+		Reply(w, http.StatusOK, snapshot, err)
+	})
+	mux.HandleFunc("POST /network/traffic", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req TrafficRuleRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snapshot, err := manager.AddTrafficRule(r.Context(), req)
+		Reply(w, http.StatusCreated, snapshot, err)
+	})
+	mux.HandleFunc("PUT /network/traffic/toggle", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req ToggleTrafficRuleRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snapshot, err := manager.ToggleTrafficRule(r.Context(), req)
+		Reply(w, http.StatusOK, snapshot, err)
+	})
+	mux.HandleFunc("DELETE /network/traffic/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		snapshot, err := manager.DeleteTrafficRule(r.Context(), r.PathValue("id"))
 		Reply(w, http.StatusOK, snapshot, err)
 	})
 	return mux

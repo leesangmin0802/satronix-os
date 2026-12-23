@@ -80,6 +80,10 @@ func Reply(w http.ResponseWriter, okCode int, value any, err error) {
 		switch errCode {
 		case "invalid_config_bundle", "reset_confirmation_mismatch", "invalid_request":
 			code = http.StatusBadRequest
+		case "reset_password_invalid":
+			code = http.StatusUnauthorized
+		case "login_locked":
+			code = http.StatusTooManyRequests
 		case "config_unavailable":
 			code = http.StatusServiceUnavailable
 		}

@@ -61,7 +61,7 @@ func login(t *testing.T, handler http.Handler, password string) *http.Cookie {
 	return cookies[0]
 }
 
-func rotate(t *testing.T, handler http.Handler, cookie *http.Cookie) *http.Cookie {
+func rotateOnly(t *testing.T, handler http.Handler, cookie *http.Cookie) *http.Cookie {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"currentPassword": "admin", "newPassword": fixturePassword})
 	recorder := request(handler, http.MethodPost, "/api/auth/initial-password", string(body), cookie)
@@ -71,6 +71,13 @@ func rotate(t *testing.T, handler http.Handler, cookie *http.Cookie) *http.Cooki
 		t.Fatal("password change must rotate the session cookie")
 	}
 	return cookies[0]
+}
+
+func rotate(t *testing.T, handler http.Handler, cookie *http.Cookie) *http.Cookie {
+	t.Helper()
+	ready := rotateOnly(t, handler, cookie)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/setup-complete", `{}`, ready), http.StatusOK)
+	return ready
 }
 
 func testStatus() status.Snapshot {
@@ -120,9 +127,13 @@ func TestAdministratorFlow(t *testing.T) {
 	}
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/password", `{"currentPassword":"admin","newPassword":"admin"}`, initial), http.StatusForbidden)
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", `{"currentPassword":"admin","newPassword":"admin"}`, initial), http.StatusBadRequest)
-	ready := rotate(t, handler, initial)
+	readyBeforeSetup := rotateOnly(t, handler, initial)
 	assertCode(t, request(handler, http.MethodGet, "/api/status", "", initial), http.StatusUnauthorized)
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/initial-password", `{}`, initial), http.StatusUnauthorized)
+	assertCode(t, request(handler, http.MethodGet, "/api/system/logs", "", readyBeforeSetup), http.StatusForbidden)
+	assertCode(t, request(handler, http.MethodPost, "/api/system/reset", `{}`, readyBeforeSetup), http.StatusForbidden)
+	assertCode(t, request(handler, http.MethodPost, "/api/auth/setup-complete", `{}`, readyBeforeSetup), http.StatusOK)
+	ready := readyBeforeSetup
 	rejected := request(handler, http.MethodPost, "/api/auth/initial-password", `{}`, ready)
 	assertCode(t, rejected, http.StatusForbidden)
 	if !strings.Contains(rejected.Body.String(), `"code":"initial_password_completed"`) {
@@ -130,6 +141,10 @@ func TestAdministratorFlow(t *testing.T) {
 	}
 	if session := request(handler, http.MethodGet, "/api/auth/session", "", ready); !strings.Contains(session.Body.String(), `"mustChangePassword":false`) {
 		t.Fatal("rejected initialization must not change the account state")
+	}
+	rootRec := request(handler, http.MethodGet, "/", "", nil)
+	if rootRec.Header().Get("X-Frame-Options") != "DENY" || rootRec.Header().Get("X-Content-Type-Options") != "nosniff" || rootRec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("missing security headers on UI response: %+v", rootRec.Header())
 	}
 	for _, tc := range []struct {
 		path string
@@ -151,6 +166,41 @@ func TestAdministratorFlow(t *testing.T) {
 	assertCode(t, request(handler, http.MethodPost, "/api/storage", "{}", ready), http.StatusMethodNotAllowed)
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/logout", "{}", ready), http.StatusOK)
 	assertCode(t, request(handler, http.MethodGet, "/api/status", "", ready), http.StatusUnauthorized)
+}
+
+func TestWebSocketOriginAndAuthRejection(t *testing.T) {
+	authentication := authenticationForTest(t)
+	handler := newHandler(testStatus, testPackages, testStorage, "", authentication, &fakeVolumes{})
+	ready := rotate(t, handler, login(t, handler, "admin"))
+
+	wsReq := httptest.NewRequest(http.MethodGet, "http://satronix.local/api/storage/jobs/job-1/events", nil)
+	wsReq.Host = "satronix.local"
+	wsReq.Header.Set("Origin", "https://evil.example")
+	wsReq.AddCookie(ready)
+	if validWebSocketRequest(wsReq, authentication) {
+		t.Fatal("expected foreign Origin to be rejected for WebSocket upgrade")
+	}
+	wsReq.Header.Set("Origin", "http://satronix.local")
+	wsReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	if validWebSocketRequest(wsReq, authentication) {
+		t.Fatal("expected cross-site Sec-Fetch-Site to be rejected for WebSocket upgrade")
+	}
+	wsReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	if !validWebSocketRequest(wsReq, authentication) {
+		t.Fatal("expected same-origin authenticated admin WebSocket request to succeed")
+	}
+}
+
+func TestHealthEndpointRateLimiting(t *testing.T) {
+	handler := newHandler(testStatus, testPackages, testStorage, "", authenticationForTest(t), nil)
+	for i := 0; i < 6; i++ {
+		assertCode(t, request(handler, http.MethodGet, "/api/health", "", nil), http.StatusOK)
+	}
+	rec := request(handler, http.MethodGet, "/api/health", "", nil)
+	assertCode(t, rec, http.StatusTooManyRequests)
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on rate limited response")
+	}
 }
 
 func TestAuthenticationRejectsCrossOriginAndMalformedRequests(t *testing.T) {

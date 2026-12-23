@@ -30,20 +30,68 @@ import {
   DialogClose,
   DialogPopup,
   DialogHeader,
+  DialogPanel,
   DialogFooter,
   DialogTitle,
   DialogDescription,
 } from "./components/ui/dialog";
-import { Folder, Plus, RefreshCw, Server, Users, X } from "lucide-react";
+import {
+  Blocks,
+  Folder,
+  FolderOpen,
+  Globe,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { Card } from "./components/ui/card";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { InfoCard, InfoRows } from "./system-information";
 import { ko } from "./messages";
-import { FileManagerSettings } from "./file-manager";
+import { useFileSettings } from "./file-manager";
+import {
+  fetchAdminSessions,
+  LogoutButton,
+  PasswordForm,
+  revokeOtherSessions,
+  updateAdminProfile,
+  type ActiveSession,
+  type AdminActions,
+} from "./auth";
+import { CopyButton, PageSkeleton } from "./ui-helpers";
 
-type User = { name: string; groups: string[]; enabled: boolean };
-type Group = { name: string };
+type ServiceAccess = "" | "allow" | "deny";
+type ServiceKey = "webFiles" | "smb" | "sftp" | "ftp" | "docker";
+type ServicePermissions = Partial<Record<ServiceKey, ServiceAccess>>;
+type ShareGrantInput = { shareId: string; access: "" | "read" | "write" };
+type User = {
+  name: string;
+  email?: string;
+  description?: string;
+  groups: string[];
+  enabled: boolean;
+  disallowPasswordChange?: boolean;
+  quotaMb?: number;
+  speedLimitKbps?: number;
+  services?: ServicePermissions;
+};
+type Group = {
+  name: string;
+  description?: string;
+  system?: boolean;
+  quotaMb?: number;
+  speedLimitKbps?: number;
+  services?: ServicePermissions;
+};
 type Grant = { kind: "user" | "group"; name: string; access: "read" | "write" };
 type Share = {
   id: string;
@@ -70,8 +118,17 @@ type Action = {
   action: string;
   name?: string;
   password?: string;
+  email?: string;
+  description?: string;
   groups?: string[];
+  members?: string[];
   enabled?: boolean;
+  disabled?: boolean;
+  disallowPasswordChange?: boolean;
+  quotaMb?: number;
+  speedLimitKbps?: number;
+  services?: ServicePermissions;
+  sharePermissions?: ShareGrantInput[];
   id?: string;
   volumeId?: string;
   recycle?: boolean;
@@ -96,6 +153,7 @@ const errors: Record<string, string> = {
   smb_account_failed: ko.shareAccountFailed,
   account_changed: ko.shareAccountChanged,
   entry_limit: ko.shareEntryLimit,
+  group_protected: ko.shareProtectedGroup,
   sharing_unavailable: ko.shareUnavailable,
 };
 function failure(code?: string) {
@@ -340,6 +398,8 @@ function Field({
   onChange,
   placeholder,
   secret = false,
+  inputType,
+  maxLength,
   hint,
 }: {
   label: string;
@@ -347,6 +407,8 @@ function Field({
   onChange: (value: string) => void;
   placeholder?: string;
   secret?: boolean;
+  inputType?: "text" | "email" | "number";
+  maxLength?: number;
   hint?: string;
 }) {
   return (
@@ -356,9 +418,10 @@ function Field({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        type={secret ? "password" : "text"}
+        type={secret ? "password" : (inputType ?? "text")}
+        min={inputType === "number" ? 0 : undefined}
         autoComplete={secret ? "new-password" : "off"}
-        maxLength={secret ? 128 : 48}
+        maxLength={secret ? 128 : (maxLength ?? 48)}
       />
       {hint && <small>{hint}</small>}
     </label>
@@ -376,109 +439,220 @@ const validShare = (value: string) =>
   /^[A-Za-z0-9][A-Za-z0-9 _-]{0,47}$/.test(value) &&
   value === value.trim() &&
   !["global", "homes", "printers"].includes(value.toLowerCase());
+const validEmail = (value: string) =>
+  value.trim() === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+const parseLimitInput = (value: string) => {
+  const trimmed = value.trim();
+  if (trimmed === "") return 0;
+  const num = Number(trimmed);
+  return Number.isInteger(num) && num >= 0 ? num : -1;
+};
+
+const serviceDefs: { key: ServiceKey; label: string }[] = [
+  { key: "webFiles", label: ko.webFiles },
+  { key: "smb", label: ko.smb },
+  { key: "sftp", label: "SFTP" },
+  { key: "ftp", label: ko.ftpService },
+  { key: "docker", label: ko.dockerService },
+];
+
+export function effectiveServiceAccess(
+  user: User,
+  groups: Group[],
+  key: ServiceKey,
+): "allow" | "deny" {
+  const direct = user.services?.[key];
+  if (direct === "allow" || direct === "deny") return direct;
+  for (const groupName of user.groups) {
+    const group = groups.find((g) => g.name === groupName);
+    if (group?.services?.[key] === "deny") return "deny";
+  }
+  return "allow";
+}
+
+function shareAccessForSubject(
+  share: Share,
+  kind: "user" | "group",
+  name: string,
+): "" | "read" | "write" {
+  return (
+    share.grants.find((g) => g.kind === kind && g.name === name)?.access ?? ""
+  );
+}
+
+function effectiveGroupShareAccess(
+  userGroups: string[],
+  share: Share,
+): "" | "read" | "write" {
+  let rank = 0;
+  for (const g of share.grants) {
+    if (g.kind === "group" && userGroups.includes(g.name)) {
+      if (g.access === "write") return "write";
+      if (g.access === "read") rank = 1;
+    }
+  }
+  return rank === 1 ? "read" : "";
+}
+
+export function effectiveShareAccess(
+  user: User,
+  share: Share,
+): "" | "read" | "write" {
+  const direct = shareAccessForSubject(share, "user", user.name);
+  if (direct) return direct;
+  return effectiveGroupShareAccess(user.groups, share);
+}
+
+function shareAccessLabel(access: "" | "read" | "write") {
+  if (access === "write") return ko.shareWrite;
+  if (access === "read") return ko.shareRead;
+  return ko.shareNoAccess;
+}
+
+function formatQuotaMB(mb?: number) {
+  return mb && mb > 0 ? `${mb.toLocaleString("ko-KR")} MB` : ko.unlimited;
+}
+
+function formatSpeedKBps(kbps?: number) {
+  return kbps && kbps > 0 ? `${kbps.toLocaleString("ko-KR")} KB/s` : ko.unlimited;
+}
+
 function AccountDialog({
-  user,
   groups,
   apply,
   disabled,
 }: {
-  user?: User;
   groups: Group[];
   apply: Apply;
   disabled: boolean;
 }) {
-  const [name, setName] = useState(user?.name ?? "");
+  const defaultGroups = groups.some((g) => g.name === "users") ? ["users"] : [];
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [description, setDescription] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [enabled, setEnabled] = useState(user?.enabled ?? true);
-  const [selected, setSelected] = useState<string[]>(user?.groups ?? []);
+  const [disallowPasswordChange, setDisallowPasswordChange] = useState(false);
+  const [quotaInput, setQuotaInput] = useState("0");
+  const [speedInput, setSpeedInput] = useState("0");
+  const [selected, setSelected] = useState<string[]>(defaultGroups);
+  const quotaMb = parseLimitInput(quotaInput);
+  const speedLimitKbps = parseLimitInput(speedInput);
+  const valid =
+    validAccount(name) &&
+    validPassword(password) &&
+    password === confirm &&
+    validEmail(email) &&
+    quotaMb >= 0 &&
+    speedLimitKbps >= 0;
+
+  function reset() {
+    setName("");
+    setEmail("");
+    setDescription("");
+    setPassword("");
+    setConfirm("");
+    setDisallowPasswordChange(false);
+    setQuotaInput("0");
+    setSpeedInput("0");
+    setSelected(groups.some((g) => g.name === "users") ? ["users"] : []);
+  }
+
   return (
     <SharingDialog
-      title={user ? ko.shareEditUser : ko.shareAddUser}
+      title={ko.shareAddUser}
       description={ko.shareUserHint}
       trigger={
-        user ? (
-          ko.edit
-        ) : (
-          <>
-            <Plus size={16} />
-            {ko.shareAddUser}
-          </>
-        )
+        <>
+          <Plus size={16} />
+          {ko.shareAddUser}
+        </>
       }
       disabled={disabled}
-      valid={
-        user
-          ? true
-          : validAccount(name) &&
-            validPassword(password) &&
-            password === confirm
-      }
-      submitLabel={user ? ko.save : ko.add}
-      onOpen={() => {
-        setName(user?.name ?? "");
-        setEnabled(user?.enabled ?? true);
-        setSelected(user?.groups ?? []);
-      }}
+      valid={valid}
+      submitLabel={ko.add}
+      onOpen={reset}
       onClose={() => {
         setPassword("");
         setConfirm("");
       }}
       onSubmit={async () => {
         await apply({
-          action: user ? "user-update" : "user-create",
+          action: "user-create",
           name,
+          email: email.trim(),
+          description: description.trim(),
           groups: selected,
-          enabled,
-          password: user ? undefined : password,
+          enabled: true,
+          disallowPasswordChange,
+          quotaMb,
+          speedLimitKbps,
+          password,
         });
-        setPassword("");
-        setConfirm("");
-        if (!user) {
-          setName("");
-          setSelected([]);
-        }
+        reset();
       }}
     >
-      {user ? (
-        <div className="sharing-account-name">
-          <Users size={18} />
-          <strong>{user.name}</strong>
-        </div>
-      ) : (
-        <>
-          <Field
-            label={ko.name}
-            value={name}
-            onChange={setName}
-            hint={ko.shareAccountNameHint}
-            placeholder="files-user"
-          />
-          <Field
-            label={ko.password}
-            value={password}
-            onChange={setPassword}
-            secret
-            hint={ko.sharePasswordHint}
-          />
-          <Field
-            label={ko.confirmPassword}
-            value={confirm}
-            onChange={setConfirm}
-            secret
-          />
-        </>
-      )}
-      {user && (
-        <label className="sharing-check">
-          <Switch
-            checked={enabled}
-            onCheckedChange={setEnabled}
-            aria-label={ko.shareAccountEnabled}
-          />
-          {ko.shareAccountEnabled}
-        </label>
-      )}
+      <Field
+        label={ko.name}
+        value={name}
+        onChange={setName}
+        hint={ko.shareAccountNameHint}
+        placeholder="files-user"
+      />
+      <Field
+        label={ko.email}
+        value={email}
+        onChange={setEmail}
+        inputType="email"
+        maxLength={254}
+        placeholder={ko.emailPlaceholder}
+      />
+      <Field
+        label={ko.description}
+        value={description}
+        onChange={setDescription}
+        maxLength={200}
+        placeholder={ko.descriptionPlaceholder}
+      />
+      <Field
+        label={ko.password}
+        value={password}
+        onChange={setPassword}
+        secret
+        hint={ko.sharePasswordHint}
+      />
+      <Field
+        label={ko.confirmPassword}
+        value={confirm}
+        onChange={setConfirm}
+        secret
+      />
+      <div className="sharing-limits-grid">
+        <Field
+          label={ko.quotaLimitMB}
+          value={quotaInput}
+          onChange={setQuotaInput}
+          inputType="number"
+          maxLength={10}
+          hint={ko.quotaUnlimitedHint}
+        />
+        <Field
+          label={ko.speedLimitKBps}
+          value={speedInput}
+          onChange={setSpeedInput}
+          inputType="number"
+          maxLength={10}
+          hint={ko.speedUnlimitedHint}
+        />
+      </div>
+      <label className="sharing-check">
+        <Switch
+          checked={disallowPasswordChange}
+          onCheckedChange={setDisallowPasswordChange}
+          aria-label={ko.disallowPasswordChange}
+        />
+        {ko.disallowPasswordChange}
+      </label>
       <fieldset className="sharing-fieldset">
         <legend>{ko.groups}</legend>
         {groups.length ? (
@@ -491,7 +665,7 @@ function AccountDialog({
                   setSelected(
                     checked
                       ? [...selected, group.name]
-                      : selected.filter((name) => name !== group.name),
+                      : selected.filter((g) => g !== group.name),
                   )
                 }
               />
@@ -505,52 +679,501 @@ function AccountDialog({
     </SharingDialog>
   );
 }
-function PasswordDialog({
+
+function UserManageDialog({
   user,
+  data,
   apply,
   disabled,
 }: {
   user: User;
+  data: Snapshot;
   apply: Apply;
   disabled: boolean;
 }) {
+  const activeShares = data.shares.filter((share) => !share.archived);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState("info");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const [email, setEmail] = useState(user.email ?? "");
+  const [description, setDescription] = useState(user.description ?? "");
+  const [enabled, setEnabled] = useState(user.enabled);
+  const [disallowPasswordChange, setDisallowPasswordChange] = useState(
+    Boolean(user.disallowPasswordChange),
+  );
+  const [selectedGroups, setSelectedGroups] = useState<string[]>(user.groups);
+  const [quotaInput, setQuotaInput] = useState(String(user.quotaMb ?? 0));
+  const [speedInput, setSpeedInput] = useState(
+    String(user.speedLimitKbps ?? 0),
+  );
+  const [services, setServices] = useState<ServicePermissions>(
+    user.services ?? {},
+  );
+  const [shareGrants, setShareGrants] = useState<
+    Record<string, "" | "read" | "write">
+  >({});
+
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+
+  function initFromProps() {
+    setEmail(user.email ?? "");
+    setDescription(user.description ?? "");
+    setEnabled(user.enabled);
+    setDisallowPasswordChange(Boolean(user.disallowPasswordChange));
+    setSelectedGroups(user.groups);
+    setQuotaInput(String(user.quotaMb ?? 0));
+    setSpeedInput(String(user.speedLimitKbps ?? 0));
+    setServices(user.services ?? {});
+    const nextGrants: Record<string, "" | "read" | "write"> = {};
+    for (const share of activeShares) {
+      nextGrants[share.id] = shareAccessForSubject(share, "user", user.name);
+    }
+    setShareGrants(nextGrants);
+    setPassword("");
+    setConfirm("");
+    setDeleteConfirm("");
+    setError("");
+    setNotice("");
+  }
+
+  const quotaMb = parseLimitInput(quotaInput);
+  const speedLimitKbps = parseLimitInput(speedInput);
+  const profileValid = validEmail(email) && quotaMb >= 0 && speedLimitKbps >= 0;
+
+  async function runAction(action: Action, okNotice = "", closeAfter = false) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apply(action);
+      if (closeAfter) {
+        setOpen(false);
+        return;
+      }
+      if (okNotice) setNotice(okNotice);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ko.shareOperationFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProfileAndGrants(event: FormEvent) {
+    event.preventDefault();
+    if (!profileValid || busy) return;
+    await runAction(
+      {
+        action: "user-update",
+        name: user.name,
+        email: email.trim(),
+        description: description.trim(),
+        groups: selectedGroups,
+        enabled,
+        disallowPasswordChange,
+        quotaMb,
+        speedLimitKbps,
+        services,
+        sharePermissions: activeShares.map((s) => ({
+          shareId: s.id,
+          access: shareGrants[s.id] ?? "",
+        })),
+      },
+      ko.profileSaved,
+    );
+  }
+
   return (
-    <SharingDialog
-      title={ko.changePassword}
-      description={user.name}
-      trigger={ko.changePassword}
-      disabled={disabled}
-      valid={validPassword(password) && password === confirm}
-      onClose={() => {
-        setPassword("");
-        setConfirm("");
-      }}
-      onSubmit={async () => {
-        await apply({ action: "user-password", name: user.name, password });
-        setPassword("");
-        setConfirm("");
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (busy) return;
+        if (next) {
+          initFromProps();
+          setTab("info");
+        }
+        setOpen(next);
       }}
     >
-      <Field
-        label={ko.newPassword}
-        value={password}
-        onChange={setPassword}
-        secret
-        hint={ko.sharePasswordHint}
-      />
-      <Field
-        label={ko.confirmPassword}
-        value={confirm}
-        onChange={setConfirm}
-        secret
-      />
-    </SharingDialog>
+      <DialogTrigger
+        render={<Button size="sm" variant="outline" disabled={disabled} />}
+      >
+        <SlidersHorizontal size={14} aria-hidden="true" />
+        {ko.shareManagement}
+      </DialogTrigger>
+      <DialogPopup className="max-w-2xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle className="flex items-center gap-2">
+              <Users size={18} aria-hidden="true" />
+              <span>{user.name}</span>
+              <Badge variant={user.enabled ? "success" : "outline"}>
+                {user.enabled ? ko.active : ko.inactive}
+              </Badge>
+            </DialogTitle>
+            <DialogDescription>{ko.shareUserHint}</DialogDescription>
+          </div>
+          <DialogClose
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={busy}
+                aria-label={ko.close}
+              />
+            }
+          >
+            <X size={18} />
+          </DialogClose>
+        </DialogHeader>
+        <DialogPanel className="grid gap-4">
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList variant="underline">
+              <TabsTab value="info">{ko.userManageTabInfo}</TabsTab>
+              <TabsTab value="shares">{ko.userManageTabShares}</TabsTab>
+              <TabsTab value="services">{ko.userManageTabServices}</TabsTab>
+              <TabsTab value="security">{ko.userManageTabSecurity}</TabsTab>
+              <TabsTab value="delete">{ko.userManageTabDelete}</TabsTab>
+            </TabsList>
+
+            <TabsPanel value="info">
+              <form className="sharing-tabs-panel" onSubmit={saveProfileAndGrants}>
+                <Field
+                  label={ko.email}
+                  value={email}
+                  onChange={setEmail}
+                  inputType="email"
+                  maxLength={254}
+                  placeholder={ko.emailPlaceholder}
+                />
+                <Field
+                  label={ko.description}
+                  value={description}
+                  onChange={setDescription}
+                  maxLength={200}
+                  placeholder={ko.descriptionPlaceholder}
+                />
+                <label className="sharing-check">
+                  <Switch
+                    checked={enabled}
+                    onCheckedChange={setEnabled}
+                    aria-label={ko.shareAccountEnabled}
+                  />
+                  {ko.shareAccountEnabled}
+                </label>
+                <label className="sharing-check">
+                  <Switch
+                    checked={disallowPasswordChange}
+                    onCheckedChange={setDisallowPasswordChange}
+                    aria-label={ko.disallowPasswordChange}
+                  />
+                  {ko.disallowPasswordChange}
+                </label>
+                <fieldset className="sharing-fieldset">
+                  <legend>{ko.groups}</legend>
+                  {data.groups.map((group) => (
+                    <label className="sharing-check" key={group.name}>
+                      <Checkbox
+                        aria-label={group.name}
+                        checked={selectedGroups.includes(group.name)}
+                        onCheckedChange={(checked) =>
+                          setSelectedGroups(
+                            checked
+                              ? [...selectedGroups, group.name]
+                              : selectedGroups.filter((g) => g !== group.name),
+                          )
+                        }
+                      />
+                      <span>{group.name}</span>
+                      {group.system && (
+                        <Badge variant="info">{ko.systemBuiltinGroup}</Badge>
+                      )}
+                    </label>
+                  ))}
+                </fieldset>
+                <DialogFooter className="justify-end">
+                  <Button type="submit" disabled={!profileValid || busy} loading={busy}>
+                    {ko.save}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </TabsPanel>
+
+            <TabsPanel value="shares">
+              <form className="sharing-tabs-panel" onSubmit={saveProfileAndGrants}>
+                {activeShares.length === 0 ? (
+                  <p className="empty-copy">{ko.shareNoShares}</p>
+                ) : (
+                  <div className="sharing-fieldset">
+                    {activeShares.map((share) => {
+                      const inherited = effectiveGroupShareAccess(
+                        selectedGroups,
+                        share,
+                      );
+                      const direct = shareGrants[share.id] ?? "";
+                      const effective = direct || inherited;
+                      return (
+                        <div className="sharing-permission" key={share.id}>
+                          <span>
+                            <strong>{share.name}</strong>
+                            <small>
+                              {ko.inheritedFromGroup}:{" "}
+                              {shareAccessLabel(inherited)} ·{" "}
+                              {ko.effectivePermission}:{" "}
+                              {shareAccessLabel(effective)}
+                            </small>
+                          </span>
+                          <ChoiceSelect
+                            label={share.name}
+                            value={direct}
+                            disabled={busy}
+                            onChange={(val) =>
+                              setShareGrants((prev) => ({
+                                ...prev,
+                                [share.id]: val as "" | "read" | "write",
+                              }))
+                            }
+                            items={[
+                              { value: "", label: ko.shareNoDirectAccess },
+                              { value: "read", label: ko.shareRead },
+                              { value: "write", label: ko.shareWrite },
+                            ]}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <DialogFooter className="justify-end">
+                  <Button type="submit" disabled={!profileValid || busy} loading={busy}>
+                    {ko.save}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </TabsPanel>
+
+            <TabsPanel value="services">
+              <form className="sharing-tabs-panel" onSubmit={saveProfileAndGrants}>
+                <div className="sharing-limits-grid">
+                  <Field
+                    label={ko.quotaLimitMB}
+                    value={quotaInput}
+                    onChange={setQuotaInput}
+                    inputType="number"
+                    maxLength={10}
+                    hint={ko.quotaUnlimitedHint}
+                  />
+                  <Field
+                    label={ko.speedLimitKBps}
+                    value={speedInput}
+                    onChange={setSpeedInput}
+                    inputType="number"
+                    maxLength={10}
+                    hint={ko.speedUnlimitedHint}
+                  />
+                </div>
+                <fieldset className="sharing-fieldset">
+                  <legend>{ko.servicePermissionsTitle}</legend>
+                  {serviceDefs.map(({ key, label }) => {
+                    const effective = effectiveServiceAccess(
+                      { ...user, groups: selectedGroups, services },
+                      data.groups,
+                      key,
+                    );
+                    return (
+                      <div className="sharing-permission" key={key}>
+                        <span>
+                          <strong>{label}</strong>
+                          <small>
+                            {ko.effectivePermission}:{" "}
+                            {effective === "deny" ? ko.deny : ko.allow}
+                          </small>
+                        </span>
+                        <ChoiceSelect
+                          label={label}
+                          value={services[key] ?? ""}
+                          disabled={busy}
+                          onChange={(val) =>
+                            setServices((prev) => ({
+                              ...prev,
+                              [key]: val as ServiceAccess,
+                            }))
+                          }
+                          items={[
+                            { value: "", label: ko.inheritGroup },
+                            { value: "allow", label: ko.allow },
+                            { value: "deny", label: ko.deny },
+                          ]}
+                        />
+                      </div>
+                    );
+                  })}
+                </fieldset>
+                <DialogFooter className="justify-end">
+                  <Button type="submit" disabled={!profileValid || busy} loading={busy}>
+                    {ko.save}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </TabsPanel>
+
+            <TabsPanel value="security">
+              <div className="sharing-tabs-panel">
+                <form
+                  className="sharing-fieldset"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (
+                      !validPassword(password) ||
+                      password !== confirm ||
+                      busy
+                    )
+                      return;
+                    await runAction(
+                      {
+                        action: "user-password",
+                        name: user.name,
+                        password,
+                      },
+                      ko.passwordChanged,
+                    );
+                    setPassword("");
+                    setConfirm("");
+                  }}
+                >
+                  <legend className="flex items-center gap-1.5">
+                    <KeyRound size={14} aria-hidden="true" />
+                    {ko.changePassword}
+                  </legend>
+                  <Field
+                    label={ko.newPassword}
+                    value={password}
+                    onChange={setPassword}
+                    secret
+                    hint={ko.sharePasswordHint}
+                  />
+                  <Field
+                    label={ko.confirmPassword}
+                    value={confirm}
+                    onChange={setConfirm}
+                    secret
+                  />
+                  <DialogFooter className="justify-end">
+                    <Button
+                      type="submit"
+                      disabled={
+                        !validPassword(password) || password !== confirm || busy
+                      }
+                      loading={busy}
+                    >
+                      {ko.changePassword}
+                    </Button>
+                  </DialogFooter>
+                </form>
+
+                <div className="sharing-fieldset">
+                  <div className="sharing-permission">
+                    <span>
+                      <strong>{ko.forceLogoutUser}</strong>
+                      <small>{ko.sessionPolicyValue}</small>
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          { action: "user-revoke-sessions", name: user.name },
+                          ko.forceLogoutDone,
+                        )
+                      }
+                    >
+                      {ko.forceLogoutUser}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </TabsPanel>
+
+            <TabsPanel value="delete">
+              <form
+                className="sharing-tabs-panel"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (deleteConfirm !== user.name || busy) return;
+                  await runAction(
+                    {
+                      action: "user-delete",
+                      name: user.name,
+                      confirmation: deleteConfirm,
+                    },
+                    "",
+                    true,
+                  );
+                }}
+              >
+                <p className="empty-copy">{ko.shareDeleteUserHint}</p>
+                <Field
+                  label={ko.shareTypeName}
+                  value={deleteConfirm}
+                  onChange={setDeleteConfirm}
+                  placeholder={user.name}
+                />
+                <DialogFooter className="justify-end">
+                  <Button
+                    type="submit"
+                    variant="destructive"
+                    disabled={deleteConfirm !== user.name || busy}
+                    loading={busy}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    {ko.delete}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </TabsPanel>
+          </Tabs>
+          {error && (
+            <p className="volume-error" role="alert">
+              {error}
+            </p>
+          )}
+          {notice && <p className="empty-copy">{notice}</p>}
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
   );
 }
-function GroupDialog({ apply, disabled }: { apply: Apply; disabled: boolean }) {
+
+function GroupDialog({
+  users,
+  apply,
+  disabled,
+}: {
+  users: User[];
+  apply: Apply;
+  disabled: boolean;
+}) {
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [members, setMembers] = useState<string[]>([]);
+  const [quotaInput, setQuotaInput] = useState("0");
+  const [speedInput, setSpeedInput] = useState("0");
+  const quotaMb = parseLimitInput(quotaInput);
+  const speedLimitKbps = parseLimitInput(speedInput);
+
+  function reset() {
+    setName("");
+    setDescription("");
+    setMembers([]);
+    setQuotaInput("0");
+    setSpeedInput("0");
+  }
+
   return (
     <SharingDialog
       title={ko.shareAddGroup}
@@ -561,10 +1184,18 @@ function GroupDialog({ apply, disabled }: { apply: Apply; disabled: boolean }) {
         </>
       }
       disabled={disabled}
-      valid={validAccount(name)}
+      valid={validAccount(name) && quotaMb >= 0 && speedLimitKbps >= 0}
+      onOpen={reset}
       onSubmit={async () => {
-        await apply({ action: "group-create", name });
-        setName("");
+        await apply({
+          action: "group-create",
+          name,
+          description: description.trim(),
+          members,
+          quotaMb,
+          speedLimitKbps,
+        });
+        reset();
       }}
       submitLabel={ko.add}
     >
@@ -575,9 +1206,396 @@ function GroupDialog({ apply, disabled }: { apply: Apply; disabled: boolean }) {
         placeholder="team"
         hint={ko.shareAccountNameHint}
       />
+      <Field
+        label={ko.description}
+        value={description}
+        onChange={setDescription}
+        maxLength={200}
+        placeholder={ko.descriptionPlaceholder}
+      />
+      <div className="sharing-limits-grid">
+        <Field
+          label={ko.quotaLimitMB}
+          value={quotaInput}
+          onChange={setQuotaInput}
+          inputType="number"
+          maxLength={10}
+          hint={ko.quotaUnlimitedHint}
+        />
+        <Field
+          label={ko.speedLimitKBps}
+          value={speedInput}
+          onChange={setSpeedInput}
+          inputType="number"
+          maxLength={10}
+          hint={ko.speedUnlimitedHint}
+        />
+      </div>
+      <fieldset className="sharing-fieldset">
+        <legend>{ko.shareMembers}</legend>
+        {users.length ? (
+          users.map((user) => (
+            <label className="sharing-check" key={user.name}>
+              <Checkbox
+                aria-label={user.name}
+                checked={members.includes(user.name)}
+                onCheckedChange={(checked) =>
+                  setMembers(
+                    checked
+                      ? [...members, user.name]
+                      : members.filter((u) => u !== user.name),
+                  )
+                }
+              />
+              {user.name}
+            </label>
+          ))
+        ) : (
+          <small>{ko.shareNoUsers}</small>
+        )}
+      </fieldset>
     </SharingDialog>
   );
 }
+
+function GroupManageDialog({
+  group,
+  data,
+  apply,
+  disabled,
+}: {
+  group: Group;
+  data: Snapshot;
+  apply: Apply;
+  disabled: boolean;
+}) {
+  const activeShares = data.shares.filter((share) => !share.archived);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState("info");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const [description, setDescription] = useState(group.description ?? "");
+  const [members, setMembers] = useState<string[]>([]);
+  const [quotaInput, setQuotaInput] = useState(String(group.quotaMb ?? 0));
+  const [speedInput, setSpeedInput] = useState(
+    String(group.speedLimitKbps ?? 0),
+  );
+  const [services, setServices] = useState<ServicePermissions>(
+    group.services ?? {},
+  );
+  const [shareGrants, setShareGrants] = useState<
+    Record<string, "" | "read" | "write">
+  >({});
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+
+  function initFromProps() {
+    setDescription(group.description ?? "");
+    setMembers(
+      data.users
+        .filter((u) => u.groups.includes(group.name))
+        .map((u) => u.name),
+    );
+    setQuotaInput(String(group.quotaMb ?? 0));
+    setSpeedInput(String(group.speedLimitKbps ?? 0));
+    setServices(group.services ?? {});
+    const nextGrants: Record<string, "" | "read" | "write"> = {};
+    for (const share of activeShares) {
+      nextGrants[share.id] = shareAccessForSubject(share, "group", group.name);
+    }
+    setShareGrants(nextGrants);
+    setDeleteConfirm("");
+    setError("");
+    setNotice("");
+  }
+
+  const quotaMb = parseLimitInput(quotaInput);
+  const speedLimitKbps = parseLimitInput(speedInput);
+  const valid = quotaMb >= 0 && speedLimitKbps >= 0;
+
+  async function runAction(action: Action, okNotice = "", closeAfter = false) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await apply(action);
+      if (closeAfter) {
+        setOpen(false);
+        return;
+      }
+      if (okNotice) setNotice(okNotice);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ko.shareOperationFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveGroup(event: FormEvent) {
+    event.preventDefault();
+    if (!valid || busy) return;
+    await runAction(
+      {
+        action: "group-update",
+        name: group.name,
+        description: description.trim(),
+        members,
+        quotaMb,
+        speedLimitKbps,
+        services,
+        sharePermissions: activeShares.map((s) => ({
+          shareId: s.id,
+          access: shareGrants[s.id] ?? "",
+        })),
+      },
+      ko.profileSaved,
+    );
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (busy) return;
+        if (next) {
+          initFromProps();
+          setTab("info");
+        }
+        setOpen(next);
+      }}
+    >
+      <DialogTrigger
+        render={<Button size="sm" variant="outline" disabled={disabled} />}
+      >
+        <SlidersHorizontal size={14} aria-hidden="true" />
+        {ko.shareManagement}
+      </DialogTrigger>
+      <DialogPopup className="max-w-2xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle className="flex items-center gap-2">
+              <Users size={18} aria-hidden="true" />
+              <span>{group.name}</span>
+              {group.system && (
+                <Badge variant="info">{ko.systemBuiltinGroup}</Badge>
+              )}
+            </DialogTitle>
+            <DialogDescription>{ko.usersDescription}</DialogDescription>
+          </div>
+          <DialogClose
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={busy}
+                aria-label={ko.close}
+              />
+            }
+          >
+            <X size={18} />
+          </DialogClose>
+        </DialogHeader>
+        <DialogPanel className="grid gap-4">
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList variant="underline">
+              <TabsTab value="info">{ko.groupManageTabInfo}</TabsTab>
+              <TabsTab value="shares">{ko.userManageTabShares}</TabsTab>
+              <TabsTab value="services">{ko.userManageTabServices}</TabsTab>
+              <TabsTab value="delete">{ko.userManageTabDelete}</TabsTab>
+            </TabsList>
+
+            <TabsPanel value="info">
+              <form className="sharing-tabs-panel" onSubmit={saveGroup}>
+                <Field
+                  label={ko.description}
+                  value={description}
+                  onChange={setDescription}
+                  maxLength={200}
+                  placeholder={ko.descriptionPlaceholder}
+                />
+                <fieldset className="sharing-fieldset">
+                  <legend>{ko.shareMembers}</legend>
+                  {data.users.length ? (
+                    data.users.map((user) => (
+                      <label className="sharing-check" key={user.name}>
+                        <Checkbox
+                          aria-label={user.name}
+                          checked={members.includes(user.name)}
+                          onCheckedChange={(checked) =>
+                            setMembers(
+                              checked
+                                ? [...members, user.name]
+                                : members.filter((u) => u !== user.name),
+                            )
+                          }
+                        />
+                        {user.name}
+                      </label>
+                    ))
+                  ) : (
+                    <small>{ko.shareNoUsers}</small>
+                  )}
+                </fieldset>
+                <DialogFooter className="justify-end">
+                  <Button type="submit" disabled={!valid || busy} loading={busy}>
+                    {ko.save}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </TabsPanel>
+
+            <TabsPanel value="shares">
+              <form className="sharing-tabs-panel" onSubmit={saveGroup}>
+                {activeShares.length === 0 ? (
+                  <p className="empty-copy">{ko.shareNoShares}</p>
+                ) : (
+                  <div className="sharing-fieldset">
+                    {activeShares.map((share) => (
+                      <div className="sharing-permission" key={share.id}>
+                        <span>
+                          <strong>{share.name}</strong>
+                        </span>
+                        <ChoiceSelect
+                          label={share.name}
+                          value={shareGrants[share.id] ?? ""}
+                          disabled={busy}
+                          onChange={(val) =>
+                            setShareGrants((prev) => ({
+                              ...prev,
+                              [share.id]: val as "" | "read" | "write",
+                            }))
+                          }
+                          items={[
+                            { value: "", label: ko.shareNoDirectAccess },
+                            { value: "read", label: ko.shareRead },
+                            { value: "write", label: ko.shareWrite },
+                          ]}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <DialogFooter className="justify-end">
+                  <Button type="submit" disabled={!valid || busy} loading={busy}>
+                    {ko.save}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </TabsPanel>
+
+            <TabsPanel value="services">
+              <form className="sharing-tabs-panel" onSubmit={saveGroup}>
+                <div className="sharing-limits-grid">
+                  <Field
+                    label={ko.quotaLimitMB}
+                    value={quotaInput}
+                    onChange={setQuotaInput}
+                    inputType="number"
+                    maxLength={10}
+                    hint={ko.quotaUnlimitedHint}
+                  />
+                  <Field
+                    label={ko.speedLimitKBps}
+                    value={speedInput}
+                    onChange={setSpeedInput}
+                    inputType="number"
+                    maxLength={10}
+                    hint={ko.speedUnlimitedHint}
+                  />
+                </div>
+                <fieldset className="sharing-fieldset">
+                  <legend>{ko.servicePermissionsTitle}</legend>
+                  {serviceDefs.map(({ key, label }) => (
+                    <div className="sharing-permission" key={key}>
+                      <span>
+                        <strong>{label}</strong>
+                      </span>
+                      <ChoiceSelect
+                        label={label}
+                        value={services[key] === "deny" ? "deny" : "allow"}
+                        disabled={busy}
+                        onChange={(val) =>
+                          setServices((prev) => ({
+                            ...prev,
+                            [key]: val === "deny" ? "deny" : "allow",
+                          }))
+                        }
+                        items={[
+                          { value: "allow", label: ko.allow },
+                          { value: "deny", label: ko.deny },
+                        ]}
+                      />
+                    </div>
+                  ))}
+                </fieldset>
+                <DialogFooter className="justify-end">
+                  <Button type="submit" disabled={!valid || busy} loading={busy}>
+                    {ko.save}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </TabsPanel>
+
+            <TabsPanel value="delete">
+              {group.system ? (
+                <Alert>
+                  <AlertTitle>{ko.systemBuiltinGroup}</AlertTitle>
+                  <AlertDescription>
+                    {ko.systemGroupProtectedHint}
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <form
+                  className="sharing-tabs-panel"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (deleteConfirm !== group.name || busy) return;
+                    await runAction(
+                      {
+                        action: "group-delete",
+                        name: group.name,
+                        confirmation: deleteConfirm,
+                      },
+                      "",
+                      true,
+                    );
+                  }}
+                >
+                  <p className="empty-copy">{ko.shareDeleteGroupHint}</p>
+                  <Field
+                    label={ko.shareTypeName}
+                    value={deleteConfirm}
+                    onChange={setDeleteConfirm}
+                    placeholder={group.name}
+                  />
+                  <DialogFooter className="justify-end">
+                    <Button
+                      type="submit"
+                      variant="destructive"
+                      disabled={deleteConfirm !== group.name || busy}
+                      loading={busy}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      {ko.delete}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              )}
+            </TabsPanel>
+          </Tabs>
+          {error && (
+            <p className="volume-error" role="alert">
+              {error}
+            </p>
+          )}
+          {notice && <p className="empty-copy">{notice}</p>}
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 function ConfirmDialog({
   name,
   title,
@@ -619,17 +1637,297 @@ function ConfirmDialog({
   );
 }
 
-function UsersPage({
+export function AdminAccountSection({ admin }: { admin: AdminActions }) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState("profile");
+  const [email, setEmail] = useState(admin.session.email ?? "");
+  const [description, setDescription] = useState(
+    admin.session.description ?? "",
+  );
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    try {
+      setSessions(await fetchAdminSessions());
+    } catch {
+      setSessions([]);
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    if (!validEmail(email) || busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (admin.onProfileUpdate) {
+        await admin.onProfileUpdate(email.trim(), description.trim());
+      } else {
+        await updateAdminProfile(email.trim(), description.trim());
+      }
+      setNotice(ko.profileSaved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ko.invalidProfile);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLogoutOthers() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await revokeOtherSessions();
+      setNotice(ko.logoutOthersDone);
+      await loadSessions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ko.authUnavailable);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <InfoCard title={ko.adminAccount}>
+      <div className="sharing-toolbar">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="storage-device">
+            <ShieldCheck size={18} aria-hidden="true" />
+            <strong>{admin.session.username ?? "admin"}</strong>
+          </span>
+          <Badge variant="info">{ko.adminAccountBadge}</Badge>
+          <Badge variant="success">{ko.authenticated}</Badge>
+          {admin.session.email && (
+            <span className="sharing-user-meta">{admin.session.email}</span>
+          )}
+        </div>
+        <div className="sharing-actions">
+          <Dialog
+            open={open}
+            onOpenChange={(next) => {
+              if (busy) return;
+              if (next) {
+                setEmail(admin.session.email ?? "");
+                setDescription(admin.session.description ?? "");
+                setError("");
+                setNotice("");
+                setTab("profile");
+                void loadSessions();
+              }
+              setOpen(next);
+            }}
+          >
+            <DialogTrigger render={<Button size="sm" variant="outline" />}>
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              {ko.adminManage}
+            </DialogTrigger>
+            <DialogPopup className="max-w-2xl" showCloseButton={false}>
+              <DialogHeader className="flex-row items-start justify-between gap-3">
+                <div>
+                  <DialogTitle>{ko.adminAccount}</DialogTitle>
+                  <DialogDescription>{ko.adminAccountScopeNote}</DialogDescription>
+                </div>
+                <DialogClose
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={busy}
+                      aria-label={ko.close}
+                    />
+                  }
+                >
+                  <X size={18} />
+                </DialogClose>
+              </DialogHeader>
+              <DialogPanel className="grid gap-4">
+                <Tabs
+                  value={tab}
+                  onValueChange={(next) => {
+                    setTab(next);
+                    if (next === "sessions") void loadSessions();
+                  }}
+                >
+                  <TabsList variant="underline">
+                    <TabsTab value="profile">{ko.adminProfileTab}</TabsTab>
+                    <TabsTab value="password">{ko.changePassword}</TabsTab>
+                    <TabsTab value="sessions">{ko.adminSessionsTab}</TabsTab>
+                  </TabsList>
+
+                  <TabsPanel value="profile">
+                    <div className="sharing-tabs-panel">
+                      <InfoRows
+                        rows={[
+                          {
+                            label: ko.loginId,
+                            value: admin.session.username ?? ko.unavailable,
+                          },
+                          {
+                            label: ko.accountType,
+                            value: ko.administrator,
+                          },
+                          { label: ko.accessScope, value: ko.webManagement },
+                          {
+                            label: ko.authenticationStatus,
+                            value: (
+                              <Badge variant="success">
+                                {ko.authenticated}
+                              </Badge>
+                            ),
+                          },
+                          {
+                            label: ko.firstLoginPasswordChange,
+                            value: (
+                              <Badge variant="success">{ko.completed}</Badge>
+                            ),
+                          },
+                          {
+                            label: ko.failedLoginProtection,
+                            value: ko.loginProtectionPolicy,
+                          },
+                          {
+                            label: ko.sessionPolicy,
+                            value: ko.sessionPolicyValue,
+                          },
+                        ]}
+                      />
+                      <form className="sharing-tabs-panel" onSubmit={saveProfile}>
+                        <Field
+                          label={ko.email}
+                          value={email}
+                          onChange={setEmail}
+                          inputType="email"
+                          maxLength={254}
+                          placeholder={ko.emailPlaceholder}
+                        />
+                        <Field
+                          label={ko.description}
+                          value={description}
+                          onChange={setDescription}
+                          maxLength={200}
+                          placeholder={ko.descriptionPlaceholder}
+                        />
+                        <DialogFooter className="justify-end">
+                          <Button
+                            type="submit"
+                            disabled={!validEmail(email) || busy}
+                            loading={busy}
+                          >
+                            {ko.save}
+                          </Button>
+                        </DialogFooter>
+                      </form>
+                    </div>
+                  </TabsPanel>
+
+                  <TabsPanel value="password">
+                    <div className="sharing-tabs-panel">
+                      <div className="sharing-user-meta flex items-center gap-1.5">
+                        <KeyRound size={14} aria-hidden="true" />
+                        <span>{ko.passwordRequirements}</span>
+                      </div>
+                      <PasswordForm
+                        onPasswordChange={admin.onPasswordChange}
+                      />
+                    </div>
+                  </TabsPanel>
+
+                  <TabsPanel value="sessions">
+                    <div className="sharing-tabs-panel">
+                      <div className="sharing-toolbar">
+                        <span>
+                          {sessions.length}
+                          {ko.itemCount}
+                        </span>
+                        <div className="sharing-actions">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={handleLogoutOthers}
+                          >
+                            {ko.logoutOtherDevices}
+                          </Button>
+                          <LogoutButton size="sm" onLogout={admin.onLogout} />
+                        </div>
+                      </div>
+                      {sessionsLoading ? (
+                        <p className="empty-copy">{ko.sessionsLoading}</p>
+                      ) : sessions.length === 0 ? (
+                        <p className="empty-copy">{ko.noOtherSessions}</p>
+                      ) : (
+                        <div className="sharing-session-list">
+                          {sessions.map((item) => (
+                            <div className="sharing-fieldset" key={item.id}>
+                              <div className="sharing-permission">
+                                <span>
+                                  <strong>{item.remoteIp || "unknown"}</strong>
+                                  <small>{item.userAgent || "—"}</small>
+                                </span>
+                                {item.current && (
+                                  <Badge variant="success">
+                                    {ko.currentSession}
+                                  </Badge>
+                                )}
+                              </div>
+                              <small>
+                                {ko.sessionStarted}:{" "}
+                                {new Date(item.createdAt).toLocaleString(
+                                  "ko-KR",
+                                )}{" "}
+                                · {ko.sessionExpires}:{" "}
+                                {new Date(item.expiresAt).toLocaleString(
+                                  "ko-KR",
+                                )}
+                              </small>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </TabsPanel>
+                </Tabs>
+                {error && (
+                  <p className="volume-error" role="alert">
+                    {error}
+                  </p>
+                )}
+                {notice && <p className="empty-copy">{notice}</p>}
+              </DialogPanel>
+            </DialogPopup>
+          </Dialog>
+        </div>
+      </div>
+      <p className="empty-copy">
+        {admin.session.description || ko.adminAccountScopeNote}
+      </p>
+    </InfoCard>
+  );
+}
+
+export function UsersPage({
   data,
   apply,
   disabled,
+  defaultTab = "users",
 }: {
   data: Snapshot;
   apply: Apply;
   disabled: boolean;
+  defaultTab?: "users" | "groups";
 }) {
   return (
-    <Tabs defaultValue="users" className="system-tabs">
+    <Tabs defaultValue={defaultTab} className="system-tabs">
       <TabsList variant="underline" aria-label={ko.users}>
         <TabsTab value="users">{ko.userAccounts}</TabsTab>
         <TabsTab value="groups">{ko.groups}</TabsTab>
@@ -648,36 +1946,49 @@ function UsersPage({
             />
           </div>
           <GridTable
-            columns={[ko.name, ko.groups, ko.status, ko.shareManagement]}
+            columns={[
+              ko.name,
+              ko.groups,
+              ko.quotaAndSpeed,
+              ko.status,
+              ko.shareManagement,
+            ]}
             empty={ko.shareNoUsers}
             rows={data.users.map((user) => ({
               key: user.name,
               cells: [
-                <span className="storage-device">
-                  <Users size={18} />
-                  <strong>{user.name}</strong>
-                </span>,
+                <div className="grid gap-0.5">
+                  <span className="storage-device">
+                    <Users size={18} />
+                    <strong>{user.name}</strong>
+                  </span>
+                  {(user.email || user.description) && (
+                    <span className="sharing-user-meta">
+                      {[user.email, user.description]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+                </div>,
                 user.groups.join(", ") || "—",
-                <Badge variant={user.enabled ? "success" : "outline"}>
-                  {user.enabled ? ko.active : ko.inactive}
-                </Badge>,
+                <span className="sharing-user-meta">
+                  {formatQuotaMB(user.quotaMb)} ·{" "}
+                  {formatSpeedKBps(user.speedLimitKbps)}
+                </span>,
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={user.enabled ? "success" : "outline"}>
+                    {user.enabled ? ko.active : ko.inactive}
+                  </Badge>
+                  {user.disallowPasswordChange && (
+                    <Badge variant="outline">
+                      {ko.disallowPasswordChangeShort}
+                    </Badge>
+                  )}
+                </div>,
                 <div className="sharing-actions">
-                  <AccountDialog
+                  <UserManageDialog
                     user={user}
-                    groups={data.groups}
-                    apply={apply}
-                    disabled={disabled}
-                  />
-                  <PasswordDialog
-                    user={user}
-                    apply={apply}
-                    disabled={disabled}
-                  />
-                  <ConfirmDialog
-                    name={user.name}
-                    title={ko.shareDeleteUser}
-                    description={ko.shareDeleteUserHint}
-                    action={{ action: "user-delete", name: user.name }}
+                    data={data}
                     apply={apply}
                     disabled={disabled}
                   />
@@ -694,27 +2005,47 @@ function UsersPage({
               {data.groups.length}
               {ko.itemCount}
             </span>
-            <GroupDialog apply={apply} disabled={disabled} />
+            <GroupDialog
+              users={data.users}
+              apply={apply}
+              disabled={disabled}
+            />
           </div>
           <GridTable
-            columns={[ko.name, ko.shareMembers, ko.shareManagement]}
+            columns={[
+              ko.name,
+              ko.description,
+              ko.shareMembers,
+              ko.quotaAndSpeed,
+              ko.shareManagement,
+            ]}
             empty={ko.shareNoGroups}
             rows={data.groups.map((group) => ({
               key: group.name,
               cells: [
-                <strong>{group.name}</strong>,
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <strong>{group.name}</strong>
+                  {group.system && (
+                    <Badge variant="info">{ko.systemBuiltinGroup}</Badge>
+                  )}
+                </div>,
+                group.description || "—",
                 data.users
                   .filter((user) => user.groups.includes(group.name))
                   .map((user) => user.name)
                   .join(", ") || "—",
-                <ConfirmDialog
-                  name={group.name}
-                  title={ko.shareDeleteGroup}
-                  description={ko.shareDeleteGroupHint}
-                  action={{ action: "group-delete", name: group.name }}
-                  apply={apply}
-                  disabled={disabled}
-                />,
+                <span className="sharing-user-meta">
+                  {formatQuotaMB(group.quotaMb)} ·{" "}
+                  {formatSpeedKBps(group.speedLimitKbps)}
+                </span>,
+                <div className="sharing-actions">
+                  <GroupManageDialog
+                    group={group}
+                    data={data}
+                    apply={apply}
+                    disabled={disabled}
+                  />
+                </div>,
               ],
             }))}
           />
@@ -1016,166 +2347,38 @@ function SharesPage({
     </InfoCard>
   );
 }
-function ServicesPage({
-  data,
-  apply,
-  disabled,
-}: {
-  data: Snapshot;
-  apply: Apply;
-  disabled: boolean;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function setService(enabled: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      await apply({ action: "service", enabled });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : ko.shareOperationFailed);
-    } finally {
-      setBusy(false);
-    }
+type SftpStatus = {
+  enabled: boolean;
+  active: boolean;
+  port: number;
+  fingerprint?: string;
+};
+
+const FILE_EXTENSIONS_KEY = "satronix.fileExtensions";
+
+function loadInstalledExtensions(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(FILE_EXTENSIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
   }
-  const host =
-    typeof window === "undefined" ? "satronix.local" : window.location.hostname;
-  return (
-    <>
-      <InfoCard title={ko.smb}>
-        <div className="sharing-service-heading">
-          <div className="volume-job-icon">
-            <Server size={20} />
-          </div>
-          <div>
-            <strong>SMB 3</strong>
-            <small>{ko.shareServiceHint}</small>
-          </div>
-          <Badge variant={data.active ? "success" : "outline"}>
-            {data.active ? ko.active : ko.inactive}
-          </Badge>
-        </div>
-        <InfoRows
-          rows={[
-            { label: ko.status, value: data.enabled ? ko.active : ko.inactive },
-            { label: ko.sharePort, value: "TCP 445" },
-            { label: ko.shareEncryption, value: ko.shareRequired },
-            {
-              label: ko.sharePublished,
-              value: `${data.shares.filter((s) => !s.archived).length}${ko.itemCount}`,
-            },
-          ]}
-        />
-        <div className="action-row">
-          <Button
-            onClick={() => setService(!data.active)}
-            loading={busy}
-            disabled={disabled || busy}
-          >
-            {data.active
-              ? ko.shareStopService
-              : data.enabled
-                ? ko.shareRestartService
-                : ko.shareStartService}
-          </Button>
-          {data.enabled && !data.active && (
-            <Button
-              variant="outline"
-              onClick={() => setService(false)}
-              disabled={disabled || busy}
-            >
-              {ko.shareStopService}
-            </Button>
-          )}
-          {error && (
-            <p className="volume-error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-      </InfoCard>
-      <InfoCard title={ko.shareConnect}>
-        <InfoRows
-          rows={[
-            {
-              label: "macOS",
-              value: `smb://${host}/${ko.shareNamePlaceholder}`,
-            },
-            {
-              label: "Windows",
-              value: `\\\\${host}\\${ko.shareNamePlaceholder}`,
-            },
-          ]}
-        />
-        <p className="empty-copy">{ko.shareConnectHint}</p>
-      </InfoCard>
-    </>
-  );
-}
-export function SharingPage({
-  page,
-}: {
-  page: "users" | "shares" | "file-services";
-}) {
-  const { data, loading, error, refresh, apply } = useSharing(
-    page === "shares",
-  );
-  const disabled = loading || !!error || !!data?.configurationChanged;
-  return (
-    <>
-      <div className="storage-toolbar">
-        <Button variant="outline" loading={loading} onClick={refresh}>
-          <RefreshCw size={16} />
-          {ko.refreshStorage}
-        </Button>
-      </div>
-      {error && (
-        <Alert variant="error">
-          <AlertTitle>{error}</AlertTitle>
-        </Alert>
-      )}
-      {data?.configurationChanged && (
-        <Alert variant="warning">
-          <AlertTitle>{ko.shareConfigChanged}</AlertTitle>
-          <AlertDescription>{data.configurationIssue}</AlertDescription>
-        </Alert>
-      )}
-      {!data ? (
-        <InfoCard
-          title={
-            page === "users"
-              ? ko.userAccounts
-              : page === "shares"
-                ? ko.shares
-                : ko.smb
-          }
-        >
-          <p className="empty-copy">
-            {loading ? ko.shareLoading : ko.shareUnavailable}
-          </p>
-        </InfoCard>
-      ) : page === "users" ? (
-        <UsersPage data={data} apply={apply} disabled={disabled} />
-      ) : page === "shares" ? (
-        <SharesPage data={data} apply={apply} disabled={disabled} />
-      ) : (
-        <>
-          <ServicesPage data={data} apply={apply} disabled={disabled} />
-          <SFTPSettings />
-          <FileManagerSettings />
-        </>
-      )}
-    </>
-  );
 }
 
-function SFTPSettings() {
-  const [data, setData] = useState<{
-    enabled: boolean;
-    active: boolean;
-    port: number;
-    fingerprint?: string;
-  } | null>(null);
+function saveInstalledExtensions(items: string[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(FILE_EXTENSIONS_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+function useSftpSettings() {
+  const [data, setData] = useState<SftpStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
@@ -1194,7 +2397,7 @@ function SFTPSettings() {
   useEffect(() => {
     void load();
   }, [load]);
-  async function change(enabled: boolean) {
+  async function change(enabled?: boolean, port?: number): Promise<boolean> {
     setBusy(true);
     setError("");
     try {
@@ -1204,66 +2407,855 @@ function SFTPSettings() {
           "Content-Type": "application/json",
           "X-Satronix-Request": "1",
         },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({ enabled, port }),
         signal: AbortSignal.timeout(12000),
       });
-      if (!response.ok) throw new Error();
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { code?: string };
+        if (body.code === "sftp_invalid_port") {
+          setError(ko.sftpPortInvalid);
+        } else if (body.code === "sftp_port_unavailable") {
+          setError(ko.sftpPortBusy);
+        } else {
+          setError("SFTP 설정을 적용할 수 없습니다.");
+        }
+        return false;
+      }
       setData(await response.json());
+      return true;
     } catch {
       setError("SFTP 설정을 적용할 수 없습니다.");
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  return { data, busy, error, load, change };
+}
+
+function ServicePermissionsTab({
+  serviceKey,
+  data,
+  apply,
+  disabled,
+}: {
+  serviceKey: ServiceKey;
+  data: Snapshot | null;
+  apply: Apply;
+  disabled: boolean;
+}) {
+  const [busyKey, setBusyKey] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function updateGroupAccess(group: Group, nextValue: ServiceAccess) {
+    setBusyKey(`group:${group.name}`);
+    setError("");
+    setNotice("");
+    try {
+      const members = (data?.users ?? [])
+        .filter((u) => u.groups.includes(group.name))
+        .map((u) => u.name);
+      await apply({
+        action: "group-update",
+        name: group.name,
+        description: group.description ?? "",
+        members,
+        quotaMb: group.quotaMb ?? 0,
+        speedLimitKbps: group.speedLimitKbps ?? 0,
+        services: { ...(group.services ?? {}), [serviceKey]: nextValue },
+      });
+      setNotice(ko.profileSaved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ko.shareOperationFailed);
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  async function updateUserAccess(user: User, nextValue: ServiceAccess) {
+    setBusyKey(`user:${user.name}`);
+    setError("");
+    setNotice("");
+    try {
+      await apply({
+        action: "user-update",
+        name: user.name,
+        email: user.email ?? "",
+        description: user.description ?? "",
+        groups: user.groups,
+        enabled: user.enabled,
+        disallowPasswordChange: Boolean(user.disallowPasswordChange),
+        quotaMb: user.quotaMb ?? 0,
+        speedLimitKbps: user.speedLimitKbps ?? 0,
+        services: { ...(user.services ?? {}), [serviceKey]: nextValue },
+      });
+      setNotice(ko.profileSaved);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ko.shareOperationFailed);
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  if (!data) {
+    return <p className="empty-copy">{ko.shareUnavailable}</p>;
+  }
+
+  const groups = data.groups ?? [];
+  const users = data.users ?? [];
+
   return (
-    <InfoCard title="SFTP">
-      <div className="file-setting">
-        <div className="volume-job-icon">
-          <Server size={20} />
-        </div>
-        <div className="file-setting-copy">
-          <strong>SFTP</strong>
-          <p>파일 공유 전용 계정과 사용자·그룹 권한을 사용합니다.</p>
-        </div>
-        <Switch
-          aria-label="SFTP 활성화"
-          checked={data?.enabled ?? false}
-          disabled={!data || busy}
-          onCheckedChange={change}
-        />
-      </div>
-      {data && (
-        <InfoRows
-          rows={[
-            {
-              label: ko.status,
-              value: (
-                <Badge variant={data.active ? "success" : "outline"}>
-                  {data.active ? ko.active : ko.inactive}
-                </Badge>
-              ),
-            },
-            { label: "포트", value: `TCP ${data.port}` },
-            {
-              label: "접속 주소",
-              value: `sftp://${typeof window === "undefined" ? "satronix.local" : window.location.hostname}:${data.port}`,
-            },
-            { label: "호스트 키 지문", value: data.fingerprint ?? "—" },
-          ]}
-        />
+    <div className="sharing-tabs-panel">
+      <fieldset className="sharing-fieldset">
+        <legend>{ko.groups}</legend>
+        {groups.length === 0 ? (
+          <small>{ko.shareNoGroups}</small>
+        ) : (
+          groups.map((group) => (
+            <div className="sharing-permission" key={group.name}>
+              <span>
+                <strong>{group.name}</strong>
+                {group.description && <small>{group.description}</small>}
+              </span>
+              <ChoiceSelect
+                label={group.name}
+                value={group.services?.[serviceKey] === "deny" ? "deny" : "allow"}
+                disabled={disabled || busyKey !== ""}
+                onChange={(val) =>
+                  void updateGroupAccess(group, val === "deny" ? "deny" : "allow")
+                }
+                items={[
+                  { value: "allow", label: ko.allow },
+                  { value: "deny", label: ko.deny },
+                ]}
+              />
+            </div>
+          ))
+        )}
+      </fieldset>
+      <fieldset className="sharing-fieldset">
+        <legend>{ko.userAccounts}</legend>
+        {users.length === 0 ? (
+          <small>{ko.shareNoUsers}</small>
+        ) : (
+          users.map((user) => {
+            const effective = effectiveServiceAccess(user, groups, serviceKey);
+            return (
+              <div className="sharing-permission" key={user.name}>
+                <span>
+                  <strong>{user.name}</strong>
+                  <small>
+                    {ko.effectivePermission}: {effective === "deny" ? ko.deny : ko.allow}
+                  </small>
+                </span>
+                <ChoiceSelect
+                  label={user.name}
+                  value={user.services?.[serviceKey] ?? ""}
+                  disabled={disabled || busyKey !== ""}
+                  onChange={(val) => void updateUserAccess(user, val as ServiceAccess)}
+                  items={[
+                    { value: "", label: ko.inheritGroup },
+                    { value: "allow", label: ko.allow },
+                    { value: "deny", label: ko.deny },
+                  ]}
+                />
+              </div>
+            );
+          })
+        )}
+      </fieldset>
+      {error && (
+        <p className="volume-error" role="alert">
+          {error}
+        </p>
       )}
-      <p className="empty-copy">
-        기존 파일 공유 계정은 비밀번호를 한 번 다시 설정하면 웹 파일 관리자와
-        SFTP 로그인을 사용할 수 있습니다.
-      </p>
+      {notice && <p className="empty-copy">{notice}</p>}
+      <div className="flex justify-end">
+        <a className="tls-link-btn" href="#/files/users">
+          {ko.fileServiceManageUsersLink}
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function FileExtensionsDialog({
+  sftpAdded,
+  sftpBusy,
+  sftpData,
+  onInstallSftp,
+  onRemoveSftp,
+}: {
+  sftpAdded: boolean;
+  sftpBusy: boolean;
+  sftpData: SftpStatus | null;
+  onInstallSftp: () => Promise<void>;
+  onRemoveSftp: () => Promise<void>;
+}) {
+  return (
+    <Dialog>
+      <DialogTrigger render={<Button variant="outline" />}>
+        <Blocks size={15} aria-hidden="true" />
+        {ko.fileServicesExtensions}
+      </DialogTrigger>
+      <DialogPopup className="max-w-xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle>{ko.fileServicesExtensions}</DialogTitle>
+            <DialogDescription>{ko.fileServicesExtensionsDesc}</DialogDescription>
+          </div>
+          <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+            <X size={18} />
+          </DialogClose>
+        </DialogHeader>
+        <DialogPanel>
+          <ul className="file-extension-list">
+            <li className="file-extension-item">
+              <span className="file-service-icon">
+                <Lock size={19} strokeWidth={1.7} aria-hidden="true" />
+              </span>
+              <div className="file-extension-copy">
+                <div className="file-extension-title">
+                  <strong>SFTP</strong>
+                  <Badge variant="outline">TCP {sftpData?.port ?? 2222}</Badge>
+                  {sftpAdded && <Badge variant="success">{ko.installed}</Badge>}
+                </div>
+                <p>{ko.fileServicesSftpDesc}</p>
+              </div>
+              {sftpAdded ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={sftpBusy}
+                  disabled={sftpBusy}
+                  onClick={() => void onRemoveSftp()}
+                >
+                  {ko.fileServicesRemoveModule}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  loading={sftpBusy}
+                  disabled={sftpBusy}
+                  onClick={() => void onInstallSftp()}
+                >
+                  {ko.fileServicesInstallModule}
+                </Button>
+              )}
+            </li>
+            <li className="file-extension-item">
+              <span className="file-service-icon">
+                <Globe size={19} strokeWidth={1.7} aria-hidden="true" />
+              </span>
+              <div className="file-extension-copy">
+                <div className="file-extension-title">
+                  <strong>{ko.fileServicesWebDavTitle}</strong>
+                  <Badge variant="outline">TCP 443 / 8080</Badge>
+                  <Badge variant="outline">{ko.fileServicesModulePreparing}</Badge>
+                </div>
+                <p>{ko.fileServicesWebDavDesc}</p>
+              </div>
+              <Button size="sm" variant="outline" disabled>
+                {ko.fileServicesInstallModule}
+              </Button>
+            </li>
+          </ul>
+        </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>{ko.close}</DialogClose>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function SftpManageDialog({
+  sftp,
+  sftpUri,
+  data,
+  apply,
+  disabled,
+}: {
+  sftp: ReturnType<typeof useSftpSettings>;
+  sftpUri: string;
+  data: Snapshot | null;
+  apply: Apply;
+  disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [portInput, setPortInput] = useState(String(sftp.data?.port ?? 2222));
+  const [saved, setSaved] = useState(false);
+  const parsedPort = Number(portInput.trim());
+  const portValid =
+    Number.isInteger(parsedPort) &&
+    parsedPort >= 1 &&
+    parsedPort <= 65535 &&
+    ![22, 80, 443, 445, 5353, 8080].includes(parsedPort);
+
+  async function savePort(event: FormEvent) {
+    event.preventDefault();
+    if (!portValid || sftp.busy || !sftp.data) return;
+    setSaved(false);
+    const ok = await sftp.change(sftp.data.enabled, parsedPort);
+    if (ok) setSaved(true);
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) {
+          setPortInput(String(sftp.data?.port ?? 2222));
+          setSaved(false);
+        }
+        setOpen(next);
+      }}
+    >
+      <DialogTrigger
+        render={<Button size="sm" variant="outline" disabled={!sftp.data} />}
+      >
+        <SlidersHorizontal size={14} aria-hidden="true" />
+        {ko.shareManagement}
+      </DialogTrigger>
+      <DialogPopup className="max-w-2xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle>SFTP</DialogTitle>
+            <DialogDescription>{ko.fileServicesSftpDesc}</DialogDescription>
+          </div>
+          <DialogClose
+            render={
+              <Button variant="ghost" size="icon" aria-label={ko.close} />
+            }
+          >
+            <X size={18} />
+          </DialogClose>
+        </DialogHeader>
+        <DialogPanel className="grid gap-4">
+          <Tabs defaultValue="settings">
+            <TabsList variant="underline">
+              <TabsTab value="settings">{ko.fileServiceTabSettings}</TabsTab>
+              <TabsTab value="permissions">{ko.fileServiceTabPermissions}</TabsTab>
+            </TabsList>
+            <TabsPanel value="settings">
+              <div className="sharing-tabs-panel">
+                <form className="sharing-tabs-panel" onSubmit={savePort}>
+                  <Field
+                    label={ko.sftpPortLabel}
+                    value={portInput}
+                    onChange={setPortInput}
+                    inputType="number"
+                    maxLength={5}
+                    hint={ko.sftpPortHint}
+                  />
+                  {!portValid && portInput.trim() !== "" && (
+                    <p className="volume-error" role="alert">
+                      {ko.sftpPortInvalid}
+                    </p>
+                  )}
+                  {sftp.error && (
+                    <p className="volume-error" role="alert">
+                      {sftp.error}
+                    </p>
+                  )}
+                  {saved && <p className="empty-copy">{ko.sftpPortSaved}</p>}
+                  <DialogFooter className="justify-end">
+                    <Button
+                      type="submit"
+                      disabled={!portValid || sftp.busy || !sftp.data}
+                      loading={sftp.busy}
+                    >
+                      {ko.save}
+                    </Button>
+                  </DialogFooter>
+                </form>
+                {sftp.data && (
+                  <InfoRows
+                    rows={[
+                      { label: ko.sharePort, value: `TCP ${sftp.data.port}` },
+                      {
+                        label: "접속 주소",
+                        value: (
+                          <span className="inline-copy-value">
+                            <code>{sftpUri}</code>
+                            <CopyButton value={sftpUri} />
+                          </span>
+                        ),
+                      },
+                      {
+                        label: "호스트 키 지문",
+                        value: sftp.data.fingerprint ? (
+                          <span className="inline-copy-value">
+                            <code>{sftp.data.fingerprint}</code>
+                            <CopyButton value={sftp.data.fingerprint} />
+                          </span>
+                        ) : (
+                          "—"
+                        ),
+                      },
+                    ]}
+                  />
+                )}
+              </div>
+            </TabsPanel>
+            <TabsPanel value="permissions">
+              <ServicePermissionsTab
+                serviceKey="sftp"
+                data={data}
+                apply={apply}
+                disabled={disabled}
+              />
+            </TabsPanel>
+          </Tabs>
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function FileServicesSection({
+  data,
+  apply,
+  disabled,
+  loading,
+  onRefresh,
+}: {
+  data: Snapshot | null;
+  apply: Apply;
+  disabled: boolean;
+  loading: boolean;
+  onRefresh: () => Promise<void>;
+}) {
+  const fileSettings = useFileSettings();
+  const sftp = useSftpSettings();
+  const [extensions, setExtensions] = useState<string[]>(loadInstalledExtensions);
+  const [smbBusy, setSmbBusy] = useState(false);
+  const [smbError, setSmbError] = useState("");
+
+  const sftpAdded = extensions.includes("sftp") || Boolean(sftp.data?.enabled);
+
+  async function installSftp() {
+    const ok = await sftp.change(true);
+    if (!ok) return;
+    setExtensions((prev) => {
+      const next = prev.includes("sftp") ? prev : [...prev, "sftp"];
+      saveInstalledExtensions(next);
+      return next;
+    });
+  }
+
+  async function removeSftp() {
+    if (sftp.data?.enabled) {
+      const ok = await sftp.change(false);
+      if (!ok) return;
+    }
+    setExtensions((prev) => {
+      const next = prev.filter((item) => item !== "sftp");
+      saveInstalledExtensions(next);
+      return next;
+    });
+  }
+
+  async function setSmbService(enabled: boolean) {
+    setSmbBusy(true);
+    setSmbError("");
+    try {
+      await apply({ action: "service", enabled });
+    } catch (err) {
+      setSmbError(err instanceof Error ? err.message : ko.shareOperationFailed);
+    } finally {
+      setSmbBusy(false);
+    }
+  }
+
+  async function refreshAll() {
+    await Promise.all([onRefresh(), fileSettings.refresh(), sftp.load()]);
+  }
+
+  const host = typeof window === "undefined" ? "satronix.local" : window.location.hostname;
+  const macAddress = `smb://${host}/${ko.shareNamePlaceholder}`;
+  const winAddress = `\\\\${host}\\${ko.shareNamePlaceholder}`;
+  const sftpUri = sftp.data ? `sftp://${host}:${sftp.data.port}` : "";
+  const publishedShares = data ? data.shares.filter((s) => !s.archived).length : 0;
+
+  return (
+    <>
+      <div className="storage-toolbar file-services-toolbar">
+        <FileExtensionsDialog
+          sftpAdded={sftpAdded}
+          sftpBusy={sftp.busy}
+          sftpData={sftp.data}
+          onInstallSftp={installSftp}
+          onRemoveSftp={removeSftp}
+        />
+        <Button variant="outline" loading={loading} onClick={() => void refreshAll()}>
+          <RefreshCw size={15} />
+          {ko.refreshStorage}
+        </Button>
+      </div>
+
+      {(fileSettings.error || smbError || sftp.error) && (
+        <Alert variant="error">
+          <AlertTitle>{fileSettings.error || smbError || sftp.error}</AlertTitle>
+        </Alert>
+      )}
+
+      <Card className="info-card file-service-card">
+        <ul className="file-service-list">
+          <li className="file-service-row">
+            <div className="file-service-identity">
+              <span className="file-service-icon">
+                <FolderOpen size={20} strokeWidth={1.7} aria-hidden="true" />
+              </span>
+              <div className="file-service-copy">
+                <strong>{ko.fileManagerService}</strong>
+                <p>{ko.fileManagerServiceHint}</p>
+              </div>
+            </div>
+            <div className="file-service-meta">
+              <Badge variant={fileSettings.data?.enabled ? "success" : "outline"}>
+                {fileSettings.data ? (fileSettings.data.enabled ? ko.active : ko.inactive) : ko.pendingData}
+              </Badge>
+              <span>HTTP / HTTPS · 웹 브라우저</span>
+            </div>
+            <div className="file-service-controls">
+              <Dialog>
+                <DialogTrigger render={<Button size="sm" variant="outline" />}>
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  {ko.shareManagement}
+                </DialogTrigger>
+                <DialogPopup className="max-w-2xl" showCloseButton={false}>
+                  <DialogHeader className="flex-row items-start justify-between gap-3">
+                    <div>
+                      <DialogTitle>{ko.fileManagerService}</DialogTitle>
+                      <DialogDescription>{ko.fileManagerServiceHint}</DialogDescription>
+                    </div>
+                    <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+                      <X size={18} />
+                    </DialogClose>
+                  </DialogHeader>
+                  <DialogPanel className="grid gap-4">
+                    <Tabs defaultValue="settings">
+                      <TabsList variant="underline">
+                        <TabsTab value="settings">{ko.fileServiceTabSettings}</TabsTab>
+                        <TabsTab value="permissions">{ko.fileServiceTabPermissions}</TabsTab>
+                      </TabsList>
+                      <TabsPanel value="settings">
+                        <div className="sharing-tabs-panel">
+                          <InfoRows
+                            rows={[
+                              { label: ko.status, value: <Badge variant={fileSettings.data?.enabled ? "success" : "outline"}>{fileSettings.data ? (fileSettings.data.enabled ? ko.active : ko.inactive) : ko.pendingData}</Badge> },
+                              { label: ko.sharePort, value: "HTTP / HTTPS · 웹 브라우저" },
+                              { label: ko.configure, value: ko.fileServiceWebPortHint },
+                            ]}
+                          />
+                          <div className="button-row justify-end">
+                            <a className="tls-link-btn" href="#/connectivity/security">{ko.security}</a>
+                            {fileSettings.data?.enabled && (
+                              <a className="tls-link-btn" href="#/files/manager">{ko.fileServiceOpenManager}</a>
+                            )}
+                          </div>
+                        </div>
+                      </TabsPanel>
+                      <TabsPanel value="permissions">
+                        <ServicePermissionsTab
+                          serviceKey="webFiles"
+                          data={data}
+                          apply={apply}
+                          disabled={disabled}
+                        />
+                      </TabsPanel>
+                    </Tabs>
+                  </DialogPanel>
+                </DialogPopup>
+              </Dialog>
+              <Switch
+                aria-label={ko.fileManagerService}
+                checked={fileSettings.data?.enabled ?? false}
+                disabled={!fileSettings.data || fileSettings.busy}
+                onCheckedChange={(enabled) => void fileSettings.change(enabled)}
+              />
+            </div>
+          </li>
+
+          <li className="file-service-row">
+            <div className="file-service-identity">
+              <span className="file-service-icon">
+                <Server size={20} strokeWidth={1.7} aria-hidden="true" />
+              </span>
+              <div className="file-service-copy">
+                <strong>{ko.smb} · SMB 3</strong>
+                <p>{ko.shareServiceHint}</p>
+              </div>
+            </div>
+            <div className="file-service-meta">
+              <Badge variant={data?.active ? "success" : "outline"}>
+                {data ? (data.active ? ko.active : ko.inactive) : ko.pendingData}
+              </Badge>
+              <span>TCP 445 · {ko.shareRequired} · {publishedShares}{ko.itemCount}</span>
+            </div>
+            <div className="file-service-controls">
+              <Dialog>
+                <DialogTrigger render={<Button size="sm" variant="outline" disabled={!data} />}>
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  {ko.shareManagement}
+                </DialogTrigger>
+                <DialogPopup className="max-w-2xl" showCloseButton={false}>
+                  <DialogHeader className="flex-row items-start justify-between gap-3">
+                    <div>
+                      <DialogTitle>{ko.smb} · SMB 3</DialogTitle>
+                      <DialogDescription>{ko.shareConnectHint}</DialogDescription>
+                    </div>
+                    <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+                      <X size={18} />
+                    </DialogClose>
+                  </DialogHeader>
+                  <DialogPanel className="grid gap-4">
+                    <Tabs defaultValue="settings">
+                      <TabsList variant="underline">
+                        <TabsTab value="settings">{ko.fileServiceTabSettings}</TabsTab>
+                        <TabsTab value="permissions">{ko.fileServiceTabPermissions}</TabsTab>
+                      </TabsList>
+                      <TabsPanel value="settings">
+                        <div className="sharing-tabs-panel">
+                          <InfoRows
+                            rows={[
+                              { label: ko.sharePort, value: `TCP 445 (${ko.fileServiceFixedPortHint})` },
+                              { label: ko.sharePublished, value: `${publishedShares}${ko.itemCount}` },
+                              {
+                                label: "macOS",
+                                value: (
+                                  <span className="inline-copy-value">
+                                    <code>{macAddress}</code>
+                                    <CopyButton value={macAddress} />
+                                  </span>
+                                ),
+                              },
+                              {
+                                label: "Windows",
+                                value: (
+                                  <span className="inline-copy-value">
+                                    <code>{winAddress}</code>
+                                    <CopyButton value={winAddress} />
+                                  </span>
+                                ),
+                              },
+                            ]}
+                          />
+                          <div className="button-row justify-end">
+                            {data?.enabled && !data?.active && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void setSmbService(true)}
+                                loading={smbBusy}
+                                disabled={disabled || smbBusy}
+                              >
+                                {ko.shareRestartService}
+                              </Button>
+                            )}
+                            <a className="tls-link-btn" href="#/files/shares">{ko.shares}</a>
+                          </div>
+                        </div>
+                      </TabsPanel>
+                      <TabsPanel value="permissions">
+                        <ServicePermissionsTab
+                          serviceKey="smb"
+                          data={data}
+                          apply={apply}
+                          disabled={disabled}
+                        />
+                      </TabsPanel>
+                    </Tabs>
+                  </DialogPanel>
+                </DialogPopup>
+              </Dialog>
+              <Switch
+                aria-label={`${ko.smb} · SMB 3 활성화`}
+                checked={data?.active ?? false}
+                disabled={!data || disabled || smbBusy}
+                onCheckedChange={(checked) => void setSmbService(checked)}
+              />
+            </div>
+          </li>
+
+          <li className="file-service-row">
+            <div className="file-service-identity">
+              <span className="file-service-icon">
+                <Server size={20} strokeWidth={1.7} aria-hidden="true" />
+              </span>
+              <div className="file-service-copy">
+                <strong>FTP (기본)</strong>
+                <p>{ko.fileServicesFtpDefaultDesc}</p>
+              </div>
+            </div>
+            <div className="file-service-meta">
+              <Badge variant="outline">{ko.fileServicesFtpPendingBadge}</Badge>
+              <span>TCP 21 · FTP</span>
+            </div>
+            <div className="file-service-controls">
+              <Dialog>
+                <DialogTrigger render={<Button size="sm" variant="outline" />}>
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  {ko.shareManagement}
+                </DialogTrigger>
+                <DialogPopup className="max-w-2xl" showCloseButton={false}>
+                  <DialogHeader className="flex-row items-start justify-between gap-3">
+                    <div>
+                      <DialogTitle>FTP (기본)</DialogTitle>
+                      <DialogDescription>{ko.fileServicesFtpDefaultDesc}</DialogDescription>
+                    </div>
+                    <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+                      <X size={18} />
+                    </DialogClose>
+                  </DialogHeader>
+                  <DialogPanel className="grid gap-4">
+                    <Tabs defaultValue="settings">
+                      <TabsList variant="underline">
+                        <TabsTab value="settings">{ko.fileServiceTabSettings}</TabsTab>
+                        <TabsTab value="permissions">{ko.fileServiceTabPermissions}</TabsTab>
+                      </TabsList>
+                      <TabsPanel value="settings">
+                        <div className="sharing-tabs-panel">
+                          <InfoRows
+                            rows={[
+                              { label: ko.sharePort, value: "TCP 21" },
+                              { label: ko.status, value: <Badge variant="outline">{ko.fileServicesFtpPendingBadge}</Badge> },
+                            ]}
+                          />
+                        </div>
+                      </TabsPanel>
+                      <TabsPanel value="permissions">
+                        <ServicePermissionsTab
+                          serviceKey="ftp"
+                          data={data}
+                          apply={apply}
+                          disabled={disabled}
+                        />
+                      </TabsPanel>
+                    </Tabs>
+                  </DialogPanel>
+                </DialogPopup>
+              </Dialog>
+              <Switch
+                aria-label="FTP (기본) 활성화"
+                checked={false}
+                disabled
+              />
+            </div>
+          </li>
+
+          {sftpAdded && (
+            <li className="file-service-row">
+              <div className="file-service-identity">
+                <span className="file-service-icon">
+                  <Lock size={20} strokeWidth={1.7} aria-hidden="true" />
+                </span>
+                <div className="file-service-copy">
+                  <strong>SFTP</strong>
+                  <p>{ko.fileServicesSftpDesc}</p>
+                </div>
+              </div>
+              <div className="file-service-meta">
+                <Badge variant={sftp.data?.active ? "success" : "outline"}>
+                  {sftp.data ? (sftp.data.active ? ko.active : ko.inactive) : ko.pendingData}
+                </Badge>
+                <span>TCP {sftp.data?.port ?? 2222} · SFTP</span>
+              </div>
+              <div className="file-service-controls">
+                <SftpManageDialog
+                  sftp={sftp}
+                  sftpUri={sftpUri}
+                  data={data}
+                  apply={apply}
+                  disabled={disabled}
+                />
+                <Switch
+                  aria-label="SFTP 활성화"
+                  checked={sftp.data?.enabled ?? false}
+                  disabled={!sftp.data || sftp.busy}
+                  onCheckedChange={(enabled) => void sftp.change(enabled)}
+                />
+              </div>
+            </li>
+          )}
+        </ul>
+      </Card>
+    </>
+  );
+}
+
+export function SharingPage({
+  page,
+  admin,
+}: {
+  page: "users" | "shares" | "file-services";
+  admin?: AdminActions;
+}) {
+  const { data, loading, error, refresh, apply } = useSharing(
+    page === "shares",
+  );
+  const disabled = loading || !!error || !!data?.configurationChanged;
+
+  if (page === "file-services") {
+    return (
+      <>
+        {error && (
+          <Alert variant="error">
+            <AlertTitle>{error}</AlertTitle>
+          </Alert>
+        )}
+        {data?.configurationChanged && (
+          <Alert variant="warning">
+            <AlertTitle>{ko.shareConfigChanged}</AlertTitle>
+            <AlertDescription>{data.configurationIssue}</AlertDescription>
+          </Alert>
+        )}
+        <FileServicesSection
+          data={data}
+          apply={apply}
+          disabled={disabled}
+          loading={loading}
+          onRefresh={refresh}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="storage-toolbar">
+        <Button variant="outline" loading={loading} onClick={refresh}>
+          <RefreshCw size={15} />
+          {ko.refreshStorage}
+        </Button>
+      </div>
+      {page === "users" && admin && <AdminAccountSection admin={admin} />}
       {error && (
         <Alert variant="error">
           <AlertTitle>{error}</AlertTitle>
-          <Button variant="outline" onClick={load}>
-            {ko.retry}
-          </Button>
         </Alert>
       )}
-    </InfoCard>
+      {data?.configurationChanged && (
+        <Alert variant="warning">
+          <AlertTitle>{ko.shareConfigChanged}</AlertTitle>
+          <AlertDescription>{data.configurationIssue}</AlertDescription>
+        </Alert>
+      )}
+      {!data ? (
+        loading ? (
+          <PageSkeleton cards={2} kpis={3} />
+        ) : (
+          <InfoCard title={page === "users" ? ko.userAccounts : ko.shares}>
+            <p className="empty-copy">{ko.shareUnavailable}</p>
+          </InfoCard>
+        )
+      ) : page === "users" ? (
+        <UsersPage data={data} apply={apply} disabled={disabled} />
+      ) : (
+        <SharesPage data={data} apply={apply} disabled={disabled} />
+      )}
+    </>
   );
 }

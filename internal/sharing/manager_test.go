@@ -128,8 +128,11 @@ func TestSharingLifecycleAndPersistence(t *testing.T) {
 	}
 	defer manager.Close()
 	persisted := manager.Snapshot(ctx)
-	if persisted.Enabled || len(persisted.Users) != 2 || len(persisted.Groups) != 0 || len(persisted.Shares) != 1 {
+	if persisted.Enabled || len(persisted.Users) != 2 || len(persisted.Groups) != 3 || len(persisted.Shares) != 1 {
 		t.Fatalf("unexpected persisted state: %+v", persisted)
+	}
+	if _, err := manager.Perform(ctx, Action{Action: "group-delete", Name: "administrators", Confirmation: "administrators"}); storage.ErrorCode(err) != "group_protected" {
+		t.Fatalf("expected group_protected deleting administrators, got %v", err)
 	}
 }
 func TestSharingFailedApplyAndPendingRecovery(t *testing.T) {
@@ -225,4 +228,56 @@ func TestFileCredentialsAndRights(t *testing.T) {
 	if m.CheckAccess(reader, shareID, false) {
 		t.Fatal("disabled account remains valid")
 	}
+
+	// Verify extended DSM-style metadata, group permissions, quotas, speed limits, and session revocation.
+	apply(Action{
+		Action:                 "user-update",
+		Name:                   "reader",
+		Email:                  "reader@satronix.local",
+		Description:            "Read-only collaborator",
+		Groups:                 []string{"users"},
+		Enabled:                true,
+		DisallowPasswordChange: true,
+		QuotaMB:                2048,
+		SpeedLimitKBps:         4096,
+		Services:               ServicePermissions{WebFiles: AccessAllow, SMB: AccessDeny, SFTP: AccessAllow},
+		SharePermissions:       []ShareGrantInput{{ShareID: shareID, Access: "write"}},
+	})
+	if quota, speed := m.LimitsFor("reader"); quota != 2048 || speed != 4096 {
+		t.Fatalf("unexpected LimitsFor(reader): quota=%d speed=%d", quota, speed)
+	}
+	if strings.Contains(Render(backend.state), "reader") {
+		t.Fatal("SMB-denied user should not appear in SMB shares.conf")
+	}
+	snap := m.Snapshot(ctx)
+	if len(snap.Users) == 0 || snap.Users[0].Email != "reader@satronix.local" || !snap.Users[0].DisallowPasswordChange {
+		t.Fatalf("expected persisted metadata in Snapshot: %+v", snap.Users)
+	}
+	reader, err = m.Authenticate("reader", password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.CheckAccess(reader, shareID, true) {
+		t.Fatal("expected updated write grant for reader")
+	}
+	if m.CheckAccessService(reader, shareID, false, "smb") || !m.CheckAccessService(reader, shareID, false, "sftp") {
+		t.Fatal("expected service-specific CheckAccessService enforcement")
+	}
+	if len(m.SharesForService(ctx, reader, "smb")) != 0 || len(m.SharesForService(ctx, reader, "sftp")) != 1 {
+		t.Fatal("expected service-specific SharesForService filtering")
+	}
+	apply(Action{Action: "user-revoke-sessions", Name: "reader"})
+	if m.CheckAccess(reader, shareID, false) {
+		t.Fatal("expected user-revoke-sessions to invalidate previous revision")
+	}
+	apply(Action{
+		Action:           "group-update",
+		Name:             "users",
+		Description:      "Standard NAS users",
+		Members:          []string{"reader"},
+		QuotaMB:          5120,
+		SpeedLimitKBps:   10240,
+		Services:         ServicePermissions{WebFiles: AccessAllow, SMB: AccessAllow, SFTP: AccessAllow},
+		SharePermissions: []ShareGrantInput{{ShareID: shareID, Access: "read"}},
+	})
 }

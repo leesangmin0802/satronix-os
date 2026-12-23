@@ -30,6 +30,11 @@ type raidBackend interface {
 	Repair(context.Context, storage.Job, storage.RaidRepairRequest, func(float64) error) error
 }
 
+type diskActionBackend interface {
+	WipeDisk(context.Context, storage.WipeDiskRequest) error
+	ScrubVolume(context.Context, string, bool) (storage.VolumeScrubResult, error)
+}
+
 type Manager struct {
 	mu      sync.Mutex
 	jobs    map[string]storage.Job
@@ -393,3 +398,31 @@ func (m *Manager) worker(ctx context.Context) {
 }
 
 func (m *Manager) Wait() { <-m.done }
+
+func (m *Manager) WipeDisk(ctx context.Context, req storage.WipeDiskRequest) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	backend, ok := m.backend.(diskActionBackend)
+	if !ok {
+		return storage.Failed("storage_unavailable")
+	}
+	m.mu.Lock()
+	if _, busy := m.active(); busy {
+		m.mu.Unlock()
+		return storage.Failed("storage_busy")
+	}
+	m.mu.Unlock()
+	return backend.WipeDisk(ctx, req)
+}
+
+func (m *Manager) ScrubVolume(ctx context.Context, mountPoint string, start bool) (storage.VolumeScrubResult, error) {
+	if !storage.ValidManagedVolumeMount(mountPoint) {
+		return storage.VolumeScrubResult{}, storage.Failed("invalid_request")
+	}
+	backend, ok := m.backend.(diskActionBackend)
+	if !ok {
+		return storage.VolumeScrubResult{}, storage.Failed("storage_unavailable")
+	}
+	return backend.ScrubVolume(ctx, mountPoint, start)
+}

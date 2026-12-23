@@ -14,7 +14,7 @@ func Reply(w http.ResponseWriter, status int, value any, err error) {
 		switch code {
 		case "invalid_request", "invalid_https_port", "https_port_reserved", "invalid_domain", "invalid_email", "invalid_ip_address", "tls_certificate_invalid", "tls_certificate_expired":
 			status = http.StatusBadRequest
-		case "tls_pending_confirmation", "tls_not_pending", "tls_applying", "tls_busy", "tls_config_changed", "tls_certificate_required":
+		case "tls_pending_confirmation", "tls_not_pending", "tls_applying", "tls_busy", "tls_config_changed", "tls_certificate_required", "tls_certificate_not_found", "tls_certificate_in_use", "tls_csr_not_found":
 			status = http.StatusConflict
 		default:
 			status = http.StatusServiceUnavailable
@@ -134,6 +134,49 @@ func Handler(manager *Manager) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(resp))
+	})
+	mux.HandleFunc("POST /security/tls/certs/default", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req SetDefaultCertRequest
+		if !decodeStrict(w, r, &req, 4096) {
+			return
+		}
+		snap, err := manager.SetDefaultCertificate(r.Context(), req.ID)
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("DELETE /security/tls/certs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		snap, err := manager.DeleteCertificate(r.Context(), r.PathValue("id"))
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /security/tls/certs/{id}/export", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		res, err := manager.ExportCertificate(r.Context(), r.PathValue("id"))
+		Reply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("POST /security/tls/csr", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req CSRRequest
+		if !decodeStrict(w, r, &req, 8192) {
+			return
+		}
+		res, err := manager.CreateCSR(r.Context(), req)
+		Reply(w, http.StatusCreated, res, err)
+	})
+	mux.HandleFunc("DELETE /security/tls/csr/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		snap, err := manager.DeleteCSR(r.Context(), r.PathValue("id"))
+		Reply(w, http.StatusOK, snap, err)
 	})
 	return mux
 }

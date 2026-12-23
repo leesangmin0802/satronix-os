@@ -12,10 +12,12 @@ func StatusFor(err error) int {
 	switch storage.ErrorCode(err) {
 	case "invalid_request", "compose_invalid", "compose_unsupported", "compose_invalid_name", "compose_invalid_port", "compose_unsafe_volume", "confirmation_required":
 		return 400
-	case "container_not_found", "project_not_found", "job_not_found":
+	case "container_not_found", "project_not_found", "job_not_found", "image_not_found":
 		return 404
-	case "docker_busy", "compose_exists", "container_running", "compose_config_changed", "entry_limit":
+	case "docker_busy", "compose_exists", "container_running", "compose_config_changed", "entry_limit", "image_in_use":
 		return 409
+	case "image_pull_failed":
+		return 502
 	default:
 		return 503
 	}

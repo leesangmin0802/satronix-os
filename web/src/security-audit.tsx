@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Play, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Play, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { Alert, AlertTitle } from "./components/ui/alert";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -7,6 +7,7 @@ import { Progress } from "./components/ui/progress";
 import { Switch } from "./components/ui/switch";
 import { ko } from "./messages";
 import { InfoCard, InfoRows } from "./system-information";
+import { PageSkeleton, StatusKpiStrip } from "./ui-helpers";
 
 export type LynisFinding = {
   testId: string;
@@ -124,6 +125,7 @@ export function SecurityAuditView({
   failed = false,
   busy = false,
   actionError = "",
+  defaultExpanded = false,
   onRetry,
   onRunAudit,
 }: {
@@ -132,18 +134,17 @@ export function SecurityAuditView({
   failed?: boolean;
   busy?: boolean;
   actionError?: string;
+  defaultExpanded?: boolean;
   onRetry?: () => void;
   onRunAudit?: (target: "all" | "lynis" | "debsecan") => Promise<void>;
 }) {
   const [lynisFilter, setLynisFilter] = useState<"all" | "warning" | "suggestion">("all");
   const [onlyFixable, setOnlyFixable] = useState(false);
+  const [debsecanExpanded, setDebsecanExpanded] = useState(defaultExpanded);
+  const [lynisExpanded, setLynisExpanded] = useState(defaultExpanded);
 
   if (loading && !snapshot) {
-    return (
-      <InfoCard title={ko.auditTitle}>
-        <p className="empty-copy">{ko.auditLoading}</p>
-      </InfoCard>
-    );
+    return <PageSkeleton cards={2} kpis={3} />;
   }
 
   if (failed || !snapshot) {
@@ -174,6 +175,13 @@ export function SecurityAuditView({
 
   return (
     <div className="audit-stack">
+      <StatusKpiStrip
+        items={[
+          { label: ko.auditLynisScore, value: lynis.available ? `${lynis.hardeningIndex} / 100` : "-" },
+          { label: ko.auditLynisWarnings, value: lynis.available ? lynis.warningCount : "-" },
+          { label: ko.auditDebsecanFixable, value: debsecan.available ? debsecan.fixableCves : "-" },
+        ]}
+      />
       {(actionError || snapshot.lastError) && (
         <Alert variant="error">
           <AlertTriangle size={16} />
@@ -241,12 +249,24 @@ export function SecurityAuditView({
             <Badge variant={debsecan.fixableCves > 0 ? "warning" : "outline"}>
               {debsecan.available ? `${ko.auditDebsecanAffected} ${debsecan.affectedPackages}` : "-"}
             </Badge>
+            {visibleCves.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-expanded={debsecanExpanded}
+                onClick={() => setDebsecanExpanded((prev) => !prev)}
+              >
+                {debsecanExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                {debsecanExpanded ? ko.auditCollapseList : `${ko.auditExpandList} (${visibleCves.length}${ko.itemCount})`}
+              </Button>
+            )}
           </div>
         </div>
 
         {visibleCves.length === 0 ? (
           <p className="empty-copy">{ko.auditDebsecanNoFindings}</p>
-        ) : (
+        ) : debsecanExpanded ? (
           <ul className="audit-list">
             {visibleCves.slice(0, 60).map((item, idx) => (
               <li key={`${item.cve}-${item.package}-${idx}`} className="audit-item">
@@ -262,7 +282,7 @@ export function SecurityAuditView({
               </li>
             ))}
           </ul>
-        )}
+        ) : null}
       </InfoCard>
 
       <InfoCard title={ko.auditLynisTitle}>
@@ -278,7 +298,21 @@ export function SecurityAuditView({
               {ko.auditLynisFilterSuggestion} ({lynis.suggestionCount})
             </Button>
           </div>
-          {lynis.version && <Badge variant="outline">Lynis {lynis.version}</Badge>}
+          <div className="button-row">
+            {lynis.version && <Badge variant="outline">Lynis {lynis.version}</Badge>}
+            {lynis.available && lynisItems.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-expanded={lynisExpanded}
+                onClick={() => setLynisExpanded((prev) => !prev)}
+              >
+                {lynisExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                {lynisExpanded ? ko.auditCollapseList : `${ko.auditExpandList} (${lynisItems.length}${ko.itemCount})`}
+              </Button>
+            )}
+          </div>
         </div>
 
         {!lynis.available ? (
@@ -288,7 +322,7 @@ export function SecurityAuditView({
             <CheckCircle2 size={16} />
             <span>{ko.auditLynisNoMatch}</span>
           </div>
-        ) : (
+        ) : lynisExpanded ? (
           <ul className="audit-list">
             {lynisItems.slice(0, 80).map((item, idx) => (
               <li key={`${item.testId}-${idx}`} className="audit-item">
@@ -305,7 +339,7 @@ export function SecurityAuditView({
               </li>
             ))}
           </ul>
-        )}
+        ) : null}
       </InfoCard>
     </div>
   );

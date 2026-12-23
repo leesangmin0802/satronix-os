@@ -113,7 +113,7 @@ export function SmartAlerts({ smart, drives }: { smart?: SmartView; drives?: Dri
   if (smart?.failed) return <p className="empty-copy">{ko.smartReadFailed}</p>;
   if (!smart || !smart.snapshot) return <p className="empty-copy">{ko.smartCheckPending}</p>;
   const alerts = reports.filter(attention);
-  if (alerts.length === 0) return <p className="empty-copy">{reports.some(measurable) ? ko.smartNoAlerts : ko.smartNoMeasured}</p>;
+  if (alerts.length === 0) return reports.some(measurable) ? null : <p className="empty-copy">{ko.smartNoMeasured}</p>;
   return <ul className="smart-alert-list">{alerts.map(report => <li key={report.disk.device}>
     <AlertTriangle size={17}/><div><strong>{report.disk.device} · {states[report.state]}</strong><p>{report.reasons.map(reason).join(", ")}</p><a href="#/storage/disks">{ko.smartDetail}</a></div>
   </li>)}</ul>;
@@ -150,8 +150,7 @@ function TestHistory({ report }: { report?: Report }) {
   </div>;
 }
 
-export function SmartDialog({ drive, smart }: { drive: Drive; smart?: SmartView }) {
-  const [open, setOpen] = useState(false);
+export function SmartPanel({ drive, smart }: { drive: Drive; smart?: SmartView }) {
   const [pending, setPending] = useState<Action | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -160,10 +159,6 @@ export function SmartDialog({ drive, smart }: { drive: Drive; smart?: SmartView 
   const job = smart?.snapshot?.jobs.find(item => sameDisk(item.request.disk, identity(drive)));
   const busy = submitting || job?.state === "queued" || job?.state === "running";
   const canTest = !!report?.test.supported && !drive.readOnly && !smart?.failed && !["unsupported","unavailable","disabled","standby"].includes(report.state);
-  function changeOpen(value: boolean) {
-    setOpen(value);
-    if (value) { setError(""); setConfirmation(""); setPending(null); smart?.refresh(); }
-  }
   async function submit(action: Action) {
     if (busy) return;
     setSubmitting(true); setError("");
@@ -183,44 +178,55 @@ export function SmartDialog({ drive, smart }: { drive: Drive; smart?: SmartView 
     if (pending && confirmation === drive.device) void submit(pending);
   }
   const unsupportedText = report?.state === "unsupported" ? ko.smartNotAvailable : report?.state === "standby" ? ko.smartStandbyHint : report?.state === "disabled" ? ko.smartDisabledHint : undefined;
+  return <div className="smart-dialog-panel">
+    <div className="smart-health-line"><div><span>{ko.smartTitle}</span><SmartBadge report={report} failed={smart?.failed}/></div>
+      <Button variant="outline" size="sm" loading={submitting} disabled={busy || !smart || !drive.diskSequence || !drive.sizeBytes || !!smart.failed} onClick={() => void submit("refresh")}><RefreshCw size={15}/>{ko.smartReadNow}</Button>
+    </div>
+    {report && !report.checkedAt.startsWith("0001-") && <p className="smart-checked">{ko.smartLastCheck} {new Date(report.checkedAt).toLocaleString("ko-KR")}</p>}
+    {unsupportedText && <Alert><AlertDescription>{unsupportedText}</AlertDescription></Alert>}
+    {smart?.failed && <Alert variant="warning"><AlertDescription>{ko.smartReadFailed}</AlertDescription></Alert>}
+    {report && attention(report) && <Alert variant="warning"><AlertTriangle size={18}/><AlertTitle>{states[report.state]}</AlertTitle><AlertDescription>
+      <ul className="smart-reason-list">{report.reasons.map(code => <li key={code}>{reason(code)}</li>)}</ul>
+      <p>{ko.smartReplaceHint} {ko.smartRAIDHelp}</p>
+      <a href="#/storage/raid">{ko.raidManagement}</a>
+    </AlertDescription></Alert>}
+    {report && !attention(report) && report.reasons.map(code => <p className="smart-checked" key={code}>{reason(code)}</p>)}
+    <Measurements report={report}/>
+    <div className="smart-section">
+      <div className="smart-health-line"><h3>{ko.smartTest}</h3>
+        <Badge variant="outline">{report?.test.running ? ko.smartTestRunning : report?.test.supported ? ko.smartTestIdle : ko.smartUnsupported}</Badge>
+      </div>
+      {report?.test.running && <div className="smart-test-progress"><span>{numeric(report.test.progress,"%")}</span><Progress value={report.test.progress ?? null} aria-label={ko.smartTestRunning}/></div>}
+      {!report?.test.supported && <p className="empty-copy">{ko.smartTestUnsupported}</p>}
+      {report?.test.supported && <div className="smart-test-buttons">
+        <Button variant="outline" disabled={!canTest || busy || report.test.running} onClick={() => { setPending("short"); setConfirmation(""); }}>{ko.smartShort}{report.test.shortMinutes != null ? ` · ${report.test.shortMinutes}${ko.smartMinutes}` : ""}</Button>
+        <Button variant="outline" disabled={!canTest || busy || report.test.running} onClick={() => { setPending("long"); setConfirmation(""); }}>{ko.smartLong}{report.test.longMinutes != null ? ` · ${report.test.longMinutes}${ko.smartMinutes}` : ""}</Button>
+        <Button variant="outline" disabled={!canTest || busy || !report.test.running} onClick={() => { setPending("abort"); setConfirmation(""); }}>{ko.smartAbort}</Button>
+      </div>}
+      {pending && <form className="smart-confirm" onSubmit={confirm}>
+        <strong>{actions[pending]}</strong><p>{pending === "abort" ? ko.smartAbortHint : ko.smartTestHint}</p>
+        <label className="volume-field">{ko.smartTestConfirm}<Input placeholder={drive.device} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false}/></label>
+        <div className="smart-test-buttons"><Button type="button" variant="outline" disabled={busy} onClick={() => setPending(null)}>{ko.close}</Button><Button type="submit" disabled={busy || confirmation !== drive.device || !canTest} loading={submitting}>{actions[pending]}</Button></div>
+      </form>}
+      {job && <p role="status" className={job.state === "failed" ? "volume-error" : "smart-checked"}>{actions[job.request.action]} · {jobStates[job.state]}{job.error ? ` · ${reason(job.error)}` : ""}</p>}
+      {error && <p role="alert" className="volume-error">{error}</p>}
+    </div>
+    {(report?.test.supported || !!report?.test.history.length) && <TestHistory report={report}/>}
+  </div>;
+}
+
+export function SmartDialog({ drive, smart }: { drive: Drive; smart?: SmartView }) {
+  const [open, setOpen] = useState(false);
+  function changeOpen(value: boolean) {
+    setOpen(value);
+    if (value) smart?.refresh();
+  }
   return <Dialog open={open} onOpenChange={changeOpen}>
     <DialogTrigger render={<Button variant="outline" size="sm" />}>{ko.smartDetail}</DialogTrigger>
     <DialogPopup className="max-w-2xl">
-      <DialogHeader><DialogTitle>{drive.device} · SMART</DialogTitle><DialogDescription>{drive.model || drive.transport} {report?.protocol ? `· ${report.protocol}` : ""}</DialogDescription></DialogHeader>
-      <DialogPanel className="smart-dialog-panel">
-        <div className="smart-health-line"><div><span>{ko.smartTitle}</span><SmartBadge report={report} failed={smart?.failed}/></div>
-          <Button variant="outline" size="sm" loading={submitting} disabled={busy || !smart || !drive.diskSequence || !drive.sizeBytes || !!smart.failed} onClick={() => void submit("refresh")}><RefreshCw size={15}/>{ko.smartReadNow}</Button>
-        </div>
-        {report && !report.checkedAt.startsWith("0001-") && <p className="smart-checked">{ko.smartLastCheck} {new Date(report.checkedAt).toLocaleString("ko-KR")}</p>}
-        {unsupportedText && <Alert><AlertDescription>{unsupportedText}</AlertDescription></Alert>}
-        {smart?.failed && <Alert variant="warning"><AlertDescription>{ko.smartReadFailed}</AlertDescription></Alert>}
-        {report && attention(report) && <Alert variant="warning"><AlertTriangle size={18}/><AlertTitle>{states[report.state]}</AlertTitle><AlertDescription>
-          <ul className="smart-reason-list">{report.reasons.map(code => <li key={code}>{reason(code)}</li>)}</ul>
-          <p>{ko.smartReplaceHint} {ko.smartRAIDHelp}</p>
-          <a href="#/storage/raid">{ko.raidManagement}</a>
-        </AlertDescription></Alert>}
-        {report && !attention(report) && report.reasons.map(code => <p className="smart-checked" key={code}>{reason(code)}</p>)}
-        <Measurements report={report}/>
-        <div className="smart-section">
-          <div className="smart-health-line"><h3>{ko.smartTest}</h3>
-            <Badge variant="outline">{report?.test.running ? ko.smartTestRunning : report?.test.supported ? ko.smartTestIdle : ko.smartUnsupported}</Badge>
-          </div>
-          {report?.test.running && <div className="smart-test-progress"><span>{numeric(report.test.progress,"%")}</span><Progress value={report.test.progress ?? null} aria-label={ko.smartTestRunning}/></div>}
-          {!report?.test.supported && <p className="empty-copy">{ko.smartTestUnsupported}</p>}
-          {report?.test.supported && <div className="smart-test-buttons">
-            <Button variant="outline" disabled={!canTest || busy || report.test.running} onClick={() => { setPending("short"); setConfirmation(""); }}>{ko.smartShort}{report.test.shortMinutes != null ? ` · ${report.test.shortMinutes}${ko.smartMinutes}` : ""}</Button>
-            <Button variant="outline" disabled={!canTest || busy || report.test.running} onClick={() => { setPending("long"); setConfirmation(""); }}>{ko.smartLong}{report.test.longMinutes != null ? ` · ${report.test.longMinutes}${ko.smartMinutes}` : ""}</Button>
-            <Button variant="outline" disabled={!canTest || busy || !report.test.running} onClick={() => { setPending("abort"); setConfirmation(""); }}>{ko.smartAbort}</Button>
-          </div>}
-          {pending && <form className="smart-confirm" onSubmit={confirm}>
-            <strong>{actions[pending]}</strong><p>{pending === "abort" ? ko.smartAbortHint : ko.smartTestHint}</p>
-            <label className="volume-field">{ko.smartTestConfirm}<Input placeholder={drive.device} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false}/></label>
-            <div className="smart-test-buttons"><Button type="button" variant="outline" disabled={busy} onClick={() => setPending(null)}>{ko.close}</Button><Button type="submit" disabled={busy || confirmation !== drive.device || !canTest} loading={submitting}>{actions[pending]}</Button></div>
-          </form>}
-          {job && <p role="status" className={job.state === "failed" ? "volume-error" : "smart-checked"}>{actions[job.request.action]} · {jobStates[job.state]}{job.error ? ` · ${reason(job.error)}` : ""}</p>}
-          {error && <p role="alert" className="volume-error">{error}</p>}
-        </div>
-        {(report?.test.supported || !!report?.test.history.length) && <TestHistory report={report}/>}
+      <DialogHeader><DialogTitle>{drive.device} · SMART</DialogTitle><DialogDescription>{drive.model || drive.transport} {reportFor(smart, drive)?.protocol ? `· ${reportFor(smart, drive)?.protocol}` : ""}</DialogDescription></DialogHeader>
+      <DialogPanel>
+        <SmartPanel key={open ? "open" : "closed"} drive={drive} smart={smart} />
       </DialogPanel>
       <DialogFooter><DialogClose render={<Button variant="outline"/>}>{ko.close}</DialogClose></DialogFooter>
     </DialogPopup>

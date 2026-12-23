@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	_ "modernc.org/sqlite"
 )
@@ -21,6 +22,10 @@ type ObservedHost struct {
 	DefaultGateway string
 	DNSServers     []string
 	Interfaces     []InterfaceInfo
+}
+
+type TrafficBackend interface {
+	ApplyTraffic(ctx context.Context, commands [][]string) error
 }
 
 type Backend interface {
@@ -153,8 +158,14 @@ func (m *Manager) load(ctx context.Context) error {
 	if m.state.Interfaces == nil {
 		m.state.Interfaces = map[string]InterfaceConfig{}
 	}
+	if m.state.TrafficRules == nil {
+		m.state.TrafficRules = []TrafficRule{}
+	}
 	if err := validateState(m.state); err != nil {
 		return err
+	}
+	if len(m.state.TrafficRules) > 0 {
+		_ = m.applyTrafficForInterfacesLocked(ctx, m.state.TrafficRules, nil)
 	}
 	if len(pendingRaw) > 0 {
 		var pending pendingRecord
@@ -259,12 +270,17 @@ func (m *Manager) Snapshot(ctx context.Context) (Snapshot, error) {
 		}
 	}
 
+	rulesCopy := slices.Clone(m.state.TrafficRules)
+	if rulesCopy == nil {
+		rulesCopy = []TrafficRule{}
+	}
 	return Snapshot{
 		Available:      true,
 		Hostname:       observed.Hostname,
 		DefaultGateway: observed.DefaultGateway,
 		DNSServers:     observed.DNSServers,
 		Interfaces:     interfaces,
+		TrafficRules:   rulesCopy,
 		MDNS: MDNSStatus{
 			Enabled:          m.state.MDNS.Enabled,
 			Active:           active,
@@ -550,6 +566,121 @@ func (m *Manager) SetMDNS(ctx context.Context, req MDNSRequest) (Snapshot, error
 	return m.Snapshot(ctx)
 }
 
+func (m *Manager) applyTrafficForInterfacesLocked(ctx context.Context, rules []TrafficRule, extraInterfaces []string) error {
+	tb, ok := m.backend.(TrafficBackend)
+	if !ok {
+		return nil
+	}
+	ifaces := map[string]bool{}
+	for _, r := range rules {
+		ifaces[r.Interface] = true
+	}
+	for _, iface := range extraInterfaces {
+		if iface != "" {
+			ifaces[iface] = true
+		}
+	}
+	for iface := range ifaces {
+		if err := tb.ApplyTraffic(ctx, BuildTCCommands(iface, rules)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) AddTrafficRule(ctx context.Context, req TrafficRuleRequest) (Snapshot, error) {
+	rule, err := ParseTrafficRuleRequest(req)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	observed, err := m.backend.Observe(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	foundIface := false
+	for _, iface := range observed.Interfaces {
+		if iface.Name == rule.Interface {
+			foundIface = true
+			break
+		}
+	}
+	if !foundIface {
+		return Snapshot{}, storage.Failed("network_interface_not_found")
+	}
+
+	m.mu.Lock()
+	if len(m.state.TrafficRules) >= 64 {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("traffic_rule_limit")
+	}
+	rule.ID = uuid.NewString()
+	nextRules := append(slices.Clone(m.state.TrafficRules), rule)
+	if err := m.applyTrafficForInterfacesLocked(ctx, nextRules, []string{rule.Interface}); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, err
+	}
+	m.state.TrafficRules = nextRules
+	m.revision++
+	if err := m.persistLocked(); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("traffic_apply_failed")
+	}
+	m.mu.Unlock()
+	return m.Snapshot(ctx)
+}
+
+func (m *Manager) ToggleTrafficRule(ctx context.Context, req ToggleTrafficRuleRequest) (Snapshot, error) {
+	if !storage.ValidJobID(req.ID) {
+		return Snapshot{}, storage.Failed("invalid_request")
+	}
+	m.mu.Lock()
+	idx := slices.IndexFunc(m.state.TrafficRules, func(r TrafficRule) bool { return r.ID == req.ID })
+	if idx < 0 {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("traffic_rule_not_found")
+	}
+	nextRules := slices.Clone(m.state.TrafficRules)
+	nextRules[idx].Enabled = req.Enabled
+	if err := m.applyTrafficForInterfacesLocked(ctx, nextRules, []string{nextRules[idx].Interface}); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, err
+	}
+	m.state.TrafficRules = nextRules
+	m.revision++
+	if err := m.persistLocked(); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("traffic_apply_failed")
+	}
+	m.mu.Unlock()
+	return m.Snapshot(ctx)
+}
+
+func (m *Manager) DeleteTrafficRule(ctx context.Context, id string) (Snapshot, error) {
+	if !storage.ValidJobID(id) {
+		return Snapshot{}, storage.Failed("invalid_request")
+	}
+	m.mu.Lock()
+	idx := slices.IndexFunc(m.state.TrafficRules, func(r TrafficRule) bool { return r.ID == id })
+	if idx < 0 {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("traffic_rule_not_found")
+	}
+	removedIface := m.state.TrafficRules[idx].Interface
+	nextRules := append(slices.Clone(m.state.TrafficRules[:idx]), m.state.TrafficRules[idx+1:]...)
+	if err := m.applyTrafficForInterfacesLocked(ctx, nextRules, []string{removedIface}); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, err
+	}
+	m.state.TrafficRules = nextRules
+	m.revision++
+	if err := m.persistLocked(); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("traffic_apply_failed")
+	}
+	m.mu.Unlock()
+	return m.Snapshot(ctx)
+}
+
 // Reset clears managed netplan and mDNS overrides while preserving base cloud-init networking.
 func (m *Manager) Reset(ctx context.Context) error {
 	m.mu.Lock()
@@ -562,6 +693,7 @@ func (m *Manager) Reset(ctx context.Context) error {
 	m.lastError = ""
 	m.lastRollbackReason = ""
 	if m.backend != nil {
+		_ = m.applyTrafficForInterfacesLocked(ctx, nil, nil)
 		if installed, _ := m.backend.MDNSStatus(ctx); installed {
 			cfg := RenderAvahiConfig(DefaultMDNSHostname)
 			dropIn := RenderAvahiDropIn()

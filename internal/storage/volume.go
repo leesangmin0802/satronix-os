@@ -35,6 +35,23 @@ type CreateVolumeRequest struct {
 	Confirmation string       `json:"confirmation"`
 }
 
+type WipeDiskRequest struct {
+	Disk         DiskIdentity `json:"disk"`
+	Confirmation string       `json:"confirmation"`
+}
+
+type VolumeScrubRequest struct {
+	MountPoint string `json:"mountPoint"`
+}
+
+type VolumeScrubResult struct {
+	MountPoint string    `json:"mountPoint"`
+	Status     string    `json:"status"`
+	Summary    string    `json:"summary"`
+	Output     string    `json:"output"`
+	CheckedAt  time.Time `json:"checkedAt"`
+}
+
 type OperationError struct {
 	Code string `json:"code"`
 }
@@ -121,6 +138,49 @@ func ValidateTarget(inventory Inventory, request CreateVolumeRequest) (Drive, er
 		return Drive{}, Failed("disk_not_empty")
 	}
 	return drive, nil
+}
+
+func (r WipeDiskRequest) Validate() error {
+	sequence, err := strconv.ParseUint(r.Disk.DiskSequence, 10, 64)
+	if !deviceName.MatchString(r.Disk.Device) || !blockNumber.MatchString(r.Disk.MajorMinor) || err != nil || sequence == 0 || r.Disk.SizeBytes == 0 {
+		return Failed("invalid_request")
+	}
+	if r.Confirmation != r.Disk.Device {
+		return Failed("confirmation_required")
+	}
+	return nil
+}
+
+func ValidateWipeTarget(inventory Inventory, request WipeDiskRequest) (Drive, error) {
+	if err := request.Validate(); err != nil {
+		return Drive{}, err
+	}
+	drive, err := VerifyIdentity(inventory, request.Disk)
+	if err != nil {
+		return Drive{}, err
+	}
+	if drive.InUse || len(drive.MountPoints) > 0 {
+		return Drive{}, Failed("disk_in_use")
+	}
+	for _, part := range drive.Partitions {
+		if len(part.MountPoints) > 0 {
+			return Drive{}, Failed("disk_in_use")
+		}
+	}
+	for _, arr := range inventory.Arrays {
+		for _, member := range arr.Members {
+			if member == drive.Device {
+				return Drive{}, Failed("disk_in_use")
+			}
+		}
+	}
+	return drive, nil
+}
+
+var managedMountPattern = regexp.MustCompile(`^/srv/satronix/volumes/[0-9a-f]{32}$`)
+
+func ValidManagedVolumeMount(mount string) bool {
+	return managedMountPattern.MatchString(mount)
 }
 
 type JobState string

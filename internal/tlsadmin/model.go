@@ -81,19 +81,40 @@ type PendingState struct {
 	LastError        string    `json:"lastError,omitempty"`
 }
 
+type ManagedCertificate struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	IsDefault   bool            `json:"isDefault"`
+	Services    []string        `json:"services,omitempty"`
+	Info        CertificateInfo `json:"info"`
+	CreatedAt   time.Time       `json:"createdAt"`
+}
+
+type PendingCSR struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	CommonName   string    `json:"commonName"`
+	Organization string    `json:"organization,omitempty"`
+	DNSNames     []string  `json:"dnsNames,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
 type Snapshot struct {
-	Available          bool            `json:"available"`
-	Enabled            bool            `json:"enabled"`
-	HTTPSPort          int             `json:"httpsPort"`
-	RedirectHTTP       bool            `json:"redirectHttp"`
-	Certificate        CertificateInfo `json:"certificate"`
-	ACME               ACMEConfig      `json:"acme"`
-	Pending            *PendingState   `json:"pending,omitempty"`
-	Issuing            bool            `json:"issuing"`
-	ConfigConflict     bool            `json:"configConflict"`
-	ConfigIssue        string          `json:"configIssue,omitempty"`
-	LastRollbackReason string          `json:"lastRollbackReason,omitempty"`
-	Revision           uint64          `json:"revision"`
+	Available          bool                 `json:"available"`
+	Enabled            bool                 `json:"enabled"`
+	HTTPSPort          int                  `json:"httpsPort"`
+	RedirectHTTP       bool                 `json:"redirectHttp"`
+	Certificate        CertificateInfo      `json:"certificate"`
+	Certificates       []ManagedCertificate `json:"certificates"`
+	CSRs               []PendingCSR         `json:"csrs"`
+	ACME               ACMEConfig           `json:"acme"`
+	Pending            *PendingState        `json:"pending,omitempty"`
+	Issuing            bool                 `json:"issuing"`
+	ConfigConflict     bool                 `json:"configConflict"`
+	ConfigIssue        string               `json:"configIssue,omitempty"`
+	LastRollbackReason string               `json:"lastRollbackReason,omitempty"`
+	Revision           uint64               `json:"revision"`
 }
 
 type PolicyRequest struct {
@@ -103,15 +124,45 @@ type PolicyRequest struct {
 }
 
 type SelfSignedRequest struct {
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
 	CommonName  string   `json:"commonName,omitempty"`
 	DNSNames    []string `json:"dnsNames,omitempty"`
 	IPAddresses []string `json:"ipAddresses,omitempty"`
 	Days        int      `json:"days,omitempty"`
+	SetDefault  *bool    `json:"setDefault,omitempty"`
 }
 
 type CustomCertRequest struct {
+	Name           string `json:"name,omitempty"`
+	Description    string `json:"description,omitempty"`
 	CertificatePEM string `json:"certificatePem"`
-	PrivateKeyPEM  string `json:"privateKeyPem"`
+	PrivateKeyPEM  string `json:"privateKeyPem,omitempty"`
+	CSRId          string `json:"csrId,omitempty"`
+	SetDefault     *bool  `json:"setDefault,omitempty"`
+}
+
+type CSRRequest struct {
+	Name         string   `json:"name,omitempty"`
+	CommonName   string   `json:"commonName"`
+	Organization string   `json:"organization,omitempty"`
+	Country      string   `json:"country,omitempty"`
+	DNSNames     []string `json:"dnsNames,omitempty"`
+	IPAddresses  []string `json:"ipAddresses,omitempty"`
+}
+
+type CSRResult struct {
+	CSR    PendingCSR `json:"csr"`
+	CSRPEM string     `json:"csrPem"`
+}
+
+type SetDefaultCertRequest struct {
+	ID string `json:"id"`
+}
+
+type ExportCertResult struct {
+	Name           string `json:"name"`
+	CertificatePEM string `json:"certificatePem"`
 }
 
 type ACMEIssueRequest struct {
@@ -130,21 +181,25 @@ type ACMEConfigRequest struct {
 }
 
 type State struct {
-	Enabled            bool       `json:"enabled"`
-	HTTPSPort          int        `json:"httpsPort"`
-	RedirectHTTP       bool       `json:"redirectHttp"`
-	CertSource         string     `json:"certSource,omitempty"`
-	ACME               ACMEConfig `json:"acme"`
-	ExpectedCertSHA256 string     `json:"expectedCertSha256,omitempty"`
-	ExpectedKeySHA256  string     `json:"expectedKeySha256,omitempty"`
-	ExpectedCfgSHA256  string     `json:"expectedCfgSha256,omitempty"`
-	ExpectedFilesSet   bool       `json:"expectedFilesSet"`
+	Enabled            bool                 `json:"enabled"`
+	HTTPSPort          int                  `json:"httpsPort"`
+	RedirectHTTP       bool                 `json:"redirectHttp"`
+	CertSource         string               `json:"certSource,omitempty"`
+	Certificates       []ManagedCertificate `json:"certificates,omitempty"`
+	CSRs               []PendingCSR         `json:"csrs,omitempty"`
+	ACME               ACMEConfig           `json:"acme"`
+	ExpectedCertSHA256 string               `json:"expectedCertSha256,omitempty"`
+	ExpectedKeySHA256  string               `json:"expectedKeySha256,omitempty"`
+	ExpectedCfgSHA256  string               `json:"expectedCfgSha256,omitempty"`
+	ExpectedFilesSet   bool                 `json:"expectedFilesSet"`
 }
 
 func EmptyState() State {
 	return State{
-		Enabled:   false,
-		HTTPSPort: DefaultHTTPSPort,
+		Enabled:      false,
+		HTTPSPort:    DefaultHTTPSPort,
+		Certificates: []ManagedCertificate{},
+		CSRs:         []PendingCSR{},
 	}
 }
 

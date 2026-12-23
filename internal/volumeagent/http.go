@@ -63,6 +63,26 @@ func Handler(manager *Manager) http.Handler {
 		job, err := manager.Submit(r.Context(), req)
 		reply(w, http.StatusAccepted, job, err)
 	})
+	mux.HandleFunc("POST /disks/wipe", func(w http.ResponseWriter, r *http.Request) {
+		var req storage.WipeDiskRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		err := manager.WipeDisk(r.Context(), req)
+		reply(w, http.StatusOK, struct{}{}, err)
+	})
+	mux.HandleFunc("GET /volumes/scrub", func(w http.ResponseWriter, r *http.Request) {
+		res, err := manager.ScrubVolume(r.Context(), r.URL.Query().Get("mount"), false)
+		reply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("POST /volumes/scrub", func(w http.ResponseWriter, r *http.Request) {
+		var req storage.VolumeScrubRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		res, err := manager.ScrubVolume(r.Context(), req.MountPoint, true)
+		reply(w, http.StatusOK, res, err)
+	})
 	mux.HandleFunc("GET /raid", func(w http.ResponseWriter, r *http.Request) { write(w, http.StatusOK, manager.RaidVolumes()) })
 	mux.HandleFunc("POST /raid", func(w http.ResponseWriter, r *http.Request) {
 		var req storage.RaidRequest

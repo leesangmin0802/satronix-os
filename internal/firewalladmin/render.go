@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"slices"
 	"strings"
 )
 
@@ -26,10 +25,26 @@ func RenderNFT(state State, services ObservedServices) string {
 	b.WriteString("\t\tiif \"lo\" accept\n")
 	b.WriteString("\t\tct state invalid drop\n")
 	b.WriteString("\t\tct state established,related accept\n")
-	b.WriteString("\t\tip protocol icmp accept\n")
-	b.WriteString("\t\tip6 nexthdr ipv6-icmp icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request, echo-reply, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept\n")
+	b.WriteString("\t\tip protocol icmp icmp type echo-request limit rate 10/second burst 20 packets accept\n")
+	b.WriteString("\t\tip protocol icmp icmp type { destination-unreachable, time-exceeded, parameter-problem } accept\n")
+	b.WriteString("\t\tip6 nexthdr ipv6-icmp icmpv6 type echo-request limit rate 10/second burst 20 packets accept\n")
+	b.WriteString("\t\tip6 nexthdr ipv6-icmp icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept\n")
 	b.WriteString("\t\tudp sport 67 udp dport 68 accept\n")
 	b.WriteString("\t\tip6 saddr fe80::/10 udp sport 547 udp dport 546 accept\n")
+
+	for _, blocked := range state.BlockedIPs {
+		if blocked.CIDR == "" || ipMatchesAllowlist(blocked.CIDR, state.AutoBlock.AllowCIDRs) {
+			continue
+		}
+		writeSourceAction(&b, blocked.CIDR, "drop")
+	}
+
+	for _, rule := range state.Rules {
+		if !rule.Enabled {
+			continue
+		}
+		writeCustomRule(&b, rule)
+	}
 
 	// Web management UI is kept reachable (with optional source CIDR restriction).
 	writePortRule(&b, "tcp", WebUIPort, WebUIPort, state.WebUISourceCIDR)
@@ -55,30 +70,14 @@ func RenderNFT(state State, services ObservedServices) string {
 		writePortRule(&b, "tcp", SMBPort, SMBPort, "")
 	}
 	if services.SFTP {
-		writePortRule(&b, "tcp", SFTPPort, SFTPPort, "")
+		sftpPort := services.SFTPPort
+		if sftpPort <= 0 || sftpPort > 65535 {
+			sftpPort = SFTPPort
+		}
+		writePortRule(&b, "tcp", sftpPort, sftpPort, "")
 	}
 	if services.MDNS {
 		writePortRule(&b, "udp", MDNSPort, MDNSPort, "")
-	}
-
-	rules := slices.Clone(state.Rules)
-	slices.SortFunc(rules, func(a, b CustomRule) int {
-		if a.Protocol != b.Protocol {
-			return strings.Compare(a.Protocol, b.Protocol)
-		}
-		if a.PortStart != b.PortStart {
-			return a.PortStart - b.PortStart
-		}
-		if a.PortEnd != b.PortEnd {
-			return a.PortEnd - b.PortEnd
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	for _, rule := range rules {
-		if !rule.Enabled {
-			continue
-		}
-		writePortRule(&b, rule.Protocol, rule.PortStart, rule.PortEnd, rule.SourceCIDR)
 	}
 
 	b.WriteString("\t}\n")
@@ -86,19 +85,75 @@ func RenderNFT(state State, services ObservedServices) string {
 	return b.String()
 }
 
+func ipMatchesAllowlist(cidr string, allowlist []string) bool {
+	blockedPrefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return false
+	}
+	for _, allow := range allowlist {
+		allowPrefix, err := netip.ParsePrefix(allow)
+		if err != nil {
+			continue
+		}
+		if allowPrefix.Overlaps(blockedPrefix) && allowPrefix.Bits() <= blockedPrefix.Bits() {
+			return true
+		}
+	}
+	return false
+}
+
+func writeSourcePrefix(b *strings.Builder, sourceCIDR string) bool {
+	prefix, err := netip.ParsePrefix(sourceCIDR)
+	if err != nil {
+		return false
+	}
+	if prefix.Addr().Is6() {
+		b.WriteString("ip6 saddr ")
+	} else {
+		b.WriteString("ip saddr ")
+	}
+	b.WriteString(prefix.Masked().String())
+	b.WriteString(" ")
+	return true
+}
+
+func writeSourceAction(b *strings.Builder, sourceCIDR, action string) {
+	b.WriteString("\t\t")
+	if !writeSourcePrefix(b, sourceCIDR) {
+		return
+	}
+	b.WriteString(action)
+	b.WriteString("\n")
+}
+
+func writeCustomRule(b *strings.Builder, rule CustomRule) {
+	action := "accept"
+	if rule.Action == "drop" {
+		action = "drop"
+	}
+	if rule.Protocol == "all" {
+		writeSourceAction(b, rule.SourceCIDR, action)
+		return
+	}
+	if rule.PortStart == 0 {
+		b.WriteString("\t\t")
+		if rule.SourceCIDR != "" {
+			writeSourcePrefix(b, rule.SourceCIDR)
+		}
+		fmt.Fprintf(b, "meta l4proto %s %s\n", rule.Protocol, action)
+		return
+	}
+	writePortAction(b, rule.Protocol, rule.PortStart, rule.PortEnd, rule.SourceCIDR, action)
+}
+
 func writePortRule(b *strings.Builder, proto string, start, end int, sourceCIDR string) {
+	writePortAction(b, proto, start, end, sourceCIDR, "accept")
+}
+
+func writePortAction(b *strings.Builder, proto string, start, end int, sourceCIDR, action string) {
 	b.WriteString("\t\t")
 	if sourceCIDR != "" {
-		prefix, err := netip.ParsePrefix(sourceCIDR)
-		if err == nil {
-			if prefix.Addr().Is6() {
-				b.WriteString("ip6 saddr ")
-			} else {
-				b.WriteString("ip saddr ")
-			}
-			b.WriteString(prefix.Masked().String())
-			b.WriteString(" ")
-		}
+		writeSourcePrefix(b, sourceCIDR)
 	}
 	b.WriteString(proto)
 	b.WriteString(" dport ")
@@ -107,7 +162,9 @@ func writePortRule(b *strings.Builder, proto string, start, end int, sourceCIDR 
 	} else {
 		fmt.Fprintf(b, "%d-%d", start, end)
 	}
-	b.WriteString(" accept\n")
+	b.WriteString(" ")
+	b.WriteString(action)
+	b.WriteString("\n")
 }
 
 func ConfigurationDifference(path string, expectedPresent bool, expected string, actualPresent bool, actual []byte) string {

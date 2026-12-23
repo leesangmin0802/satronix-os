@@ -19,6 +19,11 @@ type tlsService interface {
 	SetACMEConfig(context.Context, tlsadmin.ACMEConfigRequest) (tlsadmin.Snapshot, error)
 	IssueACME(context.Context, tlsadmin.ACMEIssueRequest) (tlsadmin.Snapshot, error)
 	TLSChallenge(context.Context, string) (string, error)
+	SetDefaultTLSCertificate(context.Context, string) (tlsadmin.Snapshot, error)
+	DeleteTLSCertificate(context.Context, string) (tlsadmin.Snapshot, error)
+	ExportTLSCertificate(context.Context, string) (tlsadmin.ExportCertResult, error)
+	CreateTLSCSR(context.Context, tlsadmin.CSRRequest) (tlsadmin.CSRResult, error)
+	DeleteTLSCSR(context.Context, string) (tlsadmin.Snapshot, error)
 }
 
 func registerTLS(mux *http.ServeMux, service tlsService, onTriggerReload func()) {
@@ -146,5 +151,47 @@ func registerTLS(mux *http.ServeMux, service tlsService, onTriggerReload func())
 			trigger()
 		}
 		tlsadmin.Reply(w, http.StatusAccepted, snap, err)
+	})
+	mux.HandleFunc("POST /api/security/tls/certs/default", func(w http.ResponseWriter, r *http.Request) {
+		var req tlsadmin.SetDefaultCertRequest
+		if !auth.ReadJSONRequestLimit(w, r, &req, 4096) || !available(w) {
+			return
+		}
+		snap, err := service.SetDefaultTLSCertificate(r.Context(), req.ID)
+		if err == nil {
+			trigger()
+		}
+		tlsadmin.Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("DELETE /api/security/tls/certs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{}
+		if !auth.ReadJSONRequest(w, r, &req) || !available(w) {
+			return
+		}
+		snap, err := service.DeleteTLSCertificate(r.Context(), r.PathValue("id"))
+		tlsadmin.Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /api/security/tls/certs/{id}/export", func(w http.ResponseWriter, r *http.Request) {
+		if !available(w) {
+			return
+		}
+		res, err := service.ExportTLSCertificate(r.Context(), r.PathValue("id"))
+		tlsadmin.Reply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("POST /api/security/tls/csr", func(w http.ResponseWriter, r *http.Request) {
+		var req tlsadmin.CSRRequest
+		if !auth.ReadJSONRequestLimit(w, r, &req, 8192) || !available(w) {
+			return
+		}
+		res, err := service.CreateTLSCSR(r.Context(), req)
+		tlsadmin.Reply(w, http.StatusCreated, res, err)
+	})
+	mux.HandleFunc("DELETE /api/security/tls/csr/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{}
+		if !auth.ReadJSONRequest(w, r, &req) || !available(w) {
+			return
+		}
+		snap, err := service.DeleteTLSCSR(r.Context(), r.PathValue("id"))
+		tlsadmin.Reply(w, http.StatusOK, snap, err)
 	})
 }

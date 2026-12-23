@@ -20,14 +20,24 @@ import (
 const (
 	ssBinary          = "/usr/bin/ss"
 	sshdBinary        = "/usr/sbin/sshd"
+	syncBinary        = "/usr/bin/sync"
 	systemctlBinary   = "/usr/bin/systemctl"
 	timedatectlBinary = "/usr/bin/timedatectl"
+	umountBinary      = "/usr/bin/umount"
 )
 
 type LinuxBackend struct {
 	Services        func(context.Context) ServiceStates
 	BackupDeviceIDs func() map[string]bool
 	SecuritySummary func() *SecurityAlertSummary
+	CollectAlerts   func(context.Context) []SystemAlert
+}
+
+func (b LinuxBackend) ObserveAlerts(ctx context.Context) []SystemAlert {
+	if b.CollectAlerts != nil {
+		return b.CollectAlerts(ctx)
+	}
+	return nil
 }
 
 func (b LinuxBackend) ObserveSecurity() *SecurityAlertSummary {
@@ -305,6 +315,80 @@ func (b LinuxBackend) ObserveExternalDevices(ctx context.Context) ([]ExternalDev
 		})
 	}
 	return devices, nil
+}
+
+func protectedExternalMount(mp string) bool {
+	clean := filepath.Clean(strings.TrimSpace(mp))
+	if clean == "" || !strings.HasPrefix(clean, "/") {
+		return true
+	}
+	for _, prefix := range []string{"/", "/boot", "/boot/efi", "/etc", "/usr", "/var", "/home", "/root", "/srv/satronix"} {
+		if clean == prefix {
+			return true
+		}
+	}
+	return strings.HasPrefix(clean, "/srv/satronix/volumes/")
+}
+
+func (LinuxBackend) UnmountExternalDevice(ctx context.Context, req UnmountDeviceRequest) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	inv, err := storage.Read(ctx)
+	if err != nil {
+		return storage.Failed("storage_unavailable")
+	}
+	var target *storage.Drive
+	for i := range inv.Drives {
+		if inv.Drives[i].Device == req.Device {
+			target = &inv.Drives[i]
+			break
+		}
+	}
+	if target == nil {
+		return storage.Failed("invalid_device")
+	}
+	if !target.Removable && strings.ToLower(target.Transport) != "usb" {
+		return storage.Failed("device_not_external")
+	}
+	if target.Role == storage.System {
+		return storage.Failed("device_protected")
+	}
+	seen := map[string]bool{}
+	var mounts []string
+	addMount := func(mp string) {
+		mp = strings.TrimSpace(mp)
+		if mp == "" || seen[mp] {
+			return
+		}
+		seen[mp] = true
+		mounts = append(mounts, mp)
+	}
+	for _, mp := range target.MountPoints {
+		addMount(mp)
+	}
+	for _, part := range target.Partitions {
+		for _, mp := range part.MountPoints {
+			addMount(mp)
+		}
+	}
+	if len(mounts) == 0 {
+		return storage.Failed("device_not_mounted")
+	}
+	for _, mp := range mounts {
+		if protectedExternalMount(mp) {
+			return storage.Failed("device_protected")
+		}
+	}
+	// Unmount deeper paths first so nested mount points release cleanly.
+	sort.Slice(mounts, func(i, j int) bool { return len(mounts[i]) > len(mounts[j]) })
+	_ = runCommand(ctx, 10*time.Second, syncBinary)
+	for _, mp := range mounts {
+		if err := runCommand(ctx, 15*time.Second, umountBinary, mp); err != nil {
+			return storage.Failed("unmount_failed")
+		}
+	}
+	return nil
 }
 
 func restoreOrRemove(path, content string, present bool, mode os.FileMode) error {

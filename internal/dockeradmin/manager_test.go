@@ -49,6 +49,7 @@ func TestComposeValidation(t *testing.T) {
 type backend struct {
 	mu         sync.Mutex
 	containers []Container
+	images     []Image
 	calls      []string
 	gate       chan struct{}
 }
@@ -82,6 +83,17 @@ func (b *backend) Compose(ctx context.Context, _ Project, data []byte, action st
 	return nil
 }
 func (b *backend) BindPaths(context.Context) []string { return nil }
+func (b *backend) Images(context.Context) ([]Image, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]Image{}, b.images...), nil
+}
+func (b *backend) ImageAction(_ context.Context, action, target string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, action+":"+target)
+	return nil
+}
 func waitJob(t *testing.T, m *Manager, id string, state string) Job {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -129,5 +141,47 @@ func TestDockerQueueAndConfigProtection(t *testing.T) {
 	defer b.mu.Unlock()
 	if strings.Join(b.calls, ",") != "pull,up" {
 		t.Fatal(b.calls)
+	}
+}
+
+func TestDockerImagesManagement(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	dir := t.TempDir()
+	b := &backend{
+		containers: []Container{{ID: strings.Repeat("a", 64), Name: "web", Image: "nginx:alpine", State: "running"}},
+		images: []Image{
+			{ID: "sha256:" + strings.Repeat("b", 64), Reference: "nginx:alpine", Tag: "alpine", SizeBytes: 42_000_000},
+			{ID: "sha256:" + strings.Repeat("c", 64), Reference: "redis:7", Tag: "7", SizeBytes: 110_000_000},
+		},
+	}
+	manager, err := Open(ctx, dir, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); manager.Wait() }()
+
+	snap := manager.Snapshot(ctx)
+	if len(snap.Images) != 2 || !snap.Images[0].InUse || snap.Images[1].InUse {
+		t.Fatalf("unexpected images snapshot: %+v", snap.Images)
+	}
+	if _, err := manager.Submit(ctx, Action{Action: "image-remove", ID: snap.Images[0].ID, Confirmation: "nginx:alpine"}); storage.ErrorCode(err) != "image_in_use" {
+		t.Fatalf("expected image_in_use, got %v", err)
+	}
+	pullJob, err := manager.Submit(ctx, Action{Action: "image-pull", Name: "caddy:2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitJob(t, manager, pullJob.ID, "complete")
+
+	rmJob, err := manager.Submit(ctx, Action{Action: "image-remove", ID: snap.Images[1].ID, Confirmation: "redis:7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitJob(t, manager, rmJob.ID, "complete")
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.calls) != 2 || b.calls[0] != "image-pull:caddy:2" || b.calls[1] != "image-remove:"+snap.Images[1].ID {
+		t.Fatalf("unexpected image calls: %+v", b.calls)
 	}
 }

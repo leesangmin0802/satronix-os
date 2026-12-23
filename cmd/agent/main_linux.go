@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/securityadmin"
 	"github.com/leesangmin0802/satronix-os/internal/sharing"
 	"github.com/leesangmin0802/satronix-os/internal/smartadmin"
+	"github.com/leesangmin0802/satronix-os/internal/storage"
 	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
 	"github.com/leesangmin0802/satronix-os/internal/tlsadmin"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
@@ -115,6 +117,7 @@ func main() {
 		} else {
 			files.Permissions = sharingManager.SharesFor
 			files.CheckAccess = sharingManager.CheckAccess
+			files.UserLimits = sharingManager.LimitsFor
 			defer files.Close()
 		}
 	}
@@ -270,6 +273,200 @@ func main() {
 				LynisScore:           s.LynisScore,
 			}
 		},
+		CollectAlerts: func(ctx context.Context) []systemadmin.SystemAlert {
+			alerts := []systemadmin.SystemAlert{}
+			if sharingManager != nil {
+				s := sharingManager.Snapshot(ctx)
+				if s.ConfigurationChanged {
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:       "conflict-sharing",
+						Severity: "warning",
+						Category: "service",
+						Title:    "SMB 공유 설정 외부 변경 감지",
+						Detail:   s.ConfigurationIssue,
+						Href:     "#/files/services",
+					})
+				} else if s.Enabled && !s.Active {
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:       "service-smb-down",
+						Severity: "error",
+						Category: "service",
+						Title:    "SMB 파일 공유 서비스가 중지됨",
+						Detail:   "활성화 상태이지만 서비스가 실행 중이지 않습니다.",
+						Href:     "#/files/services",
+					})
+				}
+			}
+			if firewallManager != nil {
+				f := firewallManager.Snapshot(ctx)
+				if f.ConfigConflict {
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:       "conflict-firewall",
+						Severity: "warning",
+						Category: "security",
+						Title:    "방화벽 설정 외부 변경 감지",
+						Detail:   f.ConfigIssue,
+						Href:     "#/connectivity/security",
+					})
+				} else if f.PackageInstalled && !f.Active {
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:       "firewall-disabled",
+						Severity: "info",
+						Category: "security",
+						Title:    "방화벽이 비활성화되어 있습니다",
+						Detail:   "보안 강화를 위해 허용된 서비스 포트만 열도록 방화벽을 켜는 것이 좋습니다.",
+						Href:     "#/connectivity/security",
+					})
+				}
+			}
+			if networkManager != nil {
+				if n, err := networkManager.Snapshot(ctx); err == nil {
+					if n.NetplanConflict {
+						alerts = append(alerts, systemadmin.SystemAlert{
+							ID:       "conflict-network",
+							Severity: "warning",
+							Category: "service",
+							Title:    "네트워크 설정(Netplan) 외부 변경 감지",
+							Detail:   n.NetplanIssue,
+							Href:     "#/connectivity/network",
+						})
+					}
+					if n.MDNS.Conflict {
+						alerts = append(alerts, systemadmin.SystemAlert{
+							ID:       "conflict-mdns",
+							Severity: "warning",
+							Category: "service",
+							Title:    "mDNS 설정 외부 변경 감지",
+							Detail:   n.MDNS.ConflictIssue,
+							Href:     "#/connectivity/network",
+						})
+					}
+				}
+			}
+			if tlsManager != nil {
+				t := tlsManager.Snapshot(ctx)
+				if t.ConfigConflict {
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:       "conflict-tls",
+						Severity: "warning",
+						Category: "security",
+						Title:    "HTTPS/TLS 설정 외부 변경 감지",
+						Detail:   t.ConfigIssue,
+						Href:     "#/connectivity/security",
+					})
+				}
+				if t.Enabled && t.Certificate.Present && t.Certificate.NotAfter != nil {
+					remaining := time.Until(*t.Certificate.NotAfter)
+					if remaining <= 0 {
+						alerts = append(alerts, systemadmin.SystemAlert{
+							ID:       "tls-expired",
+							Severity: "error",
+							Category: "security",
+							Title:    "HTTPS 인증서가 만료되었습니다",
+							Detail:   t.Certificate.Subject,
+							Href:     "#/connectivity/security",
+						})
+					} else if remaining <= 30*24*time.Hour {
+						alerts = append(alerts, systemadmin.SystemAlert{
+							ID:       "tls-expiring",
+							Severity: "warning",
+							Category: "security",
+							Title:    fmt.Sprintf("HTTPS 인증서 만료 임박 (%d일 남음)", int(remaining.Hours()/24)+1),
+							Detail:   t.Certificate.Subject,
+							Href:     "#/connectivity/security",
+						})
+					}
+				}
+			}
+			if securityManager != nil {
+				sec := securityManager.DashboardSummary()
+				if sec.LynisWarnings > 0 {
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:       "security-lynis-warnings",
+						Severity: "warning",
+						Category: "security",
+						Title:    fmt.Sprintf("보안 감사(Lynis) 경고 %d건", sec.LynisWarnings),
+						Detail:   "보안 점검 항목을 확인하고 권장 조치를 적용하세요.",
+						Href:     "#/connectivity/security",
+					})
+				}
+			}
+			if inv, err := storage.Read(ctx); err == nil {
+				if !inv.SystemIdentified {
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:       "storage-system-unidentified",
+						Severity: "warning",
+						Category: "storage",
+						Title:    "시스템 디스크 식별 확인 필요",
+						Detail:   "일부 디스크 역할이 미확인 상태입니다. 디스크 관리에서 확인하세요.",
+						Href:     "#/storage/disks",
+					})
+				}
+				for _, arr := range inv.Arrays {
+					if arr.Degraded != nil && *arr.Degraded > 0 {
+						alerts = append(alerts, systemadmin.SystemAlert{
+							ID:       "raid-degraded-" + arr.Device,
+							Severity: "error",
+							Category: "storage",
+							Title:    fmt.Sprintf("RAID 배열 성능 저하 (%s)", arr.Device),
+							Detail:   fmt.Sprintf("저하된 구성원 %d개 · %s", *arr.Degraded, arr.State),
+							Href:     "#/storage/raid",
+						})
+					} else if arr.SyncAction != "" && arr.SyncAction != "idle" {
+						alerts = append(alerts, systemadmin.SystemAlert{
+							ID:       "raid-sync-" + arr.Device,
+							Severity: "info",
+							Category: "storage",
+							Title:    fmt.Sprintf("RAID 배열 동기화 진행 중 (%s)", arr.Device),
+							Detail:   arr.SyncAction,
+							Href:     "#/storage/raid",
+						})
+					}
+				}
+				for _, vol := range inv.Volumes {
+					if vol.SizeBytes != nil && *vol.SizeBytes > 0 && vol.UsedBytes != nil {
+						pct := int((*vol.UsedBytes * 100) / *vol.SizeBytes)
+						if pct >= 95 {
+							alerts = append(alerts, systemadmin.SystemAlert{
+								ID:       "volume-full-" + vol.Device,
+								Severity: "error",
+								Category: "storage",
+								Title:    fmt.Sprintf("볼륨 용량 부족 (%s · %d%% 사용)", vol.Label, pct),
+								Detail:   vol.Device,
+								Href:     "#/storage/volumes",
+							})
+						} else if pct >= 85 {
+							alerts = append(alerts, systemadmin.SystemAlert{
+								ID:       "volume-warn-" + vol.Device,
+								Severity: "warning",
+								Category: "storage",
+								Title:    fmt.Sprintf("볼륨 용량 주의 (%s · %d%% 사용)", vol.Label, pct),
+								Detail:   vol.Device,
+								Href:     "#/storage/volumes",
+							})
+						}
+					}
+				}
+			}
+			if entries, _, err := (systemadmin.LinuxBackend{}).ObserveLogs(ctx, systemadmin.LogQuery{Source: "all", Level: "err", Limit: 4}); err == nil {
+				for idx, entry := range entries {
+					msg := entry.Message
+					if len(msg) > 140 {
+						msg = msg[:137] + "..."
+					}
+					alerts = append(alerts, systemadmin.SystemAlert{
+						ID:        fmt.Sprintf("journal-%d-%s", idx, entry.Timestamp),
+						Severity:  "error",
+						Category:  "system",
+						Title:     fmt.Sprintf("시스템 오류 로그 (%s)", entry.Unit),
+						Detail:    msg,
+						Href:      "#/system/logs",
+						Timestamp: entry.Timestamp,
+					})
+				}
+			}
+			return alerts
+		},
 	})
 	if err != nil {
 		log.Printf("System management unavailable: %v", err)
@@ -293,7 +490,9 @@ func main() {
 				obs.SMB = sharingManager.Snapshot(ctx).Active
 			}
 			if sftpManager != nil {
-				obs.SFTP = sftpManager.Status().Active
+				st := sftpManager.Status()
+				obs.SFTP = st.Active
+				obs.SFTPPort = st.Port
 			}
 			if networkManager != nil {
 				if snap, err := networkManager.Snapshot(ctx); err == nil {
@@ -307,6 +506,9 @@ func main() {
 		log.Printf("Firewall management unavailable: %v", err)
 	} else {
 		defer firewallManager.Close()
+		if sftpManager != nil {
+			sftpManager.OnChange = firewallManager.SyncIfEnabled
+		}
 	}
 	syncFirewallAfter := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

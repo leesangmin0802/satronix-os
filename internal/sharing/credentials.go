@@ -103,12 +103,40 @@ func (m *Manager) validIdentity(id Identity) bool {
 	var revision string
 	return m.db.QueryRow(`SELECT revision FROM file_credentials WHERE name=?`, id.Username).Scan(&revision) == nil && revision == id.Revision
 }
+func (m *Manager) bumpRevision(name string) error {
+	_, err := m.db.Exec(`UPDATE file_credentials SET revision=? WHERE name=?`, uuid.NewString(), name)
+	return err
+}
+
+func (m *Manager) LimitsFor(name string) (quotaMB int, speedKBps int) {
+	if name == "" || name == "admin" {
+		return 0, 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	index := userIndex(m.state, name)
+	if index < 0 || m.state.Users[index].Deleted {
+		return 0, 0
+	}
+	return EffectiveLimits(m.state, m.state.Users[index])
+}
+
 func (m *Manager) SharesFor(ctx context.Context, id Identity) []AccessibleShare {
+	return m.SharesForService(ctx, id, "webFiles")
+}
+
+func (m *Manager) SharesForService(ctx context.Context, id Identity, service string) []AccessibleShare {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	result := []AccessibleShare{}
 	if m.pending != nil || !m.validIdentity(id) {
 		return result
+	}
+	if id.Username != "admin" {
+		index := userIndex(m.state, id.Username)
+		if index < 0 || !EffectiveService(m.state, m.state.Users[index], service) {
+			return result
+		}
 	}
 	volumes := m.backend.Volumes(ctx)
 	for _, share := range m.state.Shares {
@@ -142,8 +170,13 @@ func (m *Manager) SharesFor(ctx context.Context, id Identity) []AccessibleShare 
 	return result
 }
 
-// CheckAccess is used for already-open SFTP handles, without re-running the disk inventory.
+// CheckAccess is used for already-open Web File Manager handles, without re-running the disk inventory.
 func (m *Manager) CheckAccess(id Identity, shareID string, write bool) bool {
+	return m.CheckAccessService(id, shareID, write, "webFiles")
+}
+
+// CheckAccessService verifies handle access for a specific service ("webFiles", "sftp", etc.).
+func (m *Manager) CheckAccessService(id Identity, shareID string, write bool, service string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.pending != nil || !m.validIdentity(id) {
@@ -155,6 +188,10 @@ func (m *Manager) CheckAccess(id Identity, shareID string, write bool) bool {
 	}
 	if id.Username == "admin" {
 		return true
+	}
+	index := userIndex(m.state, id.Username)
+	if index < 0 || !EffectiveService(m.state, m.state.Users[index], service) {
+		return false
 	}
 	readers, writers := permissions(m.state, m.state.Shares[i])
 	names := readers

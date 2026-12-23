@@ -24,6 +24,9 @@ let configBackup;
 let setupWizard;
 let packageControls;
 let systemAdmin;
+let logCenter;
+let dockerComponents;
+let sharingComponents;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -46,6 +49,9 @@ before(async () => {
   setupWizard = await server.ssrLoadModule("/src/setup-wizard.tsx");
   packageControls = await server.ssrLoadModule("/src/package-controls.tsx");
   systemAdmin = await server.ssrLoadModule("/src/system-admin.tsx");
+  logCenter = await server.ssrLoadModule("/src/logs.tsx");
+  dockerComponents = await server.ssrLoadModule("/src/docker.tsx");
+  sharingComponents = await server.ssrLoadModule("/src/sharing.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -89,12 +95,19 @@ test("compact navigation retains its logo and all new menu groups", () => {
   assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=|brand-wordmark/);
   assert.doesNotMatch(markup, /class="topbar"|class="breadcrumbs"/);
   assert.match(markup, /aria-expanded="false"/);
-  for (const label of ["대시보드", "Docker", "파일 관리자", "저장소", "디스크 관리", "볼륨 관리", "RAID 관리", "외장 장치", "파일 공유", "네트워크 및 보안", "백업 및 복원", "시스템", "시스템 정보", "패키지", "관리자 계정"]) assert.ok(sidebar.includes(label), label);
-  assert.equal(Object.keys(navigation.pages).length, 21);
+  for (const label of ["대시보드", "패키지", "파일 관리자", "저장소", "디스크 관리", "볼륨 관리", "RAID 관리", "외장 장치", "파일 공유", "네트워크 및 보안", "백업 및 복원", "시스템", "시스템 정보", "로그 센터", "시스템 초기화"]) assert.ok(sidebar.includes(label), label);
+  assert.ok(!sidebar.includes(">Docker<"), "Docker should be removed from sidebar");
+  assert.ok(!sidebar.includes(">관리자 계정<"), "Admin account tab should move to Users");
+  assert.equal(Object.keys(navigation.pages).length, 20);
   for (const [page, { path }] of Object.entries(navigation.pages)) {
     assert.ok(sidebar.includes(path), path);
     assert.equal(navigation.pageFromHash(path), page);
   }
+  assert.equal(navigation.pageFromHash("#/docker"), "packages");
+  assert.equal(navigation.pageFromHash("#/system/admin"), "users");
+  assert.equal(navigation.packageContainersFromHash("#/docker"), true);
+  assert.equal(navigation.packageContainersFromHash("#/packages/containers"), true);
+  assert.equal(navigation.packageContainersFromHash("#/packages"), false);
   assert.equal(navigation.pageFromHash("#/settings/system-info"), "system-info");
   assert.equal(navigation.pageFromHash("#/connectivity/external"), "security");
   assert.equal(navigation.pageFromHash("#/maintenance/recovery"), "settings-backup");
@@ -112,9 +125,12 @@ test("the HTTP warning is conditional and the notification panel remains present
   assert.doesNotMatch(https, /HTTP 연결/);
 });
 
-test("capacity uses decimal MB and GB", () => {
+test("capacity uses decimal MB and GB rounded to 2 decimal places", () => {
   assert.equal(capacity.formatCapacity(4_800_000_000, "MB"), "4,800");
   assert.equal(capacity.formatCapacity(4_800_000_000, "GB"), "4.8");
+  assert.equal(capacity.formatCapacity(1_234_567_890, "GB"), "1.23");
+  assert.equal(capacity.formatStorageCapacity(512_345_678), "512.35 MB");
+  assert.equal(capacity.formatStorageCapacity(1_234_567_890), "1.23 GB");
   assert.equal(capacity.formatCapacity(0, "GB"), "0");
   assert.equal(capacity.formatCapacity(null, "GB"), "—");
 });
@@ -130,13 +146,29 @@ test("live dashboard displays memory in MB, storage in GB, measured charts, live
       { ip: "192.168.64.1", protocol: "web", user: "admin", lastSeen: "2026-12-22T15:00:00Z" },
       { ip: "192.168.64.10", protocol: "ssh" },
     ],
+    alerts: [
+      { id: "service-smb-down", severity: "error", category: "service", title: "SMB 파일 공유 서비스가 중지됨", detail: "서비스 상태 확인 필요", href: "#/files/services" },
+    ],
   };
+  const processes = {
+    total: 42,
+    running: 2,
+    sleeping: 40,
+    zombie: 0,
+    processes: [
+      { pid: 100, name: "satronix-api", user: "satronix-api", state: "R", threads: 4, memoryBytes: 59_000_000, cpuPercent: 1.5, command: "/opt/satronix-os/current/satronix-api" },
+    ],
+    observedAt: "2026-12-23T00:00:00Z",
+  };
+  const statusWithCache = { ...status, memory: { totalBytes: 4_000_000_000, usedBytes: 1_200_000_000, cachedBytes: 900_000_000 } };
   const markup = renderToStaticMarkup(createElement(dashboard.Dashboard, {
-    insecure: false, connection: "connected", status, samples, storage, overview,
+    insecure: false, connection: "connected", status: statusWithCache, samples, storage, overview, processes, onLogout: async () => {},
   }));
   assert.match(markup, /서버 연결됨/);
+  assert.match(markup, /로그아웃/);
   assert.match(markup, /15.2<span>%<\/span>/);
   assert.match(markup, /1,200<span>MB<\/span>/);
+  assert.match(markup, /캐시 900 MB/);
   assert.match(markup, /20<span>GB<\/span>/);
   assert.match(markup, /1.3<span>KB\/s<\/span>/);
   assert.match(markup, /aria-label="CPU 사용량 \(%\)"/);
@@ -147,6 +179,12 @@ test("live dashboard displays memory in MB, storage in GB, measured charts, live
   assert.match(markup, /192\.168\.64\.10/);
   assert.match(markup, /웹 UI/);
   assert.match(markup, /satronix\.local/);
+  assert.match(markup, /SMB 파일 공유 서비스가 중지됨/);
+  assert.match(markup, /사용 중인 프로세스/);
+  assert.doesNotMatch(markup, /<button[^>]*>[\s\S]*?사용 중인 프로세스<\/button>/);
+  assert.doesNotMatch(markup, /현재 확인된 SMART 경고가 없습니다/);
+  assert.match(markup, /satronix-api/);
+  assert.match(markup, /59 MB/);
   assert.doesNotMatch(markup, /value="TB"|용량 단위/);
 });
 
@@ -166,14 +204,31 @@ test("all settings routes have a rendered page", () => {
   }
 });
 
-test("package landing page shows latest badge, manage button, and search/add controls", () => {
+test("package landing page shows latest badge, manage button, containers shortcut, and search/add controls", () => {
   const installed = [{ application: "docker", name: "docker.io", version: "28.0.0", candidate: "28.0.0" }];
   const control = { busy: false, manage: () => {}, external: async () => {} };
   const markup = renderToStaticMarkup(createElement(packages.PackageManager, { inventory: { state: "ready", packages: installed }, onRetry: () => {}, control }));
-  for (const field of ["설치된 패키지", "설치된 패키지 검색", "추가", "Docker", "docker.io", "28.0.0", "최신 버전", "관리", "설치됨"]) assert.ok(markup.includes(field), field);
-  assert.doesNotMatch(markup, /Plex Media Server|Java Runtime|PHP|Web Server/);
+  for (const field of ["설치된 패키지", "설치된 패키지 검색", "추가", "Docker", "docker.io", "28.0.0", "최신 버전", "관리", "컨테이너", "설치됨", "최근 작업"]) assert.ok(markup.includes(field), field);
+  assert.doesNotMatch(markup, /Plex Media Server|Java Runtime|PHP|Web Server|기본 패키지/);
   assert.equal(packageControls.isPackageLatest(installed[0]), true);
   assert.equal(packageControls.isPackageLatest({ name: "docker.io", version: "28.0.0", candidate: "28.1.0" }), false);
+  const pageMarkup = renderToStaticMarkup(createElement(packages.PackagesPage));
+  for (const field of ["패키지", "최근 작업"]) assert.ok(pageMarkup.includes(field), field);
+  const dockerMarkup = renderToStaticMarkup(createElement(dockerComponents.DockerPage));
+  assert.match(dockerMarkup, /<h1>컨테이너<\/h1>/);
+  const jobsButtonMarkup = renderToStaticMarkup(createElement(packageControls.PackageJobsDialog, {
+    jobs: [{ id: "job-1", action: "update", name: "curl", state: "running", updatedAt: "2026-12-23T00:00:00Z" }],
+  }));
+  assert.match(jobsButtonMarkup, /최근 작업/);
+  const jobsListMarkup = renderToStaticMarkup(createElement(packageControls.PackageJobs, {
+    jobs: [
+      { id: "job-1", action: "update", name: "curl", state: "running", updatedAt: "2026-12-23T00:00:00Z" },
+      { id: "job-2", action: "install", name: "nginx", state: "complete", updatedAt: "2026-12-23T00:01:00Z" },
+    ],
+    onDeleteJob: async () => {},
+  }));
+  assert.match(jobsListMarkup, /설치 nginx 작업 기록 삭제/);
+  assert.doesNotMatch(jobsListMarkup, /업데이트 curl 작업 기록 삭제/);
   const empty = renderToStaticMarkup(createElement(packages.PackageManager, { inventory: { state: "ready", packages: [] }, onRetry: () => {} }));
   assert.match(empty, /설치된 패키지가 없습니다/);
   assert.doesNotMatch(empty, /Docker/);
@@ -182,21 +237,82 @@ test("package landing page shows latest badge, manage button, and search/add con
   assert.doesNotMatch(unavailable, /설치된 패키지가 없습니다/);
 });
 
-test("catalog contains selectable application descriptions, marks Docker installed and disables actual installation", () => {
+test("catalog contains recommended packages without marking Docker as bundled default", () => {
   const markup = renderToStaticMarkup(createElement(packages.PackageCatalog, { installed: [{ application: "docker", name: "docker.io", version: "28.0.0" }] }));
-  for (const field of ["설치할 패키지 검색", "Docker", "기본 패키지", "설치됨", "Plex Media Server", "Java Runtime", "PHP", "Web Server"]) assert.ok(markup.includes(field), field);
+  for (const field of ["설치할 패키지 검색", "Docker", "설치됨", "Plex Media Server", "Java Runtime", "PHP", "Web Server", "PostgreSQL", "Redis"]) assert.ok(markup.includes(field), field);
+  assert.doesNotMatch(markup, /기본 패키지/);
   assert.match(markup, /<button[^>]*disabled=""[^>]*>설치<\/button>/);
 });
 
 
-test("administrator settings provide active password and logout controls", () => {
-  assert.equal(navigation.pageFromHash("#/system/admin"), "admin-settings");
-  const markup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "admin-settings", status, connection: "connected", admin, storage }));
-  for (const field of ["관리자 계정", "관리자 ID", "admin", "인증됨", "비밀번호 변경", "현재 비밀번호", "새 비밀번호 확인", "로그인 보안", "첫 로그인 시 비밀번호 변경", "반복 로그인 실패 차단", "로그아웃"]) assert.ok(markup.includes(field), field);
-  const passwordFields = markup.match(/<input[^>]*type="password"[^>]*>/g) ?? [];
-  assert.equal(passwordFields.length, 3);
-  for (const field of passwordFields) assert.doesNotMatch(field, /disabled=""|value="[^"]+"/);
-  assert.match(markup, /<button[^>]*type="submit"[^>]*>비밀번호 변경<\/button>/);
+test("users page integrates unified admin/user/group management controls and built-in groups", () => {
+  assert.equal(navigation.pageFromHash("#/system/admin"), "users");
+  const markup = renderToStaticMarkup(createElement(settings.SettingsPage, {
+    page: "users",
+    status,
+    connection: "connected",
+    admin: { ...admin, session: { ...admin.session, email: "admin@satronix.local", description: "Root Admin" } },
+    storage,
+  }));
+  for (const field of ["관리자 계정", "admin", "시스템 웹 관리자", "인증됨", "admin@satronix.local", "Root Admin", "관리"]) assert.ok(markup.includes(field), field);
+  assert.doesNotMatch(markup, /권한 · 로그인 보안/);
+
+  const groups = [
+    { name: "administrators", description: "관리자 그룹", system: true },
+    { name: "http", description: "웹 서버 그룹", system: true },
+    { name: "users", description: "기본 사용자 그룹", system: true, services: { smb: "allow", sftp: "deny" } },
+  ];
+  const users = [
+    {
+      name: "alice",
+      email: "alice@satronix.local",
+      description: "Design Lead",
+      groups: ["users"],
+      enabled: true,
+      disallowPasswordChange: true,
+      quotaMb: 2048,
+      speedLimitKbps: 4096,
+      services: { webFiles: "allow" },
+    },
+  ];
+  const usersMarkup = renderToStaticMarkup(createElement(sharingComponents.UsersPage, {
+    data: { enabled: true, active: true, users, groups, shares: [], volumes: [], configurationChanged: false },
+    apply: async () => {},
+    disabled: false,
+  }));
+  for (const field of ["alice", "alice@satronix.local", "Design Lead", "2,048 MB · 4,096 KB/s", "비밀번호 변경 제한", "users", "관리"]) {
+    assert.ok(usersMarkup.includes(field), field);
+  }
+  const groupsMarkup = renderToStaticMarkup(createElement(sharingComponents.UsersPage, {
+    data: { enabled: true, active: true, users, groups, shares: [], volumes: [], configurationChanged: false },
+    apply: async () => {},
+    disabled: false,
+    defaultTab: "groups",
+  }));
+  for (const field of ["administrators", "http", "users", "시스템 기본", "관리자 그룹", "기본 사용자 그룹", "alice", "관리"]) {
+    assert.ok(groupsMarkup.includes(field), field);
+  }
+  assert.equal(sharingComponents.effectiveServiceAccess(users[0], groups, "webFiles"), "allow");
+  assert.equal(sharingComponents.effectiveServiceAccess(users[0], groups, "sftp"), "deny");
+  assert.equal(sharingComponents.effectiveShareAccess(users[0], {
+    id: "s1",
+    name: "Docs",
+    volumeId: "v1",
+    recycle: true,
+    archived: false,
+    grants: [{ kind: "group", name: "users", access: "read" }],
+  }), "read");
+});
+
+test("file services renders uniform ordered list and keeps extension modules behind popup", () => {
+  const markup = renderToStaticMarkup(createElement(sharingComponents.SharingPage, { page: "file-services", admin }));
+  const webIdx = markup.indexOf("웹 파일 관리자");
+  const smbIdx = markup.indexOf("SMB · SMB 3");
+  const ftpIdx = markup.indexOf("FTP (기본)");
+  assert.ok(webIdx !== -1 && smbIdx !== -1 && ftpIdx !== -1);
+  assert.ok(webIdx < smbIdx && smbIdx < ftpIdx);
+  for (const field of ["확장 모듈", "새로고침", "관리", "SMB · SMB 3 활성화", "FTP (기본) 활성화"]) assert.ok(markup.includes(field), field);
+  assert.doesNotMatch(markup, /기본 내장 서비스|게시된 공유 폴더|연결 정보|SFTP|WebDAV/);
 });
 
 test("initial application and first login screens do not render management data", () => {
@@ -218,7 +334,9 @@ test("storage management renders system and data disks, partitions, mounted volu
   const disks = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage }));
   for (const field of ["/dev/vda", "/dev/vdb", "System Fixture", "Data Fixture", "시스템 디스크", "데이터 디스크", "보호 대상", "파티션 목록", "/dev/vda1", "마운트 없음"]) assert.ok(disks.includes(field), field);
   const volumes = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "volumes", storage }));
-  for (const field of ["볼륨 관리", "/dev/vda1", "ext4", "시스템 볼륨", "사용량 (GB)", "총 용량 (GB)", "볼륨 생성"]) assert.ok(volumes.includes(field), field);
+  for (const field of ["볼륨 관리", "/dev/vda1", "ext4", "시스템 볼륨", "사용량", "총 용량", "1.2 GB", "31 GB", "볼륨 생성", "관리"]) assert.ok(volumes.includes(field), field);
+  assert.equal(capacity.formatStorageCapacity(500_000_000), "500 MB");
+  assert.equal(capacity.formatStorageCapacity(2_500_000_000), "2.5 GB");
   assert.match(volumes, /<button[^>]*disabled=""[^>]*>[\s\S]*?볼륨 생성<\/button>/);
   const raid = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "raid", storage }));
   assert.match(raid, /구성된 RAID 배열이 없습니다/);
@@ -239,7 +357,7 @@ test("SMART disk cards distinguish measured warning and unsupported devices", ()
     ],
   }};
   const disks = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage, smart }));
-  for (const label of ["SMART 상태", "SMART 상세", "미지원", "42 °C", "주의"]) assert.ok(disks.includes(label), label);
+  for (const label of ["SMART 상태", "관리", "미지원", "42 °C", "주의"]) assert.ok(disks.includes(label), label);
   const summary = renderToStaticMarkup(createElement(dashboard.Dashboard, { insecure: false, status, storage, smart }));
   assert.match(summary, /보류 섹터 감지/);
   assert.match(summary, /\/dev\/vdb/);
@@ -286,8 +404,21 @@ test("network view renders mDNS discovery, interface controls, pending rollback 
     revision: 2,
   };
   const markup = renderToStaticMarkup(createElement(networkComponents.NetworkView, { snapshot, status }));
-  for (const text of ["satronix.local", "enp0s1", "192.168.64.2", "네트워크 설정 확인 대기 중", "변경 유지 확정", "지금 이전 설정으로 복구", "외부 네트워크 설정 변경 감지", "192.168.64.50"]) {
+  for (const text of ["satronix.local", "enp0s1", "192.168.64.2", "네트워크 설정 확인 대기 중", "변경 유지 확정", "지금 이전 설정으로 복구", "외부 네트워크 설정 변경 감지", "192.168.64.50", "트래픽 제어 (QoS)"]) {
     assert.ok(markup.includes(text), text);
+  }
+  const trafficMarkup = renderToStaticMarkup(createElement(networkComponents.NetworkView, {
+    snapshot: {
+      ...snapshot,
+      trafficRules: [
+        { id: "qos-1", interface: "enp0s1", protocol: "tcp", portStart: 445, portEnd: 445, guaranteedKbps: 5000, maxKbps: 20000, priority: "high", comment: "SMB cap", enabled: true },
+      ],
+    },
+    status,
+    defaultTab: "traffic",
+  }));
+  for (const text of ["QoS 규칙 추가", "enp0s1", "TCP · 445", "5,000 / 20,000 KB/s", "높음", "SMB cap"]) {
+    assert.ok(trafficMarkup.includes(text), text);
   }
 });
 
@@ -304,8 +435,11 @@ test("firewall view renders active status, service ports, custom rules, pending 
       { id: "smb", protocol: "tcp", port: 445, serviceActive: false, allowed: false },
     ],
     rules: [
-      { id: "11111111-1111-1111-1111-111111111111", protocol: "tcp", portStart: 8096, portEnd: 8096, sourceCidr: "192.168.64.0/24", comment: "미디어", enabled: true },
+      { id: "11111111-1111-1111-1111-111111111111", action: "accept", protocol: "tcp", portStart: 8096, portEnd: 8096, sourceCidr: "192.168.64.0/24", comment: "미디어", enabled: true },
+      { id: "22222222-2222-2222-2222-222222222222", action: "drop", protocol: "all", portStart: 0, portEnd: 0, sourceCidr: "203.0.113.5/32", comment: "차단 대상", enabled: true },
     ],
+    autoBlock: { enabled: true, maxAttempts: 5, windowMinutes: 5, blockMinutes: 60, allowCidrs: ["192.168.64.0/24"] },
+    blockedIps: [{ cidr: "198.51.100.42/32", reason: "auto", createdAt: new Date().toISOString() }],
     pending: {
       action: "policy",
       previousEnabled: false,
@@ -320,7 +454,7 @@ test("firewall view renders active status, service ports, custom rules, pending 
     revision: 3,
   };
   const markup = renderToStaticMarkup(createElement(securityComponents.FirewallView, { snapshot }));
-  for (const text of ["방화벽", "활성 · 보호중", "8080/tcp", "445/tcp", "8096", "미디어", "방화벽 설정 확인 대기 중", "외부 방화벽 설정 변경 감지", "HTTPS 및 인증서"]) {
+  for (const text of ["방화벽", "활성 · 보호중", "8080/tcp", "445/tcp", "8096", "미디어", "차단 대상", "허용", "차단", "자동 차단 · 차단 IP 목록", "198.51.100.42/32", "방화벽 설정 확인 대기 중", "외부 방화벽 설정 변경 감지", "HTTPS 및 인증서"]) {
     assert.ok(markup.includes(text), text);
   }
 });
@@ -339,7 +473,7 @@ test("SSH, time/region, and external devices views render real management contro
   const ext = renderToStaticMarkup(createElement(systemAdmin.ExternalDevicesView, {
     snapshot: { available: true, devices: [{ device: "/dev/sdc", model: "USB Backup", serial: "S1", transport: "usb", sizeBytes: 24_000_000_000, filesystem: "btrfs", mountPoints: [], inUse: false, backupRegistered: true, partitions: [] }] },
   }));
-  for (const text of ["/dev/sdc", "USB Backup", "24 GB", "백업 저장소 등록됨"]) assert.ok(ext.includes(text), text);
+  for (const text of ["/dev/sdc", "USB Backup", "24 GB", "백업 저장소 등록됨", "관리"]) assert.ok(ext.includes(text), text);
 });
 
 test("TLS view renders HTTPS policy, pending rollback, certificate info, conflict, and dashboard HTTPS status", () => {
@@ -384,6 +518,37 @@ test("TLS view renders HTTPS policy, pending rollback, certificate info, conflic
     configIssue: "/etc/satronix/tls/cert.pem · 외부 변경",
     lastRollbackReason: "",
     revision: 4,
+    certificates: [
+      {
+        id: "cert-1",
+        name: "기본 운영 인증서",
+        isDefault: true,
+        services: ["web-https"],
+        info: {
+          present: true,
+          source: "letsencrypt",
+          subject: "CN=nas.example.com",
+          issuer: "CN=R10",
+          notAfter: "2027-03-01T00:00:00Z",
+          fingerprintSha256: "AA:BB:CC:DD",
+        },
+        createdAt: "2026-12-01T00:00:00Z",
+      },
+      {
+        id: "cert-2",
+        name: "보조 내부 인증서",
+        isDefault: false,
+        info: {
+          present: true,
+          source: "self_signed",
+          subject: "CN=satronix.local",
+          issuer: "CN=satronix.local",
+          notAfter: "2027-12-01T00:00:00Z",
+          fingerprintSha256: "11:22:33:44",
+        },
+        createdAt: "2026-12-02T00:00:00Z",
+      },
+    ],
   };
   const markup = renderToStaticMarkup(createElement(tlsComponents.TLSView, { snapshot }));
   for (const text of [
@@ -396,9 +561,14 @@ test("TLS view renders HTTPS policy, pending rollback, certificate info, conflic
     "외부 TLS 설정 또는 인증서 변경 감지",
     "CN=nas.example.com",
     "AA:BB:CC:DD",
+    "기본 운영 인증서",
+    "보조 내부 인증서",
+    "기본 인증서",
+    "웹 관리 콘솔 (HTTPS)",
     "자체 서명 생성",
     "인증서 등록",
     "Let&#x27;s Encrypt",
+    "CSR 생성",
     "HTTP-01 인증 및 인증서 발급을 진행 중입니다",
   ]) {
     assert.ok(markup.includes(text), text);
@@ -445,8 +615,41 @@ test("security audit, system updates, and dashboard reboot/security alerts rende
       revision: 2,
     },
   }));
-  for (const text of ["Lynis 보안 점수", "74 / 100", "PKGS-7388", "CVE-2026-10001", "libssl3t64", "전체 점검 실행"]) {
+  for (const text of ["Lynis 보안 점수", "74 / 100", "목록 펼치기 (1개)", "목록 펼치기 (2개)", "전체 점검 실행"]) {
     assert.ok(auditMarkup.includes(text), text);
+  }
+  assert.doesNotMatch(auditMarkup, /PKGS-7388|CVE-2026-10001/);
+
+  const expandedAuditMarkup = renderToStaticMarkup(createElement(securityAudit.SecurityAuditView, {
+    defaultExpanded: true,
+    snapshot: {
+      available: true,
+      lynisInstalled: true,
+      debsecanInstalled: true,
+      running: false,
+      lastRunAt: "2026-12-23T00:00:00Z",
+      lynis: {
+        available: true,
+        version: "3.1.4",
+        hardeningIndex: 74,
+        warningCount: 1,
+        suggestionCount: 1,
+        warnings: [{ testId: "PKGS-7388", severity: "warning", summary: "보안 저장소 확인 필요" }],
+        suggestions: [{ testId: "SSH-7408", severity: "suggestion", summary: "SSH 포워딩 비활성화 권장" }],
+      },
+      debsecan: {
+        available: true,
+        suite: "trixie",
+        totalCves: 1,
+        fixableCves: 1,
+        affectedPackages: 1,
+        findings: [{ cve: "CVE-2026-10001", package: "libssl3t64", installedVersion: "3.5.0-1", summary: "TLS vuln", fixedInSuite: true, fixedNote: "fixed in trixie-security" }],
+      },
+      revision: 2,
+    },
+  }));
+  for (const text of ["목록 접기", "PKGS-7388", "CVE-2026-10001", "libssl3t64"]) {
+    assert.ok(expandedAuditMarkup.includes(text), text);
   }
 
   const updatesMarkup = renderToStaticMarkup(createElement(updatesComponents.SystemUpdatesView, {
@@ -531,6 +734,24 @@ test("settings backup, restore validation, and explicit system reset views rende
   for (const text of ["시스템 설정 및 관리자 계정 초기화", "초기화되는 항목", "보존되는 항목 (삭제되지 않음)", "시스템 초기화 실행"]) {
     assert.ok(resetMarkup.includes(text), text);
   }
+
+  const logMarkup = renderToStaticMarkup(createElement(logCenter.LogCenterView, {
+    snapshot: {
+      available: true,
+      source: "all",
+      level: "all",
+      limit: 200,
+      sources: [{ id: "all", label: "전체 시스템" }, { id: "ssh", label: "SSH" }],
+      entries: [{ timestamp: "2026-12-23T00:00:00Z", unit: "ssh.service", level: "info", priority: 6, message: "Accepted publickey for root" }],
+      truncated: false,
+      observedAt: "2026-12-23T00:00:00Z",
+    },
+  }));
+  for (const text of ["전체 시스템", "조회된 로그", "ssh.service", "Accepted publickey for root", "전체 복사", "로그 저장 (.log)"]) {
+    assert.ok(logMarkup.includes(text), text);
+  }
+  assert.doesNotMatch(logMarkup, /copy-inline-btn/);
+  assert.match(logMarkup, /min-w-0 w-full/);
 });
 
 test("initial setup wizard renders 4 steps and hostname, time, and storage flows", () => {

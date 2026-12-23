@@ -135,6 +135,8 @@ func TestValidationAndRenderNFT(t *testing.T) {
 		"tcp dport 445 accept",
 		"udp dport 5353 accept",
 		"ip saddr 192.168.64.0/24 tcp dport 8096 accept",
+		"icmp type echo-request limit rate 10/second burst 20 packets accept",
+		"icmpv6 type echo-request limit rate 10/second burst 20 packets accept",
 	} {
 		if !strings.Contains(nft, expected) {
 			t.Fatalf("missing %q in nft:\n%s", expected, nft)
@@ -250,5 +252,76 @@ func TestRulesSyncAndExternalConflict(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+}
+
+func TestFirewallDropPriorityAndAutoBlock(t *testing.T) {
+	backend := newFakeBackend()
+	manager, err := Open(t.Context(), t.TempDir(), backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	manager.applyDelay = 5 * time.Millisecond
+	manager.rollbackTimeout = 2 * time.Second
+
+	if _, err := manager.ApplyPolicy(t.Context(), PolicyRequest{Enabled: true, AllowSSH: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, time.Second, func() bool {
+		s := manager.Snapshot(t.Context())
+		return s.Pending != nil && !s.Pending.Applying
+	})
+	if _, err := manager.Confirm(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	s1, err := manager.AddRule(t.Context(), RuleRequest{Action: "drop", Protocol: "all", SourceCIDR: "203.0.113.5", Comment: "Block scanner", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := manager.AddRule(t.Context(), RuleRequest{Action: "accept", Protocol: "tcp", Port: "8096", Comment: "Media", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s2.Rules) != 2 || s2.Rules[0].ID != s1.Rules[0].ID {
+		t.Fatalf("expected preserved rule order: %+v", s2.Rules)
+	}
+	moved, err := manager.MoveRule(t.Context(), MoveRuleRequest{ID: s2.Rules[1].ID, Direction: "up"})
+	if err != nil || moved.Rules[0].ID != s2.Rules[1].ID {
+		t.Fatalf("expected rule moved up: %+v err=%v", moved.Rules, err)
+	}
+
+	ab, err := manager.SetAutoBlock(t.Context(), AutoBlockPolicy{
+		Enabled:       true,
+		MaxAttempts:   3,
+		WindowMinutes: 5,
+		BlockMinutes:  30,
+		AllowCIDRs:    []string{"192.168.64.0/24"},
+	})
+	if err != nil || !ab.AutoBlock.Enabled {
+		t.Fatalf("expected AutoBlock enabled: %+v err=%v", ab.AutoBlock, err)
+	}
+	for i := 0; i < 4; i++ {
+		if manager.RecordAuthFailure(t.Context(), "192.168.64.10:12345") {
+			t.Fatal("allowlisted IP should not be blocked")
+		}
+	}
+	if manager.RecordAuthFailure(t.Context(), "198.51.100.42:5555") || manager.RecordAuthFailure(t.Context(), "198.51.100.42:5555") {
+		t.Fatal("expected block only on 3rd failure")
+	}
+	if !manager.RecordAuthFailure(t.Context(), "198.51.100.42:5555") {
+		t.Fatal("expected block triggered on 3rd failure")
+	}
+	nftData, _, _ := backend.ReadFile(ManagedNFTPath)
+	nft := string(nftData)
+	for _, want := range []string{"ip saddr 198.51.100.42/32 drop", "ip saddr 203.0.113.5/32 drop", "tcp dport 8096 accept"} {
+		if !strings.Contains(nft, want) {
+			t.Fatalf("missing %q in rendered nftables:\n%s", want, nft)
+		}
+	}
+	unblocked, err := manager.RemoveBlockIP(t.Context(), "198.51.100.42")
+	if err != nil || len(unblocked.BlockedIPs) != 0 {
+		t.Fatalf("expected unblocked IP removed: %+v err=%v", unblocked.BlockedIPs, err)
 	}
 }

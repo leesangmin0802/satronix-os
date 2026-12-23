@@ -52,7 +52,7 @@ func registerFiles(mux *http.ServeMux, authentication *auth.Service, service fil
 
 type sftpService interface {
 	SFTP(context.Context) (filemanager.SFTPStatus, error)
-	SetSFTP(context.Context, bool) (filemanager.SFTPStatus, error)
+	SetSFTP(context.Context, *bool, *int) (filemanager.SFTPStatus, error)
 }
 
 func registerSFTP(mux *http.ServeMux, service sftpService) {
@@ -67,6 +67,7 @@ func registerSFTP(mux *http.ServeMux, service sftpService) {
 	mux.HandleFunc("PUT /api/sftp/settings", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Enabled *bool `json:"enabled"`
+			Port    *int  `json:"port"`
 		}
 		if service == nil {
 			filemanager.Reply(w, nil, storage.Failed("sftp_unavailable"))
@@ -75,11 +76,11 @@ func registerSFTP(mux *http.ServeMux, service sftpService) {
 		if !auth.ReadJSONRequest(w, r, &body) {
 			return
 		}
-		if body.Enabled == nil {
+		if body.Enabled == nil && body.Port == nil {
 			filemanager.Reply(w, nil, storage.Failed("invalid_request"))
 			return
 		}
-		result, err := service.SetSFTP(r.Context(), *body.Enabled)
+		result, err := service.SetSFTP(r.Context(), body.Enabled, body.Port)
 		filemanager.Reply(w, result, err)
 	})
 }

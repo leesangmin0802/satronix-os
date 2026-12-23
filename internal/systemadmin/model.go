@@ -50,10 +50,21 @@ type SecurityAlertSummary struct {
 	LynisScore           *int     `json:"lynisScore,omitempty"`
 }
 
+type SystemAlert struct {
+	ID        string `json:"id"`
+	Severity  string `json:"severity"`
+	Category  string `json:"category"`
+	Title     string `json:"title"`
+	Detail    string `json:"detail,omitempty"`
+	Href      string `json:"href,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+}
+
 type Overview struct {
 	Services ServiceStates         `json:"services"`
 	Clients  []ConnectedClient     `json:"clients"`
 	Security *SecurityAlertSummary `json:"security,omitempty"`
+	Alerts   []SystemAlert         `json:"alerts,omitempty"`
 }
 
 type SSHStatus struct {
@@ -113,6 +124,18 @@ type ExternalDevice struct {
 type ExternalDevicesSnapshot struct {
 	Available bool             `json:"available"`
 	Devices   []ExternalDevice `json:"devices"`
+}
+
+type UnmountDeviceRequest struct {
+	Device string `json:"device"`
+}
+
+func (r UnmountDeviceRequest) Validate() error {
+	dev := strings.TrimSpace(r.Device)
+	if dev == "" || !strings.HasPrefix(dev, "/dev/") || len(dev) <= 5 || strings.Contains(dev, "..") || strings.ContainsAny(dev, " \t\r\n") {
+		return storage.Failed("invalid_device")
+	}
+	return nil
 }
 
 type State struct {

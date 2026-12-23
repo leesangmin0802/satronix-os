@@ -39,6 +39,10 @@ func respondAuthError(w http.ResponseWriter, err error) {
 		respondError(w, http.StatusForbidden, "password_change_required")
 	case errors.Is(err, ErrInitialPasswordCompleted):
 		respondError(w, http.StatusForbidden, "initial_password_completed")
+	case errors.Is(err, ErrSetupRequired):
+		respondError(w, http.StatusForbidden, "setup_required")
+	case errors.Is(err, ErrInvalidProfile):
+		respondError(w, http.StatusBadRequest, "invalid_profile")
 	case errors.As(err, &locked):
 		w.Header().Set("Retry-After", strconv.Itoa(locked.RetryAfter))
 		respondError(w, http.StatusTooManyRequests, "login_locked")
@@ -53,6 +57,11 @@ func token(r *http.Request) string {
 		return ""
 	}
 	return cookie.Value
+}
+
+// TokenFromRequest returns the session cookie value carried by r.
+func TokenFromRequest(r *http.Request) string {
+	return token(r)
 }
 
 func setCookie(w http.ResponseWriter, r *http.Request, value string) {
@@ -113,8 +122,11 @@ func (s *Service) Register(mux *http.ServeMux) {
 		if !ReadJSONRequest(w, r, &request) {
 			return
 		}
-		state, value, err := s.Login(request.Username, request.Password, token(r))
+		state, value, err := s.LoginFrom(request.Username, request.Password, token(r), r.RemoteAddr)
 		if err != nil {
+			if errors.Is(err, ErrCredentials) && s.OnLoginFailure != nil {
+				s.OnLoginFailure(r.RemoteAddr)
+			}
 			respondAuthError(w, err)
 			return
 		}
@@ -145,6 +157,46 @@ func (s *Service) Register(mux *http.ServeMux) {
 		setCookie(w, r, "")
 		respond(w, http.StatusOK, SessionInfo{})
 	})
+	mux.HandleFunc("PUT /api/auth/profile", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Email       string `json:"email"`
+			Description string `json:"description"`
+		}
+		if !ReadJSONRequest(w, r, &request) {
+			return
+		}
+		state, err := s.UpdateAdminProfile(token(r), request.Email, request.Description)
+		if err != nil {
+			respondAuthError(w, err)
+			return
+		}
+		respond(w, http.StatusOK, state)
+	})
+	mux.HandleFunc("GET /api/auth/sessions", func(w http.ResponseWriter, r *http.Request) {
+		sessions, err := s.ListSessions(token(r))
+		if err != nil {
+			respondAuthError(w, err)
+			return
+		}
+		respond(w, http.StatusOK, struct {
+			Sessions []ActiveSession `json:"sessions"`
+		}{Sessions: sessions})
+	})
+	mux.HandleFunc("POST /api/auth/logout-others", func(w http.ResponseWriter, r *http.Request) {
+		var request struct{}
+		if !ReadJSONRequest(w, r, &request) {
+			return
+		}
+		sessions, revoked, err := s.RevokeOtherSessions(token(r))
+		if err != nil {
+			respondAuthError(w, err)
+			return
+		}
+		respond(w, http.StatusOK, struct {
+			Sessions []ActiveSession `json:"sessions"`
+			Revoked  int             `json:"revoked"`
+		}{Sessions: sessions, Revoked: revoked})
+	})
 }
 
 func passwordHandler(change func(string, string, string) (SessionInfo, string, error)) http.HandlerFunc {
@@ -164,6 +216,15 @@ func passwordHandler(change func(string, string, string) (SessionInfo, string, e
 		setCookie(w, r, value)
 		respond(w, http.StatusOK, state)
 	}
+}
+
+func isWizardRoute(path string) bool {
+	switch path {
+	case "/api/status", "/api/packages", "/api/network", "/api/network/mdns",
+		"/api/system/overview", "/api/system/time", "/api/storage":
+		return true
+	}
+	return strings.HasPrefix(path, "/api/auth/") || strings.HasPrefix(path, "/api/storage/")
 }
 
 // Protect authorizes all management API paths, including routes added later.
@@ -190,6 +251,10 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 				}
 				if !state.MustChangePassword && r.URL.Path == "/api/auth/initial-password" {
 					respondAuthError(w, ErrInitialPasswordCompleted)
+					return
+				}
+				if !state.FileUser && !state.MustChangePassword && !state.SetupCompleted && !isWizardRoute(r.URL.Path) {
+					respondAuthError(w, ErrSetupRequired)
 					return
 				}
 			}

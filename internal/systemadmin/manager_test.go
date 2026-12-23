@@ -84,6 +84,21 @@ func (f *fakeBackend) ObserveExternalDevices(context.Context) ([]ExternalDevice,
 	defer f.mu.Unlock()
 	return f.devices, nil
 }
+func (f *fakeBackend) UnmountExternalDevice(_ context.Context, req UnmountDeviceRequest) error {
+	if req.Device == "/dev/sda" {
+		return storage.Failed("device_protected")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.devices {
+		if f.devices[i].Device == req.Device {
+			f.devices[i].InUse = false
+			f.devices[i].MountPoints = nil
+			return nil
+		}
+	}
+	return storage.Failed("device_not_mounted")
+}
 func (f *fakeBackend) ReadFile(path string) ([]byte, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -139,6 +154,16 @@ func TestValidationAndManagers(t *testing.T) {
 	ext, err := manager.ExternalDevices(t.Context())
 	if err != nil || len(ext.Devices) != 1 {
 		t.Fatalf("unexpected external devices: %+v err=%v", ext, err)
+	}
+	if _, err := manager.UnmountExternalDevice(t.Context(), UnmountDeviceRequest{Device: "bad"}); storage.ErrorCode(err) != "invalid_device" {
+		t.Fatalf("expected invalid_device, got %v", err)
+	}
+	if _, err := manager.UnmountExternalDevice(t.Context(), UnmountDeviceRequest{Device: "/dev/sda"}); storage.ErrorCode(err) != "device_protected" {
+		t.Fatalf("expected device_protected, got %v", err)
+	}
+	unmounted, err := manager.UnmountExternalDevice(t.Context(), UnmountDeviceRequest{Device: ext.Devices[0].Device})
+	if err != nil || len(unmounted.Devices) != 1 || unmounted.Devices[0].InUse {
+		t.Fatalf("unexpected unmount result: %+v err=%v", unmounted, err)
 	}
 
 	handler := Handler(manager)

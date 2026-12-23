@@ -91,12 +91,19 @@ func TestConfigExportRestoreAndSystemResetAPI(t *testing.T) {
 	restoreBody, _ := json.Marshal(configadmin.RestoreRequest{Bundle: service.bundle, Sections: []string{configadmin.SectionFirewall}})
 	assertCode(t, request(handler, http.MethodPost, "/api/system/config/restore", string(restoreBody), ready), 200)
 
+	// Missing or wrong currentPassword must fail without calling SystemReset or revoking session.
+	assertCode(t, request(handler, http.MethodPost, "/api/system/reset", `{"confirmation":"INITIALIZE"}`, ready), 401)
+	assertCode(t, request(handler, http.MethodPost, "/api/system/reset", `{"confirmation":"INITIALIZE","currentPassword":"wrong-password"}`, ready), 401)
+	if service.resetOK {
+		t.Fatal("SystemReset must not run when password verification fails")
+	}
+
 	// Bad reset confirmation must fail without revoking session.
-	assertCode(t, request(handler, http.MethodPost, "/api/system/reset", `{"confirmation":"wrong"}`, ready), 400)
+	assertCode(t, request(handler, http.MethodPost, "/api/system/reset", `{"confirmation":"wrong","currentPassword":"`+fixturePassword+`"}`, ready), 400)
 	assertCode(t, request(handler, http.MethodGet, "/api/system/config/summary", "", ready), 200)
 
 	// Explicit reset clears admin credential back to admin/admin + reopens initial password change.
-	resetRec := request(handler, http.MethodPost, "/api/system/reset", `{"confirmation":"INITIALIZE"}`, ready)
+	resetRec := request(handler, http.MethodPost, "/api/system/reset", `{"confirmation":"INITIALIZE","currentPassword":"`+fixturePassword+`"}`, ready)
 	assertCode(t, resetRec, 200)
 	if !service.resetOK {
 		t.Fatal("expected SystemReset agent call")
@@ -104,6 +111,6 @@ func TestConfigExportRestoreAndSystemResetAPI(t *testing.T) {
 	assertCode(t, request(handler, http.MethodGet, "/api/system/config/summary", "", ready), 401)
 	reopened := login(t, handler, "admin")
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/setup-complete", `{}`, reopened), 403)
-	readyAfterReset := rotate(t, handler, reopened)
+	readyAfterReset := rotateOnly(t, handler, reopened)
 	assertCode(t, request(handler, http.MethodPost, "/api/auth/setup-complete", `{}`, readyAfterReset), 200)
 }

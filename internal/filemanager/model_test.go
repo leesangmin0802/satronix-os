@@ -1,7 +1,12 @@
 package filemanager
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 )
@@ -25,5 +30,34 @@ func TestPathValidation(t *testing.T) {
 	}
 	if code := storage.ErrorCode((Action{ShareID: id, Action: "delete", Path: "file", Confirmation: "other"}).Validate()); code != "confirmation_required" {
 		t.Fatal(code)
+	}
+}
+
+func TestQuotaAndThrottle(t *testing.T) {
+	if QuotaExceeded(500_000, 400_000, 0) {
+		t.Fatal("unlimited quota should never exceed")
+	}
+	if QuotaExceeded(600_000, 400_000, 1) {
+		t.Fatal("exact 1 MB should be allowed")
+	}
+	if !QuotaExceeded(600_000, 400_001, 1) {
+		t.Fatal("exceeding 1 MB should be blocked")
+	}
+	if status := StatusFor(storage.Failed("file_quota_exceeded")); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("unexpected status %d", status)
+	}
+	if !ValidSFTPPort(2222) || !ValidSFTPPort(2022) || ValidSFTPPort(22) || ValidSFTPPort(8080) || ValidSFTPPort(70000) {
+		t.Fatal("unexpected ValidSFTPPort result")
+	}
+
+	payload := bytes.Repeat([]byte("a"), 24*1000)
+	start := time.Now()
+	r := newThrottledReader(context.Background(), bytes.NewReader(payload), 200) // ~200 KB/s => ~120ms for 24KB
+	got, err := io.ReadAll(r)
+	if err != nil || len(got) != len(payload) {
+		t.Fatalf("read failed: len=%d err=%v", len(got), err)
+	}
+	if elapsed := time.Since(start); elapsed < 70*time.Millisecond {
+		t.Fatalf("expected throttled duration >= 70ms, got %v", elapsed)
 	}
 }

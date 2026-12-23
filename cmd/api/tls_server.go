@@ -198,6 +198,7 @@ func (c *tlsController) startHTTPSLocked(port int) {
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       75 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		TLSConfig: &tls.Config{
 			MinVersion:     tls.VersionTLS12,
 			GetCertificate: c.getCertificate,
@@ -237,6 +238,7 @@ func (c *tlsController) startACMELocked() {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	c.acmeServer = srv
 	log.Printf("satronix-api ACME/redirect listening on %s", addr)

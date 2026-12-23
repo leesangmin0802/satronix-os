@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,6 +56,7 @@ type Manager struct {
 	ctx                context.Context
 	cancel             context.CancelFunc
 	wg                 sync.WaitGroup
+	authFailures       map[string][]time.Time
 }
 
 func Open(ctx context.Context, stateDir string, backend Backend) (*Manager, error) {
@@ -85,6 +88,7 @@ func Open(ctx context.Context, stateDir string, backend Backend) (*Manager, erro
 		ctx:             runCtx,
 		cancel:          cancel,
 		revision:        1,
+		authFailures:    map[string][]time.Time{},
 	}
 	if err := m.load(runCtx); err != nil {
 		cancel()
@@ -127,6 +131,15 @@ func (m *Manager) load(ctx context.Context) error {
 	}
 	if m.state.Rules == nil {
 		m.state.Rules = []CustomRule{}
+	}
+	if m.state.AutoBlock.MaxAttempts == 0 {
+		m.state.AutoBlock = DefaultAutoBlockPolicy()
+	}
+	if m.state.AutoBlock.AllowCIDRs == nil {
+		m.state.AutoBlock.AllowCIDRs = []string{}
+	}
+	if m.state.BlockedIPs == nil {
+		m.state.BlockedIPs = []BlockedIP{}
 	}
 	if err := validateState(m.state); err != nil {
 		return err
@@ -213,6 +226,10 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	if httpsPort <= 0 || httpsPort > 65535 {
 		httpsPort = 443
 	}
+	sftpPort := services.SFTPPort
+	if sftpPort <= 0 || sftpPort > 65535 {
+		sftpPort = SFTPPort
+	}
 	serviceViews := []ServicePortView{
 		{
 			ID:            "web-ui",
@@ -254,7 +271,7 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		{
 			ID:            "sftp",
 			Protocol:      "tcp",
-			Port:          SFTPPort,
+			Port:          sftpPort,
 			ServiceActive: services.SFTP,
 			Allowed:       !m.state.Enabled || services.SFTP,
 		},
@@ -267,6 +284,19 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		},
 	}
 
+	now := m.now()
+	autoBlock := m.state.AutoBlock
+	autoBlock.AllowCIDRs = slices.Clone(autoBlock.AllowCIDRs)
+	if autoBlock.AllowCIDRs == nil {
+		autoBlock.AllowCIDRs = []string{}
+	}
+	blockedIPs := make([]BlockedIP, 0, len(m.state.BlockedIPs))
+	for _, b := range m.state.BlockedIPs {
+		if b.ExpiresAt != nil && !b.ExpiresAt.After(now) {
+			continue
+		}
+		blockedIPs = append(blockedIPs, b)
+	}
 	return Snapshot{
 		Available:          true,
 		PackageInstalled:   installed,
@@ -276,6 +306,8 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		WebUISourceCIDR:    m.state.WebUISourceCIDR,
 		Services:           serviceViews,
 		Rules:              slices.Clone(m.state.Rules),
+		AutoBlock:          autoBlock,
+		BlockedIPs:         blockedIPs,
 		Pending:            pendingView,
 		ConfigConflict:     issue != "",
 		ConfigIssue:        issue,
@@ -511,13 +543,131 @@ func (m *Manager) AddRule(ctx context.Context, req RuleRequest) (Snapshot, error
 			return storage.Failed("firewall_rule_limit")
 		}
 		for _, existing := range next.Rules {
-			if existing.Protocol == rule.Protocol && existing.PortStart == rule.PortStart && existing.PortEnd == rule.PortEnd && existing.SourceCIDR == rule.SourceCIDR {
+			existingAct := existing.Action
+			if existingAct == "" {
+				existingAct = "accept"
+			}
+			if existingAct == rule.Action && existing.Protocol == rule.Protocol && existing.PortStart == rule.PortStart && existing.PortEnd == rule.PortEnd && existing.SourceCIDR == rule.SourceCIDR {
 				return storage.Failed("firewall_rule_exists")
 			}
 		}
 		next.Rules = append(next.Rules, rule)
 		return nil
 	})
+}
+
+func (m *Manager) MoveRule(ctx context.Context, req MoveRuleRequest) (Snapshot, error) {
+	if _, err := uuid.Parse(req.ID); err != nil || (req.Direction != "up" && req.Direction != "down") {
+		return Snapshot{}, storage.Failed("invalid_request")
+	}
+	return m.mutateRules(ctx, func(next *State) error {
+		idx := slices.IndexFunc(next.Rules, func(r CustomRule) bool { return r.ID == req.ID })
+		if idx < 0 {
+			return storage.Failed("firewall_rule_not_found")
+		}
+		target := idx - 1
+		if req.Direction == "down" {
+			target = idx + 1
+		}
+		if target >= 0 && target < len(next.Rules) {
+			next.Rules[idx], next.Rules[target] = next.Rules[target], next.Rules[idx]
+		}
+		return nil
+	})
+}
+
+func (m *Manager) SetAutoBlock(ctx context.Context, policy AutoBlockPolicy) (Snapshot, error) {
+	norm, err := policy.Normalized()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return m.mutateRules(ctx, func(next *State) error {
+		next.AutoBlock = norm
+		return nil
+	})
+}
+
+func (m *Manager) AddBlockIP(ctx context.Context, req BlockIPRequest) (Snapshot, error) {
+	entry, err := req.Normalized(m.now())
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return m.mutateRules(ctx, func(next *State) error {
+		if ipMatchesAllowlist(entry.CIDR, next.AutoBlock.AllowCIDRs) {
+			return storage.Failed("invalid_source_cidr")
+		}
+		next.BlockedIPs = slices.DeleteFunc(next.BlockedIPs, func(b BlockedIP) bool { return b.CIDR == entry.CIDR })
+		if len(next.BlockedIPs) >= 256 {
+			return storage.Failed("firewall_rule_limit")
+		}
+		next.BlockedIPs = append(next.BlockedIPs, entry)
+		return nil
+	})
+}
+
+func (m *Manager) RemoveBlockIP(ctx context.Context, cidrRaw string) (Snapshot, error) {
+	cidr, err := NormalizeSourceCIDR(cidrRaw)
+	if err != nil || cidr == "" {
+		return Snapshot{}, storage.Failed("invalid_source_cidr")
+	}
+	return m.mutateRules(ctx, func(next *State) error {
+		prevLen := len(next.BlockedIPs)
+		next.BlockedIPs = slices.DeleteFunc(next.BlockedIPs, func(b BlockedIP) bool { return b.CIDR == cidr })
+		if len(next.BlockedIPs) == prevLen {
+			return storage.Failed("firewall_rule_not_found")
+		}
+		return nil
+	})
+}
+
+func (m *Manager) RecordAuthFailure(ctx context.Context, rawIP string) bool {
+	if m == nil {
+		return false
+	}
+	host := strings.TrimSpace(rawIP)
+	if ap, err := netip.ParseAddrPort(host); err == nil {
+		host = ap.Addr().String()
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.IsValid() || addr.IsLoopback() || addr.IsUnspecified() {
+		return false
+	}
+	bits := 32
+	if addr.Is6() {
+		bits = 128
+	}
+	cidr := netip.PrefixFrom(addr, bits).String()
+
+	m.mu.Lock()
+	if !m.state.AutoBlock.Enabled || m.pending != nil || m.applying || ipMatchesAllowlist(cidr, m.state.AutoBlock.AllowCIDRs) {
+		m.mu.Unlock()
+		return false
+	}
+	now := m.now()
+	cutoff := now.Add(-time.Duration(m.state.AutoBlock.WindowMinutes) * time.Minute)
+	history := m.authFailures[cidr]
+	kept := make([]time.Time, 0, len(history)+1)
+	for _, ts := range history {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	kept = append(kept, now)
+	if len(kept) < m.state.AutoBlock.MaxAttempts {
+		m.authFailures[cidr] = kept
+		m.mu.Unlock()
+		return false
+	}
+	delete(m.authFailures, cidr)
+	blockMins := m.state.AutoBlock.BlockMinutes
+	m.mu.Unlock()
+
+	_, blockErr := m.AddBlockIP(ctx, BlockIPRequest{
+		CIDR:         cidr,
+		Reason:       "auto",
+		BlockMinutes: blockMins,
+	})
+	return blockErr == nil
 }
 
 func (m *Manager) ToggleRule(ctx context.Context, req ToggleRuleRequest) (Snapshot, error) {
@@ -571,6 +721,10 @@ func (m *Manager) mutateRules(ctx context.Context, mutate func(*State) error) (S
 		return Snapshot{}, storage.Failed("firewall_config_changed")
 	}
 	next := m.state.Clone()
+	now := m.now()
+	next.BlockedIPs = slices.DeleteFunc(next.BlockedIPs, func(b BlockedIP) bool {
+		return b.ExpiresAt != nil && !b.ExpiresAt.After(now)
+	})
 	if err := mutate(&next); err != nil {
 		m.mu.Unlock()
 		return Snapshot{}, err

@@ -24,6 +24,18 @@ func writeJSON(w http.ResponseWriter, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newHandler(readStatus func() status.Snapshot, readPackages func() ([]status.InstalledPackage, error), readStorage func(context.Context) (storage.Inventory, error), webRoot string, authentication *auth.Service, volumes volumeService) http.Handler {
 	return newHandlerWithTLS(readStatus, readPackages, readStorage, webRoot, authentication, volumes, nil)
 }
@@ -80,6 +92,13 @@ func newHandlerWithTLS(readStatus func() status.Snapshot, readPackages func() ([
 	registerNetwork(mux, network)
 	firewall, _ := volumes.(firewallService)
 	registerFirewall(mux, firewall)
+	if firewall != nil && authentication != nil {
+		authentication.OnLoginFailure = func(ip string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = firewall.RecordFirewallAuthFailure(ctx, ip)
+		}
+	}
 	system, _ := volumes.(systemService)
 	registerSystem(mux, authentication, system)
 	tlsSvc, _ := volumes.(tlsService)
@@ -89,9 +108,9 @@ func newHandlerWithTLS(readStatus func() status.Snapshot, readPackages func() ([
 	cfgSvc, _ := volumes.(configService)
 	registerConfig(mux, authentication, cfgSvc, onTLSReload)
 	if service, ok := volumes.(sharingService); ok {
-		registerSharing(mux, service)
+		registerSharing(mux, authentication, service)
 	} else {
-		registerSharing(mux, nil)
+		registerSharing(mux, authentication, nil)
 	}
 	if service, ok := volumes.(dockerService); ok {
 		registerDocker(mux, authentication, service)
@@ -122,7 +141,13 @@ func newHandlerWithTLS(readStatus func() status.Snapshot, readPackages func() ([
 	if webRoot != "" {
 		mux.Handle("GET /", http.FileServer(http.Dir(webRoot)))
 	}
-	return authentication.Protect(mux)
+	return withSecurityHeaders(
+		withRateLimit(
+			authentication.Protect(mux),
+			newIPRateLimiter(6, 0.5),
+			newIPRateLimiter(120, 30),
+		),
+	)
 }
 
 func main() {
@@ -172,6 +197,7 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       75 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	log.Printf("satronix-api listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	_ "modernc.org/sqlite"
@@ -138,10 +139,39 @@ func (m *Manager) Overview(ctx context.Context) Overview {
 	if obs, ok := m.backend.(interface{ ObserveSecurity() *SecurityAlertSummary }); ok {
 		secSummary = obs.ObserveSecurity()
 	}
+	alerts := []SystemAlert{}
+	if obs, ok := m.backend.(interface{ ObserveAlerts(context.Context) []SystemAlert }); ok {
+		alerts = append(alerts, obs.ObserveAlerts(ctx)...)
+	}
+	m.mu.Lock()
+	sshIssue := m.sshIssueLocked()
+	timeIssue := m.timeIssueLocked()
+	m.mu.Unlock()
+	if sshIssue != "" {
+		alerts = append(alerts, SystemAlert{
+			ID:       "conflict-ssh",
+			Severity: "warning",
+			Category: "system",
+			Title:    "SSH 설정 파일 외부 변경 감지",
+			Detail:   sshIssue,
+			Href:     "#/connectivity/terminal",
+		})
+	}
+	if timeIssue != "" {
+		alerts = append(alerts, SystemAlert{
+			ID:       "conflict-time",
+			Severity: "warning",
+			Category: "system",
+			Title:    "시간 동기화 설정 파일 외부 변경 감지",
+			Detail:   timeIssue,
+			Href:     "#/system/region",
+		})
+	}
 	return Overview{
 		Services: services,
 		Clients:  clients,
 		Security: secSummary,
+		Alerts:   alerts,
 	}
 }
 
@@ -288,6 +318,72 @@ func (m *Manager) ExternalDevices(ctx context.Context) (ExternalDevicesSnapshot,
 		return ExternalDevicesSnapshot{Available: false, Devices: []ExternalDevice{}}, err
 	}
 	return ExternalDevicesSnapshot{Available: true, Devices: devices}, nil
+}
+
+type externalUnmountBackend interface {
+	UnmountExternalDevice(context.Context, UnmountDeviceRequest) error
+}
+
+func (m *Manager) UnmountExternalDevice(ctx context.Context, req UnmountDeviceRequest) (ExternalDevicesSnapshot, error) {
+	if err := req.Validate(); err != nil {
+		return ExternalDevicesSnapshot{}, err
+	}
+	unmounter, ok := m.backend.(externalUnmountBackend)
+	if !ok {
+		return ExternalDevicesSnapshot{}, storage.Failed("system_unavailable")
+	}
+	if err := unmounter.UnmountExternalDevice(ctx, req); err != nil {
+		return ExternalDevicesSnapshot{}, err
+	}
+	return m.ExternalDevices(ctx)
+}
+
+type LogBackend interface {
+	ObserveLogs(ctx context.Context, q LogQuery) ([]LogEntry, bool, error)
+}
+
+func (m *Manager) Logs(ctx context.Context, q LogQuery) (LogsSnapshot, error) {
+	norm, err := q.Normalized()
+	if err != nil {
+		return LogsSnapshot{}, err
+	}
+	obs, ok := m.backend.(LogBackend)
+	if !ok {
+		return LogsSnapshot{
+			Available:  false,
+			Source:     norm.Source,
+			Level:      norm.Level,
+			Limit:      norm.Limit,
+			Sources:    AllowedLogSources(),
+			Entries:    []LogEntry{},
+			ObservedAt: time.Now().UTC(),
+		}, storage.Failed("logs_unavailable")
+	}
+	entries, truncated, err := obs.ObserveLogs(ctx, norm)
+	if err != nil {
+		return LogsSnapshot{
+			Available:  false,
+			Source:     norm.Source,
+			Level:      norm.Level,
+			Limit:      norm.Limit,
+			Sources:    AllowedLogSources(),
+			Entries:    []LogEntry{},
+			ObservedAt: time.Now().UTC(),
+		}, err
+	}
+	if entries == nil {
+		entries = []LogEntry{}
+	}
+	return LogsSnapshot{
+		Available:  true,
+		Source:     norm.Source,
+		Level:      norm.Level,
+		Limit:      norm.Limit,
+		Sources:    AllowedLogSources(),
+		Entries:    entries,
+		Truncated:  truncated,
+		ObservedAt: time.Now().UTC(),
+	}, nil
 }
 
 // Reset restores default SSH/time settings and clears SatronixOS-managed drop-in overrides.

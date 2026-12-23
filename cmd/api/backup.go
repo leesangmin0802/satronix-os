@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/leesangmin0802/satronix-os/internal/auth"
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
@@ -111,42 +109,11 @@ func registerBackup(mux *http.ServeMux, authentication *auth.Service, service ba
 			backupadmin.Reply(w, nil, err)
 			return
 		}
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.CloseNow()
-		ctx := conn.CloseRead(r.Context())
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		var updated time.Time
-		for {
-			session := authentication.SessionForRequest(r)
-			if !session.Authenticated || session.MustChangePassword || session.FileUser {
-				return
-			}
-			job, err := service.BackupJob(ctx, id)
-			if err != nil {
-				return
-			}
-			if !job.UpdatedAt.Equal(updated) {
-				write, cancel := context.WithTimeout(ctx, 5*time.Second)
-				err = wsjson.Write(write, conn, job)
-				cancel()
-				if err != nil {
-					return
-				}
-				updated = job.UpdatedAt
-			}
-			if job.Terminal() {
-				_ = conn.Close(websocket.StatusNormalClosure, "finished")
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-			}
-		}
+		streamJobEvents(w, r, authentication,
+			func(ctx context.Context) (backupadmin.Job, error) { return service.BackupJob(ctx, id) },
+			func(job backupadmin.Job) time.Time { return job.UpdatedAt },
+			func(job backupadmin.Job) bool { return job.Terminal() },
+			"finished",
+		)
 	})
 }

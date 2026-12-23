@@ -11,7 +11,7 @@ func TestSampler(t *testing.T) {
 		"etc/os-release": {Data: []byte("NAME=Debian\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n")},
 		"proc/uptime":    {Data: []byte("123.75 10.0\n")},
 		"proc/stat":      {Data: []byte("cpu 100 0 50 850 0 0 0 0 0 0\n")},
-		"proc/meminfo":   {Data: []byte("MemTotal: 4096000 kB\nMemAvailable: 3072000 kB\n")},
+		"proc/meminfo":   {Data: []byte("MemTotal: 4096000 kB\nMemFree: 2048000 kB\nMemAvailable: 3072000 kB\nBuffers: 128000 kB\nCached: 800000 kB\nSReclaimable: 96000 kB\nSwapTotal: 512000 kB\nSwapFree: 500000 kB\n")},
 		"proc/net/dev":   {Data: []byte("eth0: 1000 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0\nlo: 999 0 0 0 0 0 0 0 999 0 0 0 0 0 0 0\n")},
 	}
 	sampler := NewSampler(root)

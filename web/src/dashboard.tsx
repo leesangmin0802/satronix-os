@@ -4,6 +4,7 @@ import { Progress } from "./components/ui/progress";
 import { Badge } from "./components/ui/badge";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { formatCapacity } from "./capacity";
+import { LogoutButton, type AdminActions } from "./auth";
 import { LiveChart } from "./live-chart";
 import { ko } from "./messages";
 import { connectionLabels, formatNetworkRate, formatNumber } from "./status-format";
@@ -12,6 +13,19 @@ import type { StorageView } from "./storage";
 import { SmartAlerts, type SmartView } from "./smart";
 import type { ConnectedClient } from "./system-admin";
 import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
+import { ThemeToggle } from "./theme";
+import { CopyButton } from "./ui-helpers";
+import { ProcessMonitorPanel, type ProcessSnapshot } from "./processes";
+
+export type SystemAlertItem = {
+  id: string;
+  severity: "error" | "warning" | "info" | string;
+  category: string;
+  title: string;
+  detail?: string;
+  href?: string;
+  timestamp?: string;
+};
 
 export type DashboardSecuritySummary = {
   rebootRequired: boolean;
@@ -36,6 +50,7 @@ export type DashboardOverview = {
   };
   clients: ConnectedClient[];
   security?: DashboardSecuritySummary;
+  alerts?: SystemAlertItem[];
 };
 
 const protocolLabels: Record<string, string> = {
@@ -87,7 +102,18 @@ function Metric({ title, value, unit, icon: Icon, detail, percent }: {
 
 const timeFormatter = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-export function Dashboard({ insecure, connection = "pending", status = null, samples = [], storage, smart, overview: initialOverview }: {
+export function Dashboard({
+  insecure,
+  connection = "pending",
+  status = null,
+  samples = [],
+  storage,
+  smart,
+  overview: initialOverview,
+  processes: initialProcesses,
+  onLogout,
+  onSessionExpired,
+}: {
   insecure: boolean;
   connection?: ConnectionState;
   status?: ServerStatus | null;
@@ -95,6 +121,9 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
   storage?: StorageView;
   smart?: SmartView;
   overview?: DashboardOverview | null;
+  processes?: ProcessSnapshot | null;
+  onLogout?: AdminActions["onLogout"];
+  onSessionExpired?: () => void;
 }) {
   const fetchedOverview = useDashboardOverview(initialOverview === undefined);
   const overview = initialOverview !== undefined ? initialOverview : fetchedOverview;
@@ -111,19 +140,37 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
   const dataVolumeCount = inventory?.volumes.filter((volume) => volume.role === "data").length ?? 0;
 
   const serviceRows = [
-    { name: ko.smb, active: overview?.services.smb },
-    { name: ko.firewallServiceSftp, active: overview?.services.sftp },
-    { name: ko.webFiles, active: overview?.services.webFiles },
-    { name: ko.docker, active: overview?.services.docker },
-    { name: ko.dataBackup, active: overview?.services.backup },
-    { name: ko.firewall, active: overview?.services.firewall },
-    { name: ko.https, active: overview?.services.https },
-    { name: ko.dashboardMdnsService, active: overview?.services.mdns },
-    { name: ko.sshService, active: overview?.services.ssh },
+    { name: ko.smb, active: overview?.services.smb, href: "#/files/services" },
+    { name: ko.firewallServiceSftp, active: overview?.services.sftp, href: "#/files/services" },
+    { name: ko.webFiles, active: overview?.services.webFiles, href: "#/files/services" },
+    { name: ko.docker, active: overview?.services.docker, href: "#/docker" },
+    { name: ko.dataBackup, active: overview?.services.backup, href: "#/maintenance/data-backup" },
+    { name: ko.firewall, active: overview?.services.firewall, href: "#/connectivity/security" },
+    { name: ko.https, active: overview?.services.https, href: "#/connectivity/security" },
+    { name: ko.dashboardMdnsService, active: overview?.services.mdns, href: "#/connectivity/network" },
+    { name: ko.sshService, active: overview?.services.ssh, href: "#/connectivity/terminal" },
   ];
 
   const clients = overview?.clients ?? [];
   const serverIps = status?.ipAddresses ?? [];
+  const alerts = overview?.alerts ?? [];
+  const categoryLabels: Record<string, string> = {
+    service: ko.alertCategoryService,
+    storage: ko.alertCategoryStorage,
+    security: ko.alertCategorySecurity,
+    system: ko.alertCategorySystem,
+  };
+  const totalAlertCount =
+    alerts.length +
+    (connection === "unavailable" ? 1 : 0) +
+    (overview?.security?.rebootRequired ? 1 : 0) +
+    (overview?.security && overview.security.securityPendingCount > 0 ? 1 : 0) +
+    (overview?.security && overview.security.fixableCveCount > 0 ? 1 : 0);
+  const memDetail = memory
+    ? memory.cachedBytes != null
+      ? `/ ${formatCapacity(memory.totalBytes, "MB")} MB · 캐시 ${formatCapacity(memory.cachedBytes, "MB")} MB`
+      : `/ ${formatCapacity(memory.totalBytes, "MB")} MB`
+    : undefined;
 
   return (
     <>
@@ -132,6 +179,8 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
         <div className="dashboard-status">
           {lastSample && <span className="last-sample">{ko.lastUpdated} {timeFormatter.format(lastSample.timestamp)}</span>}
           <Badge variant={connection === "connected" ? "success" : "secondary"} size="lg"><span className="status-dot" />{connectionLabels[connection]}</Badge>
+          <ThemeToggle compact />
+          {onLogout && <LogoutButton size="sm" onLogout={onLogout} />}
         </div>
       </div>
       {insecure && <Alert variant="warning" className="mb-5"><CircleAlert size={17} aria-hidden="true"/><AlertTitle>{ko.httpTitle}</AlertTitle><AlertDescription>{ko.httpWarning}</AlertDescription></Alert>}
@@ -147,7 +196,16 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
       )}
       <section className="metrics" aria-label={ko.dashboard}>
         <Metric title={ko.cpu} value={formatNumber(cpu?.usagePercent)} unit="%" icon={Cpu} percent={cpu?.usagePercent} detail={cpu ? `${cpu.cores}${ko.cpuCores}` : undefined} />
-        <Metric title={ko.memory} value={formatCapacity(memory?.usedBytes, "MB")} unit="MB" icon={MemoryStick} percent={percent} detail={memory ? `/ ${formatCapacity(memory.totalBytes, "MB")} MB` : undefined} />
+        <Card className="metric-card">
+          <CardPanel className="metric-panel">
+            <div className="metric-heading"><h2>{ko.memory}</h2><span className="metric-icon"><MemoryStick size={19} strokeWidth={1.75} aria-hidden="true" /></span></div>
+            <div className="metric-value">{formatCapacity(memory?.usedBytes, "MB")}<span>MB</span></div>
+            {percent != null && <Progress className="metric-track" value={Math.max(0, Math.min(percent, 100))} aria-label={ko.memory} />}
+            <div className="metric-footer">
+              <p className="metric-detail">{memDetail ?? ko.pendingData}</p>
+            </div>
+          </CardPanel>
+        </Card>
         <Metric title={ko.networkRx} value={formatNetworkRate(network?.receiveBytesPerSecond)} unit="KB/s" icon={ArrowDownToLine} />
         <Metric title={ko.networkTx} value={formatNetworkRate(network?.transmitBytesPerSecond)} unit="KB/s" icon={ArrowUpFromLine} />
       </section>
@@ -166,10 +224,12 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
           <a className="storage-dashboard-link" href="#/storage/disks">{ko.manageStorage}</a>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Server size={18} />{ko.services}</CardTitle></CardHeader><CardPanel>
-          <ul className="service-list">{serviceRows.map(({ name, active }) => (
+          <ul className="service-list">{serviceRows.map(({ name, active, href }) => (
             <li key={name}>
-              <span>{name}</span>
-              <Badge variant={active ? "success" : "outline"}>{active == null ? ko.pendingData : active ? ko.active : ko.inactive}</Badge>
+              <a href={href} className="service-row-link">
+                <span>{name}</span>
+                <Badge variant={active ? "success" : "outline"}>{active == null ? ko.pendingData : active ? ko.active : ko.inactive}</Badge>
+              </a>
             </li>
           ))}</ul>
         </CardPanel></Card>
@@ -191,30 +251,74 @@ export function Dashboard({ insecure, connection = "pending", status = null, sam
             <p className="empty-copy">{overview ? ko.dashboardNoClients : ko.pendingData}</p>
           )}
           {serverIps.length > 0 && (
-            <p className="client-server-ips">
+            <p className="client-server-ips inline-copy-value">
               <span>{ko.dashboardServerAddresses}:</span> <code>{serverIps.join(", ")}</code>
-              {overview?.services.mdns && <> · <code>satronix.local</code></>}
+              <CopyButton value={serverIps[0]} />
+              {overview?.services.mdns && (
+                <>
+                  <span>·</span>
+                  <code>satronix.local</code>
+                  <CopyButton value="satronix.local" />
+                </>
+              )}
             </p>
           )}
         </CardPanel></Card>
-        <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Bell size={18} />{ko.notifications}</CardTitle></CardHeader><CardPanel>
-          {connection === "unavailable" && <p className="empty-copy">{ko.connectionAlert}</p>}
-          {overview?.security && (overview.security.securityPendingCount > 0 || overview.security.fixableCveCount > 0) && (
-            <div className="dashboard-security-alerts">
-              {overview.security.securityPendingCount > 0 && (
-                <p className="empty-copy">
-                  {ko.dashboardSecurityUpdatesAlert} {overview.security.securityPendingCount}{ko.itemCount} · <a href="#/maintenance/updates">{ko.dashboardSecurityGoUpdates}</a>
-                </p>
-              )}
-              {overview.security.fixableCveCount > 0 && (
-                <p className="empty-copy">
-                  {ko.dashboardFixableCveAlert} {overview.security.fixableCveCount}{ko.itemCount} · <a href="#/connectivity/security">{ko.dashboardSecurityGoAudit}</a>
-                </p>
-              )}
-            </div>
-          )}
-          <SmartAlerts smart={smart} drives={inventory?.drives}/>
-        </CardPanel></Card>
+        <Card className="dashboard-panel">
+          <CardHeader className="flex-row items-center justify-between gap-2">
+            <CardTitle render={<h2 />}><Bell size={18} />{ko.notifications}</CardTitle>
+            {totalAlertCount > 0 && <Badge variant="warning">{totalAlertCount}{ko.itemCount}</Badge>}
+          </CardHeader>
+          <CardPanel className="grid gap-3">
+            {connection === "unavailable" && (
+              <div className="dashboard-alert-item">
+                <div className="dashboard-alert-head">
+                  <Badge variant="error">{ko.alertSeverityError}</Badge>
+                  <strong>{ko.connectionAlert}</strong>
+                </div>
+              </div>
+            )}
+            {overview?.security && (overview.security.securityPendingCount > 0 || overview.security.fixableCveCount > 0) && (
+              <div className="dashboard-security-alerts">
+                {overview.security.securityPendingCount > 0 && (
+                  <p className="empty-copy">
+                    {ko.dashboardSecurityUpdatesAlert} {overview.security.securityPendingCount}{ko.itemCount} · <a href="#/maintenance/updates">{ko.dashboardSecurityGoUpdates}</a>
+                  </p>
+                )}
+                {overview.security.fixableCveCount > 0 && (
+                  <p className="empty-copy">
+                    {ko.dashboardFixableCveAlert} {overview.security.fixableCveCount}{ko.itemCount} · <a href="#/connectivity/security">{ko.dashboardSecurityGoAudit}</a>
+                  </p>
+                )}
+              </div>
+            )}
+            {alerts.length > 0 ? (
+              <ul className="dashboard-alert-list">
+                {alerts.map((item) => (
+                  <li className="dashboard-alert-item" key={item.id}>
+                    <div className="dashboard-alert-head">
+                      <Badge variant={item.severity === "error" ? "error" : item.severity === "warning" ? "warning" : "info"}>
+                        {item.severity === "error" ? ko.alertSeverityError : item.severity === "warning" ? ko.alertSeverityWarning : ko.alertSeverityInfo}
+                      </Badge>
+                      <Badge variant="outline">{categoryLabels[item.category] ?? item.category}</Badge>
+                      <strong>{item.title}</strong>
+                    </div>
+                    {item.detail && <p className="dashboard-alert-detail">{item.detail}</p>}
+                    {item.href && (
+                      <a className="dashboard-alert-link" href={item.href}>
+                        {ko.alertInspectAction} →
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              totalAlertCount === 0 && overview && <p className="empty-copy">{ko.alertsNoneOther}</p>
+            )}
+            <SmartAlerts smart={smart} drives={inventory?.drives} />
+          </CardPanel>
+        </Card>
+        <ProcessMonitorPanel status={status} initialSnapshot={initialProcesses} onSessionExpired={onSessionExpired} />
       </div>
     </>
   );

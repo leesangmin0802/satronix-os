@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dashboard } from "./dashboard";
-import { Sidebar, pageFromHash, type Page } from "./navigation";
+import { Sidebar, packageContainersFromHash, pageFromHash, type Page } from "./navigation";
 import { SystemInformation } from "./system-information";
 import { SettingsPage } from "./settings-pages";
 import { useStorageInventory } from "./storage";
@@ -15,7 +15,7 @@ function subscribeToRoute(callback: () => void) {
   window.addEventListener("hashchange", callback);
   return () => window.removeEventListener("hashchange", callback);
 }
-function currentPage(): Page { return pageFromHash(window.location.hash); }
+function currentHash(): string { return typeof window === "undefined" ? "#/dashboard" : (window.location.hash || "#/dashboard"); }
 function subscribeToViewport(callback: () => void) {
   const media = window.matchMedia(narrowQuery);
   media.addEventListener("change", callback);
@@ -24,7 +24,9 @@ function subscribeToViewport(callback: () => void) {
 function isNarrowViewport(): boolean { return window.matchMedia(narrowQuery).matches; }
 
 export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessionExpired: () => void }) {
-  const page = useSyncExternalStore<Page>(subscribeToRoute, currentPage, () => "dashboard");
+  const hash = useSyncExternalStore(subscribeToRoute, currentHash, () => "#/dashboard");
+  const page: Page = pageFromHash(hash);
+  const showContainers = packageContainersFromHash(hash);
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, () => false);
   const [pointerInside, setPointerInside] = useState(false);
   const [manualExpanded, setManualExpanded] = useState(false);
@@ -62,9 +64,9 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
         onNavigate={() => { if (narrow && manualExpanded && !pointerInside) closeSidebar(); }} />
       <main className="workspace" inert={narrow && sidebarExpanded}>
         <div className="content" key={page}>
-          {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} storage={storage} smart={smart} /> :
+          {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} storage={storage} smart={smart} onLogout={admin.onLogout} onSessionExpired={onSessionExpired} /> :
             page === "system-info" ? <SystemInformation status={status} connection={connection} storage={storage} smart={smart} /> :
-              <SettingsPage page={page} status={status} connection={connection} admin={admin} storage={storage} smart={smart} onSessionExpired={onSessionExpired} />}
+              <SettingsPage page={page} showContainers={showContainers} status={status} connection={connection} admin={admin} storage={storage} smart={smart} onSessionExpired={onSessionExpired} />}
         </div>
       </main>
     </div>

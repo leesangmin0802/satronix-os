@@ -243,6 +243,15 @@ func (m *Manager) upload(a *access, relative string, source io.Reader, size int6
 	if !allowedPath(a.Context, relative) || relative == ".recycle" || size < 0 {
 		return storage.Failed("invalid_request")
 	}
+	if a.quotaMB > 0 {
+		if QuotaExceeded(0, size, a.quotaMB) {
+			return storage.Failed("file_quota_exceeded")
+		}
+		used := walkUsage(a.root, "", new(200_000))
+		if QuotaExceeded(used, size, a.quotaMB) {
+			return storage.Failed("file_quota_exceeded")
+		}
+	}
 	parent, name, err := a.parent(relative)
 	if err != nil {
 		return err
@@ -260,7 +269,7 @@ func (m *Manager) upload(a *access, relative string, source io.Reader, size int6
 	}
 	file := os.NewFile(uintptr(fd), "upload")
 	defer file.Close()
-	reader := &contextReader{ctx: a.Context, reader: source}
+	reader := &contextReader{ctx: a.Context, reader: newThrottledReader(a.Context, source, a.speedKBps)}
 	if a.check != nil {
 		reader.authorize = func() bool { return a.check(true) }
 	}
@@ -317,4 +326,48 @@ func (a *access) moveTo(action Action, target *access) error {
 	}
 	defer unix.Close(dest)
 	return fileError(unix.Renameat2(parent, name, dest, newName, unix.RENAME_NOREPLACE))
+}
+
+func walkUsage(root int, rel string, budget *int) int64 {
+	if *budget <= 0 {
+		return 0
+	}
+	fd, err := openUnder(root, rel, unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		return 0
+	}
+	dir := os.NewFile(uintptr(fd), "quota-walk")
+	defer dir.Close()
+	var total int64
+	for *budget > 0 {
+		entries, err := dir.ReadDir(256)
+		for _, entry := range entries {
+			if *budget <= 0 {
+				break
+			}
+			*budget--
+			name := entry.Name()
+			if name == "." || name == ".." || name == ".recycle" {
+				continue
+			}
+			var st unix.Stat_t
+			if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+				continue
+			}
+			switch entryKind(st) {
+			case "file":
+				total += st.Size
+			case "directory":
+				next := name
+				if rel != "" {
+					next = path.Join(rel, name)
+				}
+				total += walkUsage(root, next, budget)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return total
 }

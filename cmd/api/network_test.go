@@ -37,6 +37,15 @@ func (f *fakeNetwork) SetNetworkMDNS(context.Context, networkadmin.MDNSRequest) 
 	f.mdns++
 	return networkadmin.Snapshot{Available: true}, nil
 }
+func (f *fakeNetwork) AddNetworkTrafficRule(context.Context, networkadmin.TrafficRuleRequest) (networkadmin.Snapshot, error) {
+	return networkadmin.Snapshot{Available: true}, nil
+}
+func (f *fakeNetwork) ToggleNetworkTrafficRule(context.Context, networkadmin.ToggleTrafficRuleRequest) (networkadmin.Snapshot, error) {
+	return networkadmin.Snapshot{Available: true}, nil
+}
+func (f *fakeNetwork) DeleteNetworkTrafficRule(context.Context, string) (networkadmin.Snapshot, error) {
+	return networkadmin.Snapshot{Available: true}, nil
+}
 
 func TestNetworkAPIAccessAndValidation(t *testing.T) {
 	service := &fakeNetwork{}

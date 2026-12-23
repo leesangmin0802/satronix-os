@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -111,6 +113,20 @@ func (c *Client) Retry(ctx context.Context, id string) (storage.Job, error) {
 	err := c.request(ctx, http.MethodPost, "/jobs/"+id+"/retry", struct{}{}, &job)
 	return job, err
 }
+func (c *Client) WipeDisk(ctx context.Context, req storage.WipeDiskRequest) error {
+	var ack struct{}
+	return c.request(ctx, http.MethodPost, "/disks/wipe", req, &ack)
+}
+func (c *Client) ScrubVolume(ctx context.Context, mount string, start bool) (storage.VolumeScrubResult, error) {
+	var res storage.VolumeScrubResult
+	var err error
+	if start {
+		err = c.request(ctx, http.MethodPost, "/volumes/scrub", storage.VolumeScrubRequest{MountPoint: mount}, &res)
+	} else {
+		err = c.request(ctx, http.MethodGet, "/volumes/scrub?mount="+url.QueryEscape(mount), nil, &res)
+	}
+	return res, err
+}
 
 func (c *Client) Sharing(ctx context.Context) (sharing.Snapshot, error) {
 	var result sharing.Snapshot
@@ -164,11 +180,12 @@ func (c *Client) SFTP(ctx context.Context) (filemanager.SFTPStatus, error) {
 	err := c.request(ctx, http.MethodGet, "/sftp", nil, &result)
 	return result, err
 }
-func (c *Client) SetSFTP(ctx context.Context, enabled bool) (filemanager.SFTPStatus, error) {
+func (c *Client) SetSFTP(ctx context.Context, enabled *bool, port *int) (filemanager.SFTPStatus, error) {
 	var result filemanager.SFTPStatus
 	err := c.request(ctx, http.MethodPut, "/sftp/settings", struct {
-		Enabled bool `json:"enabled"`
-	}{enabled}, &result)
+		Enabled *bool `json:"enabled,omitempty"`
+		Port    *int  `json:"port,omitempty"`
+	}{enabled, port}, &result)
 	return result, err
 }
 
@@ -271,6 +288,21 @@ func (c *Client) SetNetworkMDNS(ctx context.Context, req networkadmin.MDNSReques
 	err := c.request(ctx, http.MethodPut, "/network/mdns", req, &snapshot)
 	return snapshot, err
 }
+func (c *Client) AddNetworkTrafficRule(ctx context.Context, req networkadmin.TrafficRuleRequest) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/network/traffic", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) ToggleNetworkTrafficRule(ctx context.Context, req networkadmin.ToggleTrafficRuleRequest) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodPut, "/network/traffic/toggle", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) DeleteNetworkTrafficRule(ctx context.Context, id string) (networkadmin.Snapshot, error) {
+	var snapshot networkadmin.Snapshot
+	err := c.request(ctx, http.MethodDelete, "/network/traffic/"+id, struct{}{}, &snapshot)
+	return snapshot, err
+}
 
 func (c *Client) Firewall(ctx context.Context) (firewalladmin.Snapshot, error) {
 	var snapshot firewalladmin.Snapshot
@@ -312,6 +344,31 @@ func (c *Client) DeleteFirewallRule(ctx context.Context, id string) (firewalladm
 	err := c.request(ctx, http.MethodDelete, "/security/firewall/rules/"+id, struct{}{}, &snapshot)
 	return snapshot, err
 }
+func (c *Client) MoveFirewallRule(ctx context.Context, req firewalladmin.MoveRuleRequest) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/rules/move", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) SetFirewallAutoBlock(ctx context.Context, req firewalladmin.AutoBlockPolicy) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPut, "/security/firewall/autoblock", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) AddFirewallBlockIP(ctx context.Context, req firewalladmin.BlockIPRequest) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/blocks", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) RemoveFirewallBlockIP(ctx context.Context, req firewalladmin.UnblockIPRequest) (firewalladmin.Snapshot, error) {
+	var snapshot firewalladmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/firewall/blocks/remove", req, &snapshot)
+	return snapshot, err
+}
+func (c *Client) RecordFirewallAuthFailure(ctx context.Context, ip string) error {
+	return c.request(ctx, http.MethodPost, "/security/firewall/auth-failure", struct {
+		IP string `json:"ip"`
+	}{ip}, &struct{}{})
+}
 
 func (c *Client) SystemOverview(ctx context.Context) (systemadmin.Overview, error) {
 	var overview systemadmin.Overview
@@ -341,6 +398,33 @@ func (c *Client) ApplySystemTime(ctx context.Context, req systemadmin.TimeReques
 func (c *Client) ExternalDevices(ctx context.Context) (systemadmin.ExternalDevicesSnapshot, error) {
 	var snap systemadmin.ExternalDevicesSnapshot
 	err := c.request(ctx, http.MethodGet, "/system/external-devices", nil, &snap)
+	return snap, err
+}
+func (c *Client) UnmountExternalDevice(ctx context.Context, req systemadmin.UnmountDeviceRequest) (systemadmin.ExternalDevicesSnapshot, error) {
+	var snap systemadmin.ExternalDevicesSnapshot
+	err := c.request(ctx, http.MethodPost, "/system/external-devices/unmount", req, &snap)
+	return snap, err
+}
+func (c *Client) SystemLogs(ctx context.Context, q systemadmin.LogQuery) (systemadmin.LogsSnapshot, error) {
+	vals := url.Values{}
+	if q.Source != "" {
+		vals.Set("source", q.Source)
+	}
+	if q.Level != "" {
+		vals.Set("level", q.Level)
+	}
+	if q.Limit > 0 {
+		vals.Set("limit", strconv.Itoa(q.Limit))
+	}
+	if q.Query != "" {
+		vals.Set("q", q.Query)
+	}
+	path := "/system/logs"
+	if enc := vals.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var snap systemadmin.LogsSnapshot
+	err := c.request(ctx, http.MethodGet, path, nil, &snap)
 	return snap, err
 }
 
@@ -382,6 +466,31 @@ func (c *Client) SetACMEConfig(ctx context.Context, req tlsadmin.ACMEConfigReque
 func (c *Client) IssueACME(ctx context.Context, req tlsadmin.ACMEIssueRequest) (tlsadmin.Snapshot, error) {
 	var snap tlsadmin.Snapshot
 	err := c.request(ctx, http.MethodPost, "/security/tls/acme/issue", req, &snap)
+	return snap, err
+}
+func (c *Client) SetDefaultTLSCertificate(ctx context.Context, id string) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/security/tls/certs/default", tlsadmin.SetDefaultCertRequest{ID: id}, &snap)
+	return snap, err
+}
+func (c *Client) DeleteTLSCertificate(ctx context.Context, id string) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodDelete, "/security/tls/certs/"+id, struct{}{}, &snap)
+	return snap, err
+}
+func (c *Client) ExportTLSCertificate(ctx context.Context, id string) (tlsadmin.ExportCertResult, error) {
+	var res tlsadmin.ExportCertResult
+	err := c.request(ctx, http.MethodGet, "/security/tls/certs/"+id+"/export", nil, &res)
+	return res, err
+}
+func (c *Client) CreateTLSCSR(ctx context.Context, req tlsadmin.CSRRequest) (tlsadmin.CSRResult, error) {
+	var res tlsadmin.CSRResult
+	err := c.request(ctx, http.MethodPost, "/security/tls/csr", req, &res)
+	return res, err
+}
+func (c *Client) DeleteTLSCSR(ctx context.Context, id string) (tlsadmin.Snapshot, error) {
+	var snap tlsadmin.Snapshot
+	err := c.request(ctx, http.MethodDelete, "/security/tls/csr/"+id, struct{}{}, &snap)
 	return snap, err
 }
 func (c *Client) TLSChallenge(ctx context.Context, token string) (string, error) {

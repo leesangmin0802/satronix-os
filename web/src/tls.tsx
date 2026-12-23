@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import { AlertTriangle, CheckCircle2, FileKey2, Globe, Lock, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, FileKey2, Globe, Lock, RefreshCw, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { Checkbox } from "./components/ui/checkbox";
 import {
   Dialog,
   DialogClose,
@@ -15,11 +16,14 @@ import {
   DialogTrigger,
 } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Switch } from "./components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { Textarea } from "./components/ui/textarea";
 import { ko } from "./messages";
 import { InfoCard, InfoRows } from "./system-information";
+import { CopyButton, PageSkeleton } from "./ui-helpers";
 
 export type TLSCertificateInfo = {
   present: boolean;
@@ -56,12 +60,33 @@ export type TLSPendingState = {
   lastError?: string;
 };
 
+export type ManagedCertificate = {
+  id: string;
+  name: string;
+  description?: string;
+  isDefault: boolean;
+  services?: string[];
+  info: TLSCertificateInfo;
+  createdAt: string;
+};
+
+export type PendingCSR = {
+  id: string;
+  name: string;
+  commonName: string;
+  organization?: string;
+  dnsNames?: string[];
+  createdAt: string;
+};
+
 export type TLSSnapshot = {
   available: boolean;
   enabled: boolean;
   httpsPort: number;
   redirectHttp: boolean;
   certificate: TLSCertificateInfo;
+  certificates?: ManagedCertificate[];
+  csrs?: PendingCSR[];
   acme: TLSACMEConfig;
   pending?: TLSPendingState | null;
   issuing: boolean;
@@ -96,6 +121,8 @@ function messageForTLSError(code: string): string {
       return ko.tlsErrCertExpired;
     case "tls_certificate_required":
       return ko.tlsErrCertRequired;
+    case "tls_certificate_in_use":
+      return ko.tlsCertInUseHint;
     case "tls_pending_confirmation":
     case "tls_not_pending":
       return ko.tlsErrPending;
@@ -203,6 +230,11 @@ export function TLSView({
   onUploadCustom,
   onSaveACMEConfig,
   onIssueACME,
+  onSetDefaultCert,
+  onDeleteCert,
+  onExportCert,
+  onCreateCSR,
+  onDeleteCSR,
 }: {
   snapshot: TLSSnapshot | null;
   loading?: boolean;
@@ -214,21 +246,37 @@ export function TLSView({
   onApplyPolicy?: (payload: { enabled: boolean; httpsPort: number; redirectHttp: boolean }) => Promise<boolean>;
   onConfirm?: () => Promise<void>;
   onRollback?: () => Promise<void>;
-  onGenerateSelfSigned?: (payload: { commonName?: string; days?: number }) => Promise<boolean>;
-  onUploadCustom?: (payload: { certificatePem: string; privateKeyPem: string }) => Promise<boolean>;
+  onGenerateSelfSigned?: (payload: { name?: string; commonName?: string; days?: number; setDefault?: boolean }) => Promise<boolean>;
+  onUploadCustom?: (payload: { name?: string; certificatePem: string; privateKeyPem?: string; csrId?: string; setDefault?: boolean }) => Promise<boolean>;
   onSaveACMEConfig?: (payload: { autoRenew: boolean; domain?: string; email?: string; staging: boolean }) => Promise<boolean>;
   onIssueACME?: (payload: { domain: string; email?: string; staging: boolean; autoRenew: boolean }) => Promise<boolean>;
+  onSetDefaultCert?: (id: string) => Promise<void>;
+  onDeleteCert?: (id: string) => Promise<void>;
+  onExportCert?: (id: string) => Promise<{ name: string; certificatePem: string } | null>;
+  onCreateCSR?: (payload: { name?: string; commonName: string; organization?: string; country?: string }) => Promise<{ csr: PendingCSR; csrPem: string } | null>;
+  onDeleteCSR?: (id: string) => Promise<void>;
 }) {
   const [enabled, setEnabled] = useState(snapshot?.enabled ?? false);
   const [httpsPortText, setHttpsPortText] = useState(String(snapshot?.httpsPort ?? 443));
   const [redirectHttp, setRedirectHttp] = useState(snapshot?.redirectHttp ?? false);
   const [policyConfirmOpen, setPolicyConfirmOpen] = useState(false);
 
+  const [selfName, setSelfName] = useState("");
   const [commonName, setCommonName] = useState("");
   const [validDays, setValidDays] = useState("365");
+  const [selfDefault, setSelfDefault] = useState(true);
 
+  const [customName, setCustomName] = useState("");
+  const [customCsrId, setCustomCsrId] = useState("");
+  const [customDefault, setCustomDefault] = useState(true);
   const [certPem, setCertPem] = useState("");
   const [keyPem, setKeyPem] = useState("");
+
+  const [csrName, setCsrName] = useState("");
+  const [csrCn, setCsrCn] = useState("");
+  const [csrOrg, setCsrOrg] = useState("SatronixOS");
+  const [csrCountry, setCsrCountry] = useState("KR");
+  const [generatedCsrPem, setGeneratedCsrPem] = useState("");
 
   const [acmeDomain, setAcmeDomain] = useState(snapshot?.acme.domain ?? "");
   const [acmeEmail, setAcmeEmail] = useState(snapshot?.acme.email ?? "");
@@ -265,11 +313,7 @@ export function TLSView({
   }, [snapshot?.pending?.deadline]);
 
   if (loading && !snapshot) {
-    return (
-      <InfoCard title={ko.firewallHttpsTitle}>
-        <p className="empty-copy">{ko.tlsLoading}</p>
-      </InfoCard>
-    );
+    return <PageSkeleton cards={2} kpis={0} />;
   }
 
   if (failed || !snapshot) {
@@ -482,11 +526,155 @@ export function TLSView({
                 label: ko.tlsCertValidity,
                 value: `${formatDateTime(cert.notBefore)} ~ ${formatDateTime(cert.notAfter)}`,
               },
-              { label: ko.tlsCertFingerprint, value: cert.fingerprintSha256 || "-" },
+              {
+                label: ko.tlsCertFingerprint,
+                value: cert.fingerprintSha256 ? (
+                  <span className="inline-copy-value">
+                    <code>{cert.fingerprintSha256}</code>
+                    <CopyButton value={cert.fingerprintSha256} />
+                  </span>
+                ) : (
+                  "-"
+                ),
+              },
             ]}
           />
         ) : (
           <p className="empty-copy">{ko.tlsCertMissing}</p>
+        )}
+
+        {(snapshot.certificates ?? []).length > 0 && (
+          <div className="table-scroll" style={{ marginTop: 14 }}>
+            <Table variant="card" className="data-table">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{ko.tlsCertNameHeader}</TableHead>
+                  <TableHead>{ko.tlsCertSubject}</TableHead>
+                  <TableHead>{ko.tlsCertServiceHeader}</TableHead>
+                  <TableHead>{ko.tlsCertValidity}</TableHead>
+                  <TableHead>{ko.shareManagement}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(snapshot.certificates ?? []).map((item) => {
+                  const expMs = item.info.notAfter ? new Date(item.info.notAfter).getTime() : 0;
+                  const daysLeft = expMs ? Math.ceil((expMs - nowMs) / 86_400_000) : null;
+                  const itemSans = [...(item.info.dnsNames ?? []), ...(item.info.ipAddresses ?? [])];
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong>{item.name}</strong>
+                          {item.isDefault && <Badge variant="info">{ko.tlsCertDefaultBadge}</Badge>}
+                          <Badge variant="outline">{certSourceLabel(item.info.source)}</Badge>
+                        </div>
+                      </TableCell>
+                      <TableCell>{item.info.subject || "-"}</TableCell>
+                      <TableCell>{item.isDefault ? ko.tlsCertServiceWeb : "—"}</TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{formatDateTime(item.info.notAfter)}</span>
+                          {daysLeft !== null && daysLeft <= 0 && (
+                            <Badge variant="error">{ko.tlsCertExpiredBadge}</Badge>
+                          )}
+                          {daysLeft !== null && daysLeft > 0 && daysLeft <= 30 && (
+                            <Badge variant="warning">{ko.tlsCertExpiringBadge}</Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Dialog>
+                          <DialogTrigger render={<Button size="sm" variant="outline" disabled={controlsLocked} />}>
+                            <SlidersHorizontal size={14} aria-hidden="true" />
+                            {ko.shareManagement}
+                          </DialogTrigger>
+                          <DialogPopup className="max-w-lg" showCloseButton={false}>
+                            <DialogHeader className="flex-row items-start justify-between gap-3">
+                              <div>
+                                <DialogTitle>{item.name}</DialogTitle>
+                                <DialogDescription>{item.info.issuer || "-"}</DialogDescription>
+                              </div>
+                              <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+                                <X size={18} />
+                              </DialogClose>
+                            </DialogHeader>
+                            <DialogPanel className="grid gap-4">
+                              <InfoRows
+                                rows={[
+                                  { label: ko.tlsCertSubject, value: item.info.subject || "-" },
+                                  { label: ko.tlsCertSans, value: itemSans.join(", ") || "-" },
+                                  { label: ko.tlsCertValidity, value: `${formatDateTime(item.info.notBefore)} ~ ${formatDateTime(item.info.notAfter)}` },
+                                  {
+                                    label: ko.tlsCertFingerprint,
+                                    value: item.info.fingerprintSha256 ? (
+                                      <span className="inline-copy-value">
+                                        <code>{item.info.fingerprintSha256}</code>
+                                        <CopyButton value={item.info.fingerprintSha256} />
+                                      </span>
+                                    ) : (
+                                      "-"
+                                    ),
+                                  },
+                                ]}
+                              />
+                              {item.isDefault && <p className="empty-copy">{ko.tlsCertInUseHint}</p>}
+                              <DialogFooter className="flex-wrap justify-between gap-2">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={controlsLocked}
+                                  onClick={async () => {
+                                    const exported = await onExportCert?.(item.id);
+                                    if (exported?.certificatePem) {
+                                      const blob = new Blob([exported.certificatePem], { type: "application/x-pem-file" });
+                                      const url = URL.createObjectURL(blob);
+                                      const a = document.createElement("a");
+                                      a.href = url;
+                                      a.download = `${item.name.replace(/[^A-Za-z0-9._-]+/g, "_") || "certificate"}.pem`;
+                                      a.click();
+                                      URL.revokeObjectURL(url);
+                                    }
+                                  }}
+                                >
+                                  <Download size={14} aria-hidden="true" />
+                                  {ko.tlsCertExport}
+                                </Button>
+                                <div className="button-row">
+                                  {!item.isDefault && (
+                                    <>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={controlsLocked}
+                                        onClick={() => void onSetDefaultCert?.(item.id)}
+                                      >
+                                        {ko.tlsCertSetDefault}
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="destructive"
+                                        disabled={controlsLocked}
+                                        onClick={() => void onDeleteCert?.(item.id)}
+                                      >
+                                        <Trash2 size={14} aria-hidden="true" />
+                                        {ko.tlsCertDelete}
+                                      </Button>
+                                    </>
+                                  )}
+                                </div>
+                              </DialogFooter>
+                            </DialogPanel>
+                          </DialogPopup>
+                        </Dialog>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </InfoCard>
 
@@ -502,22 +690,37 @@ export function TLSView({
             <TabsTab value="letsencrypt">
               <Globe size={14} /> {ko.tlsTabLetsEncrypt}
             </TabsTab>
+            <TabsTab value="csr">
+              <FileKey2 size={14} /> {ko.tlsTabCsr}
+            </TabsTab>
           </TabsList>
 
           <TabsPanel value="self-signed">
             <form
               className="tls-tab-form"
-              onSubmit={(event: FormEvent) => {
+              onSubmit={async (event: FormEvent) => {
                 event.preventDefault();
                 const days = Number.parseInt(validDays.trim(), 10);
-                void onGenerateSelfSigned?.({
+                const ok = await onGenerateSelfSigned?.({
+                  name: selfName.trim() || undefined,
                   commonName: commonName.trim() || undefined,
                   days: Number.isInteger(days) && days > 0 ? days : 365,
+                  setDefault: selfDefault,
                 });
+                if (ok) setSelfName("");
               }}
             >
               <p className="field-hint">{ko.tlsSelfSignedHint}</p>
               <div className="tls-policy-grid">
+                <label className="network-input-group">
+                  <span>{ko.tlsCertNameLabel}</span>
+                  <Input
+                    disabled={controlsLocked}
+                    placeholder="로컬 자체 서명"
+                    value={selfName}
+                    onChange={(event) => setSelfName(event.target.value)}
+                  />
+                </label>
                 <label className="network-input-group">
                   <span>{ko.tlsSelfSignedCn}</span>
                   <Input
@@ -537,6 +740,10 @@ export function TLSView({
                   />
                 </label>
               </div>
+              <label className="sharing-check">
+                <Checkbox checked={selfDefault} onCheckedChange={(v) => setSelfDefault(Boolean(v))} />
+                {ko.tlsCertSetDefaultCheck}
+              </label>
               <div className="button-row">
                 <Button disabled={controlsLocked} type="submit">
                   <ShieldCheck size={14} /> {ko.tlsSelfSignedGenerate}
@@ -548,12 +755,53 @@ export function TLSView({
           <TabsPanel value="custom">
             <form
               className="tls-tab-form"
-              onSubmit={(event: FormEvent) => {
+              onSubmit={async (event: FormEvent) => {
                 event.preventDefault();
-                void onUploadCustom?.({ certificatePem: certPem, privateKeyPem: keyPem });
+                const ok = await onUploadCustom?.({
+                  name: customName.trim() || undefined,
+                  certificatePem: certPem,
+                  privateKeyPem: customCsrId ? undefined : keyPem,
+                  csrId: customCsrId || undefined,
+                  setDefault: customDefault,
+                });
+                if (ok) {
+                  setCustomName("");
+                  setCertPem("");
+                  setKeyPem("");
+                  setCustomCsrId("");
+                }
               }}
             >
               <p className="field-hint">{ko.tlsCustomHint}</p>
+              <div className="tls-policy-grid">
+                <label className="network-input-group">
+                  <span>{ko.tlsCertNameLabel}</span>
+                  <Input
+                    disabled={controlsLocked}
+                    placeholder="공인 인증서"
+                    value={customName}
+                    onChange={(event) => setCustomName(event.target.value)}
+                  />
+                </label>
+                {(snapshot.csrs ?? []).length > 0 && (
+                  <label className="network-input-group">
+                    <span>{ko.tlsCsrLinkLabel}</span>
+                    <Select value={customCsrId} onValueChange={(v) => setCustomCsrId(v ?? "")}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="">{ko.tlsCsrLinkNone}</SelectItem>
+                        {(snapshot.csrs ?? []).map((csr) => (
+                          <SelectItem key={csr.id} value={csr.id}>
+                            {`${csr.name} (${csr.commonName})`}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </label>
+                )}
+              </div>
               <label className="network-input-group">
                 <span className="tls-pem-head">
                   <span>{ko.tlsCustomCertLabel}</span>
@@ -571,25 +819,32 @@ export function TLSView({
                 />
               </label>
 
-              <label className="network-input-group">
-                <span className="tls-pem-head">
-                  <span>{ko.tlsCustomKeyLabel}</span>
-                  <label className="tls-file-picker">
-                    <input accept=".pem,.key,.txt" type="file" onChange={handleFileRead("key")} />
-                    <span>{ko.tlsCustomUploadFile}</span>
-                  </label>
-                </span>
-                <Textarea
-                  disabled={controlsLocked}
-                  placeholder="-----BEGIN PRIVATE KEY-----"
-                  rows={5}
-                  value={keyPem}
-                  onChange={(event) => setKeyPem(event.target.value)}
-                />
+              {!customCsrId && (
+                <label className="network-input-group">
+                  <span className="tls-pem-head">
+                    <span>{ko.tlsCustomKeyLabel}</span>
+                    <label className="tls-file-picker">
+                      <input accept=".pem,.key,.txt" type="file" onChange={handleFileRead("key")} />
+                      <span>{ko.tlsCustomUploadFile}</span>
+                    </label>
+                  </span>
+                  <Textarea
+                    disabled={controlsLocked}
+                    placeholder="-----BEGIN PRIVATE KEY-----"
+                    rows={5}
+                    value={keyPem}
+                    onChange={(event) => setKeyPem(event.target.value)}
+                  />
+                </label>
+              )}
+
+              <label className="sharing-check">
+                <Checkbox checked={customDefault} onCheckedChange={(v) => setCustomDefault(Boolean(v))} />
+                {ko.tlsCertSetDefaultCheck}
               </label>
 
               <div className="button-row">
-                <Button disabled={controlsLocked || !certPem.trim() || !keyPem.trim()} type="submit">
+                <Button disabled={controlsLocked || !certPem.trim() || (!customCsrId && !keyPem.trim())} type="submit">
                   <FileKey2 size={14} /> {ko.tlsCustomSave}
                 </Button>
               </div>
@@ -685,6 +940,95 @@ export function TLSView({
               </div>
             </form>
           </TabsPanel>
+
+          <TabsPanel value="csr">
+            <form
+              className="tls-tab-form"
+              onSubmit={async (event: FormEvent) => {
+                event.preventDefault();
+                if (!csrCn.trim()) return;
+                const res = await onCreateCSR?.({
+                  name: csrName.trim() || undefined,
+                  commonName: csrCn.trim(),
+                  organization: csrOrg.trim() || undefined,
+                  country: csrCountry.trim() || undefined,
+                });
+                if (res?.csrPem) {
+                  setGeneratedCsrPem(res.csrPem);
+                }
+              }}
+            >
+              <p className="field-hint">{ko.tlsCsrHint}</p>
+              <div className="tls-policy-grid">
+                <label className="network-input-group">
+                  <span>{ko.tlsCertNameLabel}</span>
+                  <Input disabled={controlsLocked} placeholder="외부 CA 인증서" value={csrName} onChange={(e) => setCsrName(e.target.value)} />
+                </label>
+                <label className="network-input-group">
+                  <span>{ko.tlsSelfSignedCn}</span>
+                  <Input disabled={controlsLocked} placeholder="nas.example.com" value={csrCn} onChange={(e) => setCsrCn(e.target.value)} />
+                </label>
+                <label className="network-input-group">
+                  <span>{ko.tlsCsrOrgLabel}</span>
+                  <Input disabled={controlsLocked} placeholder="SatronixOS" value={csrOrg} onChange={(e) => setCsrOrg(e.target.value)} />
+                </label>
+                <label className="network-input-group">
+                  <span>{ko.tlsCsrCountryLabel}</span>
+                  <Input disabled={controlsLocked} maxLength={2} placeholder="KR" value={csrCountry} onChange={(e) => setCsrCountry(e.target.value)} />
+                </label>
+              </div>
+              <div className="button-row">
+                <Button disabled={controlsLocked || !csrCn.trim()} type="submit">
+                  <FileKey2 size={14} /> {ko.tlsCsrGenerate}
+                </Button>
+                {generatedCsrPem && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      const blob = new Blob([generatedCsrPem], { type: "application/pkcs10" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `${(csrCn.trim() || "satronix").replace(/[^A-Za-z0-9._-]+/g, "_")}.csr`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    <Download size={14} /> {ko.tlsCsrDownload}
+                  </Button>
+                )}
+              </div>
+              {generatedCsrPem && (
+                <div className="grid gap-2">
+                  <Textarea readOnly rows={5} value={generatedCsrPem} />
+                  <CopyButton value={generatedCsrPem} />
+                </div>
+              )}
+              {(snapshot.csrs ?? []).length > 0 && (
+                <div className="sharing-fieldset">
+                  <strong>{ko.tlsCsrPendingList}</strong>
+                  {(snapshot.csrs ?? []).map((csr) => (
+                    <div className="sharing-permission" key={csr.id}>
+                      <span>
+                        <strong>{csr.name}</strong>
+                        <small>{csr.commonName} · {formatDateTime(csr.createdAt)}</small>
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={controlsLocked}
+                        onClick={() => void onDeleteCSR?.(csr.id)}
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
+          </TabsPanel>
         </Tabs>
       </InfoCard>
     </div>
@@ -705,7 +1049,7 @@ export function TLSSection({
 
   async function runRequest(
     url: string,
-    method: "POST" | "PUT",
+    method: "POST" | "PUT" | "DELETE",
     body: unknown,
     successNotice?: string,
   ): Promise<boolean> {
@@ -770,6 +1114,52 @@ export function TLSSection({
         runRequest("/api/security/tls/acme/config", "PUT", payload, ko.tlsAcmeConfigSaved)
       }
       onIssueACME={(payload) => runRequest("/api/security/tls/acme/issue", "POST", payload)}
+      onSetDefaultCert={async (id) => {
+        await runRequest("/api/security/tls/certs/default", "POST", { id }, ko.tlsCertDefaultSetSuccess);
+      }}
+      onDeleteCert={async (id) => {
+        await runRequest(`/api/security/tls/certs/${encodeURIComponent(id)}`, "DELETE", {}, ko.tlsCertDeletedSuccess);
+      }}
+      onExportCert={async (id) => {
+        try {
+          const response = await fetch(`/api/security/tls/certs/${encodeURIComponent(id)}/export`, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!response.ok) return null;
+          return (await response.json()) as { name: string; certificatePem: string };
+        } catch {
+          return null;
+        }
+      }}
+      onCreateCSR={async (payload) => {
+        setBusy(true);
+        setActionError("");
+        try {
+          const response = await fetch("/api/security/tls/csr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Satronix-Request": "1" },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) {
+            const code = await readTLSErrorCode(response);
+            setActionError(messageForTLSError(code));
+            return null;
+          }
+          const res = (await response.json()) as { csr: PendingCSR; csrPem: string };
+          await refresh();
+          return res;
+        } catch {
+          setActionError(ko.tlsErrFailed);
+          return null;
+        } finally {
+          setBusy(false);
+        }
+      }}
+      onDeleteCSR={async (id) => {
+        await runRequest(`/api/security/tls/csr/${encodeURIComponent(id)}`, "DELETE", {});
+      }}
     />
   );
 }

@@ -15,6 +15,9 @@ type networkService interface {
 	ConfirmNetwork(context.Context) (networkadmin.Snapshot, error)
 	RollbackNetwork(context.Context) (networkadmin.Snapshot, error)
 	SetNetworkMDNS(context.Context, networkadmin.MDNSRequest) (networkadmin.Snapshot, error)
+	AddNetworkTrafficRule(context.Context, networkadmin.TrafficRuleRequest) (networkadmin.Snapshot, error)
+	ToggleNetworkTrafficRule(context.Context, networkadmin.ToggleTrafficRuleRequest) (networkadmin.Snapshot, error)
+	DeleteNetworkTrafficRule(context.Context, string) (networkadmin.Snapshot, error)
 }
 
 func registerNetwork(mux *http.ServeMux, service networkService) {
@@ -82,6 +85,52 @@ func registerNetwork(mux *http.ServeMux, service networkService) {
 			return
 		}
 		snapshot, err := service.SetNetworkMDNS(r.Context(), req)
+		networkadmin.Reply(w, http.StatusOK, snapshot, err)
+	})
+	mux.HandleFunc("POST /api/network/traffic", func(w http.ResponseWriter, r *http.Request) {
+		var req networkadmin.TrafficRuleRequest
+		if !auth.ReadJSONRequest(w, r, &req) {
+			return
+		}
+		if _, err := networkadmin.ParseTrafficRuleRequest(req); err != nil {
+			networkadmin.Reply(w, 0, nil, err)
+			return
+		}
+		if !available(w) {
+			return
+		}
+		snapshot, err := service.AddNetworkTrafficRule(r.Context(), req)
+		networkadmin.Reply(w, http.StatusCreated, snapshot, err)
+	})
+	mux.HandleFunc("PUT /api/network/traffic/toggle", func(w http.ResponseWriter, r *http.Request) {
+		var req networkadmin.ToggleTrafficRuleRequest
+		if !auth.ReadJSONRequest(w, r, &req) {
+			return
+		}
+		if !storage.ValidJobID(req.ID) {
+			networkadmin.Reply(w, 0, nil, storage.Failed("invalid_request"))
+			return
+		}
+		if !available(w) {
+			return
+		}
+		snapshot, err := service.ToggleNetworkTrafficRule(r.Context(), req)
+		networkadmin.Reply(w, http.StatusOK, snapshot, err)
+	})
+	mux.HandleFunc("DELETE /api/network/traffic/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{}
+		if !auth.ReadJSONRequest(w, r, &body) {
+			return
+		}
+		id := r.PathValue("id")
+		if !storage.ValidJobID(id) {
+			networkadmin.Reply(w, 0, nil, storage.Failed("invalid_request"))
+			return
+		}
+		if !available(w) {
+			return
+		}
+		snapshot, err := service.DeleteNetworkTrafficRule(r.Context(), id)
 		networkadmin.Reply(w, http.StatusOK, snapshot, err)
 	})
 }

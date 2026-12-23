@@ -35,8 +35,10 @@ type SFTPManager struct {
 	shares      *sharing.Manager
 	signer      ssh.Signer
 	enabled     bool
+	port        int
 	listener    net.Listener
 	connections map[net.Conn]bool
+	OnChange    func(context.Context)
 }
 
 func OpenSFTP(dir string, shares *sharing.Manager) (*SFTPManager, error) {
@@ -50,9 +52,15 @@ func OpenSFTP(dir string, shares *sharing.Manager) (*SFTPManager, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	m := &SFTPManager{db: db, shares: shares, connections: map[net.Conn]bool{}}
-	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);INSERT OR IGNORE INTO settings VALUES(1,0)`); err == nil {
-		err = db.QueryRow(`SELECT enabled FROM settings WHERE id=1`).Scan(&m.enabled)
+	m := &SFTPManager{db: db, shares: shares, port: SFTPPort, connections: map[net.Conn]bool{}}
+	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL)`); err == nil {
+		_, _ = db.Exec(`ALTER TABLE settings ADD COLUMN port INTEGER NOT NULL DEFAULT 2222`)
+		if _, err = db.Exec(`INSERT OR IGNORE INTO settings(id,enabled,port) VALUES(1,0,2222)`); err == nil {
+			err = db.QueryRow(`SELECT enabled, port FROM settings WHERE id=1`).Scan(&m.enabled, &m.port)
+		}
+	}
+	if m.port <= 0 {
+		m.port = SFTPPort
 	}
 	if err != nil {
 		db.Close()
@@ -88,17 +96,20 @@ func OpenSFTP(dir string, shares *sharing.Manager) (*SFTPManager, error) {
 	}
 	return m, nil
 }
-func (m *SFTPManager) start() error {
+func (m *SFTPManager) startPort(port int) error {
 	if m.listener != nil {
 		return nil
 	}
-	listener, err := net.Listen("tcp", ":"+strconv.Itoa(SFTPPort))
+	listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
 	if err != nil {
 		return storage.Failed("sftp_port_unavailable")
 	}
 	m.listener = listener
 	go m.accept(listener)
 	return nil
+}
+func (m *SFTPManager) start() error {
+	return m.startPort(m.port)
 }
 func (m *SFTPManager) stop() {
 	if m.listener != nil {
@@ -110,29 +121,58 @@ func (m *SFTPManager) stop() {
 	}
 }
 func (m *SFTPManager) SetEnabled(enabled bool) error {
+	return m.SetSettings(enabled, 0)
+}
+func (m *SFTPManager) SetSettings(enabled bool, port int) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	targetPort := m.port
+	if port > 0 {
+		if !ValidSFTPPort(port) {
+			m.mu.Unlock()
+			return storage.Failed("sftp_invalid_port")
+		}
+		targetPort = port
+	}
+	prevEnabled := m.enabled
+	prevPort := m.port
 	if enabled {
-		if err := m.start(); err != nil {
+		if m.listener != nil && targetPort != prevPort {
+			m.stop()
+		}
+		if err := m.startPort(targetPort); err != nil {
+			if prevEnabled {
+				_ = m.startPort(prevPort)
+			}
+			m.mu.Unlock()
 			return err
 		}
 	}
-	if _, err := m.db.Exec(`UPDATE settings SET enabled=? WHERE id=1`, enabled); err != nil {
-		if !m.enabled {
+	if _, err := m.db.Exec(`UPDATE settings SET enabled=?, port=? WHERE id=1`, enabled, targetPort); err != nil {
+		if enabled && !prevEnabled {
 			m.stop()
+		} else if enabled && prevEnabled && targetPort != prevPort {
+			m.stop()
+			_ = m.startPort(prevPort)
 		}
+		m.mu.Unlock()
 		return storage.Failed("sftp_unavailable")
 	}
 	m.enabled = enabled
+	m.port = targetPort
 	if !enabled {
 		m.stop()
+	}
+	onChange := m.OnChange
+	m.mu.Unlock()
+	if onChange != nil && (enabled != prevEnabled || targetPort != prevPort) {
+		onChange(context.Background())
 	}
 	return nil
 }
 func (m *SFTPManager) Status() SFTPStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return SFTPStatus{Enabled: m.enabled, Active: m.listener != nil, Port: SFTPPort, Fingerprint: ssh.FingerprintSHA256(m.signer.PublicKey())}
+	return SFTPStatus{Enabled: m.enabled, Active: m.listener != nil, Port: m.port, Fingerprint: ssh.FingerprintSHA256(m.signer.PublicKey())}
 }
 func (m *SFTPManager) Close() { m.mu.Lock(); defer m.mu.Unlock(); m.stop(); m.db.Close() }
 func (m *SFTPManager) accept(listener net.Listener) {
@@ -216,15 +256,24 @@ func SFTPHandler(m *SFTPManager) http.Handler {
 		}
 		var body struct {
 			Enabled *bool `json:"enabled"`
+			Port    *int  `json:"port"`
 		}
 		if !decode(w, r, &body) {
 			return
 		}
-		if body.Enabled == nil {
+		if body.Enabled == nil && body.Port == nil {
 			Reply(w, nil, storage.Failed("invalid_request"))
 			return
 		}
-		err := m.SetEnabled(*body.Enabled)
+		enabled := m.Status().Enabled
+		if body.Enabled != nil {
+			enabled = *body.Enabled
+		}
+		port := 0
+		if body.Port != nil {
+			port = *body.Port
+		}
+		err := m.SetSettings(enabled, port)
 		Reply(w, m.Status(), err)
 	})
 	return mux
@@ -239,7 +288,7 @@ func (h *sftpFiles) allowed(id string, write bool) bool {
 	h.manager.mu.Lock()
 	enabled := h.manager.enabled
 	h.manager.mu.Unlock()
-	return enabled && h.manager.shares.CheckAccess(h.identity, id, write)
+	return enabled && h.manager.shares.CheckAccessService(h.identity, id, write, "sftp")
 }
 func (h *sftpFiles) resolve(ctx context.Context, filename string, write bool) (*access, string, error) {
 	trimmed := strings.TrimPrefix(filename, "/")
@@ -247,7 +296,7 @@ func (h *sftpFiles) resolve(ctx context.Context, filename string, write bool) (*
 	if !sharing.ValidShare(first) || !ValidPath(relative) || !allowedPath(WithIdentity(ctx, h.identity), relative) {
 		return nil, "", sftp.ErrSSHFxPermissionDenied
 	}
-	for _, item := range h.manager.shares.SharesFor(ctx, h.identity) {
+	for _, item := range h.manager.shares.SharesForService(ctx, h.identity, "sftp") {
 		if item.Share.Name != first {
 			continue
 		}
@@ -409,7 +458,7 @@ func (h *sftpFiles) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 			return infoList{sftpDirInfo{"/"}}, nil
 		}
 		result := infoList{}
-		for _, item := range h.manager.shares.SharesFor(r.Context(), h.identity) {
+		for _, item := range h.manager.shares.SharesForService(r.Context(), h.identity, "sftp") {
 			if h.allowed(item.Share.ID, false) {
 				result = append(result, sftpDirInfo{item.Share.Name})
 			}

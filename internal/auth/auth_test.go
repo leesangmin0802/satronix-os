@@ -38,6 +38,25 @@ func TestPersistenceAndSessionRevocation(t *testing.T) {
 	if _, _, err := s.SetInitialPassword(initial, Username, "another-test-password-value"); !errors.Is(err, ErrSession) {
 		t.Fatal("revoked session changed credentials")
 	}
+
+	_, secondReady, err := s.LoginFrom(Username, fixturePassword, "", "192.168.64.99:51000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := s.ListSessions(ready)
+	if err != nil || len(sessions) != 2 {
+		t.Fatalf("expected 2 sessions, got %+v err=%v", sessions, err)
+	}
+	remaining, revoked, err := s.RevokeOtherSessions(ready)
+	if err != nil || revoked != 1 || len(remaining) != 1 || !remaining[0].Current {
+		t.Fatalf("RevokeOtherSessions unexpected: remaining=%+v revoked=%d err=%v", remaining, revoked, err)
+	}
+	if s.Session(secondReady).Authenticated {
+		t.Fatal("other session was not revoked")
+	}
+	if updated, err := s.UpdateAdminProfile(ready, "ops@satronix.local", "Primary NAS Admin"); err != nil || updated.Email != "ops@satronix.local" {
+		t.Fatalf("UpdateAdminProfile failed: %+v err=%v", updated, err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -259,5 +278,49 @@ func TestSetupCompletedLifecycleAndLegacyMigration(t *testing.T) {
 	migState, _, err := migrated.Login(Username, fixturePassword, "")
 	if err != nil || migState.MustChangePassword || !migState.SetupCompleted {
 		t.Fatalf("expected legacy upgraded account to have setupCompleted=true, got %+v err=%v", migState, err)
+	}
+}
+
+func TestPerIPLockoutAndVerifyAdminPassword(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Unix(1800000000, 0)
+	s.now = func() time.Time { return now }
+
+	_, tok, err := s.LoginFrom(Username, Username, "", "192.168.64.10:12345")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ready, err := s.SetInitialPassword(tok, Username, fixturePassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 5 failed attempts from one IP lock only that IP, not another client IP.
+	for i := 1; i <= failureLimit; i++ {
+		_, _, err := s.LoginFrom(Username, "wrong-password", "", "192.168.64.99:4000")
+		if i < failureLimit && !errors.Is(err, ErrCredentials) {
+			t.Fatalf("expected ErrCredentials at attempt %d, got %v", i, err)
+		}
+		if i == failureLimit {
+			var locked LockedError
+			if !errors.As(err, &locked) {
+				t.Fatalf("expected IP lock at attempt %d, got %v", i, err)
+			}
+		}
+	}
+	if _, _, err := s.LoginFrom(Username, fixturePassword, "", "192.168.64.10:5000"); err != nil {
+		t.Fatalf("attacker IP lockout must not block another client IP: %v", err)
+	}
+
+	// VerifyAdminPassword requires correct password and respects lockout.
+	if err := s.VerifyAdminPassword(ready, ""); !errors.Is(err, ErrCredentials) {
+		t.Fatalf("expected ErrCredentials for empty password, got %v", err)
+	}
+	if err := s.VerifyAdminPassword(ready, fixturePassword); err != nil {
+		t.Fatalf("expected VerifyAdminPassword to succeed: %v", err)
 	}
 }

@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/leesangmin0802/satronix-os/internal/auth"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
@@ -24,6 +22,11 @@ type raidService interface {
 	RaidVolumes(context.Context) ([]storage.Job, error)
 	SubmitRaid(context.Context, storage.RaidRequest) (storage.Job, error)
 	SubmitRepair(context.Context, storage.RaidRepairRequest) (storage.Job, error)
+}
+
+type diskManageService interface {
+	WipeDisk(context.Context, storage.WipeDiskRequest) error
+	ScrubVolume(context.Context, string, bool) (storage.VolumeScrubResult, error)
 }
 
 func volumeReply(w http.ResponseWriter, status int, value any, err error) {
@@ -156,43 +159,61 @@ func registerVolumes(mux *http.ServeMux, readStorage func(context.Context) (stor
 			volumeReply(w, 0, nil, err)
 			return
 		}
-		connection, err := websocket.Accept(w, r, nil)
-		if err != nil {
+		streamJobEvents(w, r, authentication,
+			func(ctx context.Context) (storage.Job, error) { return volumes.Job(ctx, id) },
+			func(job storage.Job) time.Time { return job.UpdatedAt },
+			func(job storage.Job) bool { return job.Terminal() },
+			"job finished",
+		)
+	})
+	diskSvc, _ := volumes.(diskManageService)
+	mux.HandleFunc("POST /api/storage/disks/wipe", func(w http.ResponseWriter, r *http.Request) {
+		var request storage.WipeDiskRequest
+		if !auth.ReadJSONRequest(w, r, &request) {
 			return
 		}
-		defer connection.CloseNow()
-		ctx := connection.CloseRead(r.Context())
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		var updated time.Time
-		for {
-			session := authentication.SessionForRequest(r)
-			if !session.Authenticated || session.MustChangePassword {
-				_ = connection.Close(websocket.StatusPolicyViolation, "session expired")
-				return
-			}
-			job, err := volumes.Job(ctx, id)
-			if err != nil {
-				return
-			}
-			if !job.UpdatedAt.Equal(updated) {
-				writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				err = wsjson.Write(writeCtx, connection, job)
-				cancel()
-				if err != nil {
-					return
-				}
-				updated = job.UpdatedAt
-			}
-			if job.Terminal() {
-				_ = connection.Close(websocket.StatusNormalClosure, "job finished")
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
+		inventory, err := readStorage(r.Context())
+		if err == nil {
+			_, err = storage.ValidateWipeTarget(inventory, request)
 		}
+		if err != nil {
+			volumeReply(w, 0, nil, err)
+			return
+		}
+		if diskSvc == nil {
+			volumeReply(w, 0, nil, storage.Failed("agent_unavailable"))
+			return
+		}
+		err = diskSvc.WipeDisk(r.Context(), request)
+		volumeReply(w, http.StatusOK, struct{}{}, err)
+	})
+	mux.HandleFunc("GET /api/storage/volumes/scrub", func(w http.ResponseWriter, r *http.Request) {
+		mount := r.URL.Query().Get("mount")
+		if !storage.ValidManagedVolumeMount(mount) {
+			volumeReply(w, 0, nil, storage.Failed("invalid_request"))
+			return
+		}
+		if diskSvc == nil {
+			volumeReply(w, 0, nil, storage.Failed("agent_unavailable"))
+			return
+		}
+		res, err := diskSvc.ScrubVolume(r.Context(), mount, false)
+		volumeReply(w, http.StatusOK, res, err)
+	})
+	mux.HandleFunc("POST /api/storage/volumes/scrub", func(w http.ResponseWriter, r *http.Request) {
+		var request storage.VolumeScrubRequest
+		if !auth.ReadJSONRequest(w, r, &request) {
+			return
+		}
+		if !storage.ValidManagedVolumeMount(request.MountPoint) {
+			volumeReply(w, 0, nil, storage.Failed("invalid_request"))
+			return
+		}
+		if diskSvc == nil {
+			volumeReply(w, 0, nil, storage.Failed("agent_unavailable"))
+			return
+		}
+		res, err := diskSvc.ScrubVolume(r.Context(), request.MountPoint, true)
+		volumeReply(w, http.StatusOK, res, err)
 	})
 }

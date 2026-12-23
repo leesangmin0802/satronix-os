@@ -12,6 +12,7 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
+  DialogTrigger,
 } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
 import { Switch } from "./components/ui/switch";
@@ -535,16 +536,135 @@ export function TimeRegionPage({ onSessionExpired }: { onSessionExpired?: () => 
   return <TimeRegionView status={status} loading={loading} failed={failed} busy={busy} error={error} onRetry={() => void refresh()} onSave={save} />;
 }
 
+function externalDeviceMounts(dev: ExternalDevice): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const mp of [...dev.mountPoints, ...dev.partitions.flatMap((p) => p.mountPoints)]) {
+    if (mp && !seen.has(mp)) {
+      seen.add(mp);
+      out.push(mp);
+    }
+  }
+  return out;
+}
+
+function externalDeviceUnmountError(code?: string): string {
+  switch (code) {
+    case "device_protected":
+      return ko.externalDeviceProtected;
+    case "device_not_mounted":
+      return ko.externalDeviceNotMounted;
+    default:
+      return ko.externalDeviceUnmountFailed;
+  }
+}
+
+function ExternalDeviceManageDialog({
+  dev,
+  onSnapshot,
+  onRetry,
+}: {
+  dev: ExternalDevice;
+  onSnapshot?: (snapshot: ExternalDevicesSnapshot) => void;
+  onRetry?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [unmounting, setUnmounting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const mounts = externalDeviceMounts(dev);
+
+  function handleOpenChange(next: boolean) {
+    setOpen(next);
+    if (next) {
+      setError("");
+      setSuccess("");
+    }
+  }
+
+  async function unmountDevice() {
+    if (unmounting || mounts.length === 0) return;
+    setUnmounting(true);
+    setError("");
+    setSuccess("");
+    try {
+      const response = await fetch("/api/system/external-devices/unmount", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Satronix-Request": "1" },
+        body: JSON.stringify({ device: dev.device }),
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(externalDeviceUnmountError(data.code));
+      }
+      const next = (await response.json()) as ExternalDevicesSnapshot;
+      setSuccess(ko.externalDeviceUnmountSuccess);
+      onSnapshot?.(next);
+      if (!onSnapshot) onRetry?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ko.externalDeviceUnmountFailed);
+    } finally {
+      setUnmounting(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>{ko.manageAction}</DialogTrigger>
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>{dev.device} · {ko.externalDeviceManageTitle}</DialogTitle>
+          <DialogDescription>{dev.model || ko.unavailable} · {formatCapacity(dev.sizeBytes, "GB")} GB</DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="info-stack">
+            <InfoRows
+              rows={[
+                { label: ko.name, value: <code>{dev.device}</code> },
+                { label: ko.model, value: dev.model || ko.unavailable },
+                { label: ko.serialNumber, value: dev.serial || "—" },
+                { label: ko.externalDeviceTransport, value: dev.transport ? dev.transport.toUpperCase() : "—" },
+                { label: ko.filesystem, value: dev.filesystem || dev.partitions.map((p) => p.filesystem).filter(Boolean).join(", ") || "—" },
+                { label: ko.mountPoint, value: mounts.length ? mounts.join(", ") : "—" },
+                { label: ko.status, value: dev.backupRegistered ? ko.externalDeviceBackupRegistered : dev.inUse ? ko.externalDeviceInUse : ko.externalDeviceStandby },
+              ]}
+            />
+            {mounts.length > 0 ? (
+              <Alert><AlertDescription>{ko.externalDeviceUnmountHint}</AlertDescription></Alert>
+            ) : (
+              <p className="empty-copy">{ko.externalDeviceNotMounted}</p>
+            )}
+            {success && <Alert variant="success"><AlertDescription>{success}</AlertDescription></Alert>}
+            {error && <p role="alert" className="volume-error">{error}</p>}
+            <div className="action-row">
+              <Button variant="outline" loading={unmounting} disabled={unmounting || mounts.length === 0} onClick={() => void unmountDevice()}>
+                {ko.externalDeviceUnmountAction}
+              </Button>
+              <Button size="sm" variant="outline" render={<a href="#/maintenance/data-backup" />}>{ko.externalDeviceGoBackup}</Button>
+            </div>
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>{ko.close}</DialogClose>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 export function ExternalDevicesView({
   snapshot,
   loading = false,
   failed = false,
   onRetry,
+  onSnapshot,
 }: {
   snapshot: ExternalDevicesSnapshot | null;
   loading?: boolean;
   failed?: boolean;
   onRetry?: () => void;
+  onSnapshot?: (snapshot: ExternalDevicesSnapshot) => void;
 }) {
   if (loading && !snapshot) {
     return (
@@ -591,6 +711,7 @@ export function ExternalDevicesView({
               <TableHead>{ko.filesystem}</TableHead>
               <TableHead>{ko.mountPoint}</TableHead>
               <TableHead>{ko.status}</TableHead>
+              <TableHead>{ko.manageAction}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -621,11 +742,14 @@ export function ExternalDevicesView({
                           : ko.externalDeviceStandby}
                     </Badge>
                   </TableCell>
+                  <TableCell>
+                    <ExternalDeviceManageDialog dev={dev} onSnapshot={onSnapshot} onRetry={onRetry} />
+                  </TableCell>
                 </TableRow>
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={7} className="table-empty">
+                <TableCell colSpan={8} className="table-empty">
                   {ko.noDevices}
                 </TableCell>
               </TableRow>
@@ -664,5 +788,5 @@ export function ExternalDevicesPage({ onSessionExpired }: { onSessionExpired?: (
     void refresh();
   }, [refresh]);
 
-  return <ExternalDevicesView snapshot={snapshot} loading={loading} failed={failed} onRetry={() => void refresh()} />;
+  return <ExternalDevicesView snapshot={snapshot} loading={loading} failed={failed} onRetry={() => void refresh()} onSnapshot={setSnapshot} />;
 }

@@ -173,7 +173,7 @@ func (m *Manager) read(w http.ResponseWriter, r *http.Request, preview bool) {
 		Reply(w, nil, fileError(err))
 		return
 	}
-	reader := &contextReader{ctx: a.Context, reader: file}
+	reader := &contextReader{ctx: a.Context, reader: newThrottledReader(a.Context, file, a.speedKBps)}
 	if a.check != nil {
 		reader.authorize = func() bool { return a.check(false) }
 	}

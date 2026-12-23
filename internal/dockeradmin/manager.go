@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,11 @@ type Backend interface {
 	ContainerAction(context.Context, string, string) error
 	Compose(context.Context, Project, []byte, string) error
 	BindPaths(context.Context) []string
+}
+
+type ImageBackend interface {
+	Images(context.Context) ([]Image, error)
+	ImageAction(context.Context, string, string) error
 }
 type persisted struct {
 	Projects []Project `json:"projects"`
@@ -240,11 +246,26 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	if containers == nil {
 		containers = []Container{}
 	}
+	images := []Image{}
+	if ib, ok := m.backend.(ImageBackend); ok && err == nil {
+		if imgList, imgErr := ib.Images(ctx); imgErr == nil && imgList != nil {
+			usedImages := map[string]bool{}
+			for _, c := range containers {
+				if c.Image != "" {
+					usedImages[c.Image] = true
+				}
+			}
+			for i := range imgList {
+				imgList[i].InUse = usedImages[imgList[i].Reference] || usedImages[imgList[i].ID]
+			}
+			images = imgList
+		}
+	}
 	paths := m.backend.BindPaths(ctx)
 	if paths == nil {
 		paths = []string{}
 	}
-	return Snapshot{Available: err == nil, Containers: containers, Projects: projects, Jobs: jobs, BindPaths: paths}
+	return Snapshot{Available: err == nil, Containers: containers, Images: images, Projects: projects, Jobs: jobs, BindPaths: paths}
 }
 func (m *Manager) Logs(ctx context.Context, id string) (Logs, error) {
 	if !ValidContainerID(id) {
@@ -313,6 +334,45 @@ func (m *Manager) Submit(ctx context.Context, action Action) (Job, error) {
 			return Job{}, err
 		}
 		job.TargetName = project.Name
+	case "image-pull":
+		ref := strings.TrimSpace(action.Name)
+		if !ValidImageRef(ref) {
+			return Job{}, storage.Failed("invalid_request")
+		}
+		if _, ok := m.backend.(ImageBackend); !ok {
+			return Job{}, storage.Failed("docker_unavailable")
+		}
+		job.TargetID = ref
+		job.TargetName = ref
+	case "image-remove":
+		ib, ok := m.backend.(ImageBackend)
+		if !ok {
+			return Job{}, storage.Failed("docker_unavailable")
+		}
+		if !ValidImageID(action.ID) && !ValidImageRef(action.ID) {
+			return Job{}, storage.Failed("invalid_request")
+		}
+		images, imgErr := ib.Images(ctx)
+		if imgErr != nil {
+			return Job{}, imgErr
+		}
+		index := slices.IndexFunc(images, func(img Image) bool { return img.ID == action.ID || img.Reference == action.ID })
+		if index < 0 {
+			return Job{}, storage.Failed("image_not_found")
+		}
+		img := images[index]
+		if slices.ContainsFunc(containers, func(c Container) bool { return c.Image == img.Reference || c.Image == img.ID }) {
+			return Job{}, storage.Failed("image_in_use")
+		}
+		targetName := img.Reference
+		if targetName == "" {
+			targetName = img.ID
+		}
+		if action.Confirmation != targetName && action.Confirmation != img.ID {
+			return Job{}, storage.Failed("confirmation_required")
+		}
+		job.TargetID = img.ID
+		job.TargetName = targetName
 	default:
 		return Job{}, storage.Failed("invalid_request")
 	}
@@ -386,6 +446,20 @@ func (m *Manager) run(ctx context.Context, job Job) error {
 			return err
 		}
 		return m.backend.Compose(ctx, project, data, "down")
+	}
+	if job.Action == "image-pull" || job.Action == "image-remove" {
+		ib, ok := m.backend.(ImageBackend)
+		if !ok {
+			return storage.Failed("docker_unavailable")
+		}
+		state := "running"
+		if job.Action == "image-pull" {
+			state = "pulling"
+		}
+		if err := m.update(&job, state, ""); err != nil {
+			return err
+		}
+		return ib.ImageAction(ctx, job.Action, job.TargetID)
 	}
 	if err := m.update(&job, "running", ""); err != nil {
 		return err

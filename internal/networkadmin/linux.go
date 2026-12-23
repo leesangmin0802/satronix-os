@@ -116,6 +116,22 @@ func (LinuxBackend) ApplyMDNS(ctx context.Context, enabled bool, configContent, 
 	return nil
 }
 
+func (LinuxBackend) ApplyTraffic(ctx context.Context, commands [][]string) error {
+	for _, args := range commands {
+		if len(args) == 0 {
+			continue
+		}
+		if len(args) >= 2 && args[0] == "qdisc" && args[1] == "del" {
+			_ = runCommand(ctx, 5*time.Second, tcBinary, args...)
+			continue
+		}
+		if err := runCommand(ctx, 10*time.Second, tcBinary, args...); err != nil {
+			return storage.Failed("traffic_apply_failed")
+		}
+	}
+	return nil
+}
+
 func writeManagedFile(path, content string, present bool, mode os.FileMode) error {
 	if !present {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

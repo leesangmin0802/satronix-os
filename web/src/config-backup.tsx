@@ -21,6 +21,7 @@ import { Textarea } from "./components/ui/textarea";
 import { ko } from "./messages";
 import type { ServerStatus } from "./server-status";
 import { InfoCard, InfoRows } from "./system-information";
+import { PageSkeleton } from "./ui-helpers";
 
 export type ConfigSummary = {
   available: boolean;
@@ -169,11 +170,7 @@ export function SettingsBackupView({
   const [restoreOpen, setRestoreOpen] = useState(false);
 
   if (loading && !summary) {
-    return (
-      <InfoCard title={ko.configExportCardTitle}>
-        <p className="empty-copy">{ko.configLoading}</p>
-      </InfoCard>
-    );
+    return <PageSkeleton cards={2} kpis={0} />;
   }
 
   if (failed || !summary) {
@@ -546,12 +543,14 @@ export function SystemResetView({
   hostname?: string;
   busy?: boolean;
   actionError?: string;
-  onReset?: (confirmation: string) => Promise<boolean>;
+  onReset?: (confirmation: string, currentPassword: string) => Promise<boolean>;
 }) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
   const trimmed = confirmation.trim();
   const matched = trimmed !== "" && (trimmed === "INITIALIZE" || (hostname !== "" && trimmed === hostname));
+  const readyToReset = matched && currentPassword.length > 0;
 
   return (
     <div className="config-stack">
@@ -590,7 +589,7 @@ export function SystemResetView({
 
       <InfoCard title={ko.systemReset}>
         <div className="button-row">
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) { setCurrentPassword(""); setConfirmation(""); } }}>
             <DialogTrigger render={<Button disabled={busy} variant="destructive" />}>
               <RotateCcw size={14} /> {ko.resetActionBtn}
             </DialogTrigger>
@@ -599,7 +598,7 @@ export function SystemResetView({
                 <DialogTitle>{ko.resetDialogTitle}</DialogTitle>
                 <DialogDescription>{ko.resetDialogDesc}</DialogDescription>
               </DialogHeader>
-              <DialogPanel>
+              <DialogPanel className="grid gap-3">
                 <label className="network-input-group">
                   <span>{ko.resetConfirmInputLabel}</span>
                   <Input
@@ -609,16 +608,31 @@ export function SystemResetView({
                     onChange={(event) => setConfirmation(event.target.value)}
                   />
                 </label>
+                <label className="network-input-group">
+                  <span>{ko.resetPasswordLabel}</span>
+                  <Input
+                    disabled={busy}
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder={ko.resetPasswordPlaceholder}
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                  />
+                </label>
               </DialogPanel>
               <DialogFooter>
                 <DialogClose render={<Button type="button" variant="outline" />}>{ko.tlsCancel}</DialogClose>
                 <Button
-                  disabled={busy || !matched}
+                  disabled={busy || !readyToReset}
                   type="button"
                   variant="destructive"
                   onClick={async () => {
-                    const ok = await onReset?.(trimmed);
-                    if (ok) setDialogOpen(false);
+                    const ok = await onReset?.(trimmed, currentPassword);
+                    if (ok) {
+                      setCurrentPassword("");
+                      setConfirmation("");
+                      setDialogOpen(false);
+                    }
                   }}
                 >
                   {ko.resetActionBtn}
@@ -642,7 +656,7 @@ export function SystemResetPage({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
 
-  async function handleReset(confirmation: string): Promise<boolean> {
+  async function handleReset(confirmation: string, currentPassword: string): Promise<boolean> {
     setBusy(true);
     setActionError("");
     try {
@@ -652,18 +666,24 @@ export function SystemResetPage({
           "Content-Type": "application/json",
           "X-Satronix-Request": "1",
         },
-        body: JSON.stringify({ confirmation }),
+        body: JSON.stringify({ confirmation, currentPassword }),
         signal: AbortSignal.timeout(30000),
       });
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 403) {
         onSessionExpired?.();
         return false;
       }
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setActionError(
-          data.error === "reset_confirmation_mismatch" ? ko.resetErrConfirmMismatch : ko.resetErrFailed,
-        );
+        if (data.error === "reset_password_invalid") {
+          setActionError(ko.resetErrInvalidPassword);
+        } else if (data.error === "login_locked") {
+          setActionError(ko.loginLocked);
+        } else if (data.error === "reset_confirmation_mismatch") {
+          setActionError(ko.resetErrConfirmMismatch);
+        } else {
+          setActionError(ko.resetErrFailed);
+        }
         return false;
       }
       onSessionExpired?.();

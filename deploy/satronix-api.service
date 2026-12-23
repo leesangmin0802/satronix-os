@@ -10,6 +10,8 @@ Group=satronix-api
 StateDirectory=satronix-os
 StateDirectoryMode=0700
 UMask=0077
+Environment="GOMEMLIMIT=128MiB"
+Environment="GOGC=50"
 ExecStart=/opt/satronix-os/current/satronix-api -listen 0.0.0.0:8080 -web-root /opt/satronix-os/current/web
 Restart=on-failure
 RestartSec=2s

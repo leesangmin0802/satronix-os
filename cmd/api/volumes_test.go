@@ -121,3 +121,61 @@ func TestRaidAPIProtectsSystemAndRequiresConfirmation(t *testing.T) {
 		t.Fatal("valid RAID request did not reach agent")
 	}
 }
+
+type fakeDiskManageService struct {
+	fakeVolumes
+	wipes  int
+	scrubs int
+}
+
+func (f *fakeDiskManageService) WipeDisk(context.Context, storage.WipeDiskRequest) error {
+	f.wipes++
+	return nil
+}
+func (f *fakeDiskManageService) ScrubVolume(_ context.Context, mount string, start bool) (storage.VolumeScrubResult, error) {
+	f.scrubs++
+	status := "finished"
+	if start {
+		status = "running"
+	}
+	return storage.VolumeScrubResult{MountPoint: mount, Status: status, Summary: "no errors found"}, nil
+}
+
+func TestDiskWipeAndVolumeScrubAPI(t *testing.T) {
+	size := uint64(20_000_000_000)
+	system := storage.Drive{Device: "/dev/vda", MajorMinor: "254:0", DiskSequence: "1", SizeBytes: &size, Role: storage.System}
+	data := storage.Drive{Device: "/dev/vdb", MajorMinor: "254:16", DiskSequence: "2", SizeBytes: &size, Role: storage.Data}
+	busy := storage.Drive{Device: "/dev/vdc", MajorMinor: "254:32", DiskSequence: "3", SizeBytes: &size, Role: storage.Data, InUse: true}
+	inventory := storage.Inventory{SystemIdentified: true, Drives: []storage.Drive{system, data, busy}}
+	service := &fakeDiskManageService{}
+	handler := newHandler(testStatus, testPackages, func(context.Context) (storage.Inventory, error) { return inventory, nil }, "", authenticationForTest(t), service)
+
+	wipeBody := func(d storage.Drive, confirm string) string {
+		value, _ := json.Marshal(storage.WipeDiskRequest{Disk: d.Identity(), Confirmation: confirm})
+		return string(value)
+	}
+	assertCode(t, request(handler, http.MethodPost, "/api/storage/disks/wipe", wipeBody(data, "/dev/vdb"), nil), 401)
+	assertCode(t, request(handler, http.MethodGet, "/api/storage/volumes/scrub?mount=/srv/satronix/volumes/0123456789abcdef0123456789abcdef", "", nil), 401)
+	ready := rotate(t, handler, login(t, handler, "admin"))
+
+	assertCode(t, request(handler, http.MethodPost, "/api/storage/disks/wipe", wipeBody(system, "/dev/vda"), ready), 403)
+	assertCode(t, request(handler, http.MethodPost, "/api/storage/disks/wipe", wipeBody(busy, "/dev/vdc"), ready), 409)
+	assertCode(t, request(handler, http.MethodPost, "/api/storage/disks/wipe", wipeBody(data, "wrong"), ready), 400)
+	if service.wipes != 0 {
+		t.Fatal("invalid wipe reached agent")
+	}
+	assertCode(t, request(handler, http.MethodPost, "/api/storage/disks/wipe", wipeBody(data, "/dev/vdb"), ready), 200)
+	if service.wipes != 1 {
+		t.Fatal("valid wipe did not reach agent")
+	}
+
+	assertCode(t, request(handler, http.MethodGet, "/api/storage/volumes/scrub?mount=/bad", "", ready), 400)
+	mount := "/srv/satronix/volumes/0123456789abcdef0123456789abcdef"
+	rec := request(handler, http.MethodGet, "/api/storage/volumes/scrub?mount="+mount, "", ready)
+	assertCode(t, rec, 200)
+	startRec := request(handler, http.MethodPost, "/api/storage/volumes/scrub", `{"mountPoint":"`+mount+`"}`, ready)
+	assertCode(t, startRec, 200)
+	if service.scrubs != 2 || !strings.Contains(startRec.Body.String(), `"status":"running"`) {
+		t.Fatalf("unexpected scrub calls: %d body=%s", service.scrubs, startRec.Body.String())
+	}
+}

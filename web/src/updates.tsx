@@ -19,6 +19,7 @@ import { Switch } from "./components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { ko } from "./messages";
 import { InfoCard, InfoRows } from "./system-information";
+import { PageSkeleton, StatusKpiStrip } from "./ui-helpers";
 
 export type UpdatePackage = {
   name: string;
@@ -166,11 +167,7 @@ export function SystemUpdatesView({
   ]);
 
   if (loading && !snapshot) {
-    return (
-      <InfoCard title={ko.updatesSummaryTitle}>
-        <p className="empty-copy">{ko.updatesLoading}</p>
-      </InfoCard>
-    );
+    return <PageSkeleton cards={2} kpis={3} />;
   }
 
   if (failed || !snapshot) {
@@ -193,6 +190,13 @@ export function SystemUpdatesView({
 
   return (
     <div className="updates-stack">
+      <StatusKpiStrip
+        items={[
+          { label: ko.updatesTypeSecurity, value: snapshot.securityPendingCount },
+          { label: ko.updatesPendingLabel, value: snapshot.pendingCount },
+          { label: ko.updatesPolicyTitle, value: snapshot.policy.autoEnabled ? "켜짐" : "꺼짐" },
+        ]}
+      />
       {(actionError || snapshot.lastError) && (
         <Alert variant="error">
           <AlertTriangle size={16} />

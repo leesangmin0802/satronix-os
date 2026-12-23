@@ -6,7 +6,9 @@ import {
   type FormEvent,
 } from "react";
 import {
+  ArrowLeft,
   Box,
+  Download,
   FileCode2,
   Play,
   Square,
@@ -18,7 +20,11 @@ import {
   Layers,
   CircleAlert,
   CheckCircle2,
+  HardDrive,
+  X,
 } from "lucide-react";
+import { formatStorageCapacity } from "./capacity";
+import { StatusKpiStrip } from "./ui-helpers";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { Card, CardHeader, CardTitle, CardPanel } from "./components/ui/card";
@@ -84,9 +90,18 @@ type Job = {
   error?: string;
   updatedAt: string;
 };
+type Image = {
+  id: string;
+  reference: string;
+  tag: string;
+  sizeBytes: number;
+  createdAt: string;
+  inUse: boolean;
+};
 type Snapshot = {
   available: boolean;
   containers: Container[];
+  images?: Image[];
   projects: Project[];
   jobs: Job[];
   bindPaths: string[];
@@ -119,6 +134,9 @@ const errorMessages: Record<string, string> = {
   compose_pull_failed: ko.dockerPullFailed,
   compose_operation_failed: ko.dockerOperationFailed,
   docker_logs_unavailable: ko.dockerLogsUnavailable,
+  image_not_found: "Docker 이미지를 찾을 수 없습니다.",
+  image_in_use: "컨테이너에서 사용 중인 이미지는 삭제할 수 없습니다.",
+  image_pull_failed: "Docker 이미지를 내려받지 못했습니다. 이미지 이름과 네트워크를 확인하세요.",
   operation_interrupted: ko.volumeInterrupted,
 };
 const stateLabels: Record<string, string> = {
@@ -136,6 +154,8 @@ const actionLabels: Record<string, string> = {
   remove: ko.delete,
   "project-up": ko.dockerDeploy,
   "project-down": ko.dockerDown,
+  "image-pull": ko.dockerPullImage,
+  "image-remove": ko.delete,
 };
 const containerStates: Record<string, string> = {
   running: ko.active,
@@ -887,33 +907,175 @@ function Jobs({ jobs }: { jobs: Job[] }) {
     </Card>
   );
 }
-export function DockerPage() {
-  const { snapshot, loading, error, refresh, submit, activeID } =
-    useDockerStatus(true);
-  const disabled = !!activeID || !snapshot?.available || !!error;
+function PullImageDialog({
+  disabled,
+  submit,
+}: {
+  disabled: boolean;
+  submit: Submit;
+}) {
+  const [open, setOpen] = useState(false);
+  const [imageRef, setImageRef] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const valid = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}$/.test(imageRef.trim());
+
+  async function run(event: FormEvent) {
+    event.preventDefault();
+    if (!valid || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await submit({ action: "image-pull", name: imageRef.trim() });
+      setOpen(false);
+      setImageRef("");
+    } catch (err) {
+      setError(errorText(err instanceof Error ? err.message : ""));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button variant="outline" disabled={disabled} />}>
+        <Download size={15} />
+        {ko.dockerPullImage}
+      </DialogTrigger>
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{ko.dockerPullImage}</DialogTitle>
+          <DialogDescription>예: nginx:alpine, redis:7, postgres:17</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={(e) => void run(e)}>
+          <DialogPanel className="grid gap-3">
+            <Field>
+              <FieldLabel>이미지 이름 및 태그</FieldLabel>
+              <Input
+                value={imageRef}
+                onChange={(e) => setImageRef(e.target.value)}
+                placeholder="nginx:alpine"
+                disabled={busy}
+                required
+              />
+            </Field>
+            {error && (
+              <Alert variant="error">
+                <CircleAlert size={16} />
+                <AlertTitle>{error}</AlertTitle>
+              </Alert>
+            )}
+          </DialogPanel>
+          <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>
+              {ko.close}
+            </DialogClose>
+            <Button type="submit" disabled={!valid || busy} loading={busy}>
+              <Download size={15} />
+              {ko.dockerPullImage}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function ImageList({
+  images,
+  submit,
+  disabled,
+}: {
+  images: Image[];
+  submit: Submit;
+  disabled: boolean;
+}) {
+  return (
+    <Card className="info-card">
+      <CardHeader className="flex-row items-center justify-between gap-2">
+        <CardTitle render={<h2 />}>{ko.dockerImages}</CardTitle>
+        <PullImageDialog disabled={disabled} submit={submit} />
+      </CardHeader>
+      <CardPanel>
+        {images.length ? (
+          <Table variant="card">
+            <TableHeader>
+              <TableRow>
+                <TableHead>이미지</TableHead>
+                <TableHead>ID</TableHead>
+                <TableHead>{ko.capacityAuto}</TableHead>
+                <TableHead>{ko.status}</TableHead>
+                <TableHead className="text-right">{ko.shareManagement}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {images.map((img) => {
+                const targetName = img.reference || img.id;
+                const shortId = img.id.replace(/^sha256:/, "").slice(0, 12);
+                return (
+                  <TableRow key={img.id + ":" + img.reference}>
+                    <TableCell>
+                      <span className="storage-device">
+                        <HardDrive size={16} aria-hidden="true" />
+                        <strong>{targetName}</strong>
+                      </span>
+                    </TableCell>
+                    <TableCell><code>{shortId}</code></TableCell>
+                    <TableCell>{formatStorageCapacity(img.sizeBytes)}</TableCell>
+                    <TableCell>
+                      <Badge variant={img.inUse ? "success" : "outline"}>
+                        {img.inUse ? "사용 중" : "미사용"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="sharing-actions justify-end">
+                        <ConfirmAction
+                          name={targetName}
+                          title="Docker 이미지 삭제"
+                          description="로컬에 저장된 이미지를 삭제합니다."
+                          trigger={ko.delete}
+                          action={{ action: "image-remove", id: img.id }}
+                          disabled={disabled || img.inUse}
+                          submit={submit}
+                        />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        ) : (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <HardDrive />
+              </EmptyMedia>
+              <EmptyTitle>{ko.dockerNoImages}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
+        )}
+      </CardPanel>
+    </Card>
+  );
+}
+
+function DockerWorkspace({
+  snapshot,
+  loading,
+  error,
+  submit,
+  disabled,
+}: {
+  snapshot: Snapshot | null;
+  loading: boolean;
+  error: string;
+  submit: Submit;
+  disabled: boolean;
+}) {
+  const images = snapshot?.images ?? [];
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <h1>{ko.docker}</h1>
-          <p>{ko.dockerPageDescription}</p>
-        </div>
-        <div className="sharing-actions">
-          <Button
-            variant="outline"
-            onClick={() => void refresh()}
-            loading={loading}
-          >
-            <RefreshCw size={16} />
-            {ko.refreshStorage}
-          </Button>
-          <DeployDialog
-            disabled={disabled}
-            paths={snapshot?.bindPaths ?? []}
-            submit={submit}
-          />
-        </div>
-      </div>
       {error || (snapshot && !snapshot.available) ? (
         <Alert variant="warning" className="mb-4">
           <CircleAlert />
@@ -926,29 +1088,25 @@ export function DockerPage() {
       ) : (
         snapshot && (
           <>
-            <section className="docker-overview">
-              {[
-                [ko.dockerContainers, snapshot.containers.length],
-                [
-                  ko.dockerRunning,
-                  snapshot.containers.filter((c) => c.state === "running")
-                    .length,
-                ],
-                [ko.dockerProjects, snapshot.projects.length],
-              ].map(([label, value]) => (
-                <Card key={label}>
-                  <CardPanel className="docker-stat">
-                    <span>{label}</span>
-                    <strong>{value}</strong>
-                  </CardPanel>
-                </Card>
-              ))}
-            </section>
+            <StatusKpiStrip
+              items={[
+                { label: ko.dockerContainers, value: snapshot.containers.length },
+                {
+                  label: ko.dockerRunning,
+                  value: snapshot.containers.filter((c) => c.state === "running").length,
+                },
+                { label: ko.dockerImages, value: images.length },
+                { label: ko.dockerProjects, value: snapshot.projects.length },
+              ]}
+            />
             <Tabs defaultValue="containers" className="system-tabs">
-              <TabsList variant="underline">
-                <TabsTab value="containers">{ko.dockerContainers}</TabsTab>
-                <TabsTab value="projects">{ko.dockerProjects}</TabsTab>
-              </TabsList>
+              <div className="tabs-scroll">
+                <TabsList variant="underline">
+                  <TabsTab value="containers">{ko.dockerContainers}</TabsTab>
+                  <TabsTab value="projects">{ko.dockerProjects}</TabsTab>
+                  <TabsTab value="images">{ko.dockerImages}</TabsTab>
+                </TabsList>
+              </div>
               <TabsPanel value="containers">
                 <ContainerList
                   containers={snapshot.containers}
@@ -963,11 +1121,137 @@ export function DockerPage() {
                   disabled={disabled}
                 />
               </TabsPanel>
+              <TabsPanel value="images">
+                <ImageList
+                  images={images}
+                  submit={submit}
+                  disabled={disabled}
+                />
+              </TabsPanel>
             </Tabs>
             <Jobs jobs={snapshot.jobs} />
           </>
         )
       )}
+    </>
+  );
+}
+
+function ContainersDialogBody() {
+  const { snapshot, loading, error, refresh, submit, activeID } =
+    useDockerStatus(true);
+  const disabled = !!activeID || !snapshot?.available || !!error;
+  return (
+    <>
+      <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <div className="grid gap-1">
+          <DialogTitle>{ko.containersTitle}</DialogTitle>
+          <DialogDescription>{ko.containersDescription}</DialogDescription>
+        </div>
+        <div className="containers-dialog-actions">
+          <Button
+            variant="outline"
+            onClick={() => void refresh()}
+            loading={loading}
+          >
+            <RefreshCw size={15} />
+            {ko.refreshStorage}
+          </Button>
+          <DeployDialog
+            disabled={disabled}
+            paths={snapshot?.bindPaths ?? []}
+            submit={submit}
+          />
+          <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+            <X size={19} />
+          </DialogClose>
+        </div>
+      </DialogHeader>
+      <DialogPanel className="containers-dialog-panel">
+        <DockerWorkspace
+          snapshot={snapshot}
+          loading={loading}
+          error={error}
+          submit={submit}
+          disabled={disabled}
+        />
+      </DialogPanel>
+    </>
+  );
+}
+
+export function ContainersDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="containers-dialog-popup" showCloseButton={false}>
+        {open ? <ContainersDialogBody /> : null}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+export function DockerPage({
+  embedded = false,
+  onBackToPackages,
+}: {
+  embedded?: boolean;
+  onBackToPackages?: () => void;
+}) {
+  const { snapshot, loading, error, refresh, submit, activeID } =
+    useDockerStatus(true);
+  const disabled = !!activeID || !snapshot?.available || !!error;
+  const actions = (
+    <div className="toolbar-actions">
+      {onBackToPackages && (
+        <Button variant="outline" onClick={onBackToPackages}>
+          <ArrowLeft size={16} />
+          {ko.backToPackages}
+        </Button>
+      )}
+      <Button
+        variant="outline"
+        onClick={() => void refresh()}
+        loading={loading}
+      >
+        <RefreshCw size={16} />
+        {ko.refreshStorage}
+      </Button>
+      <DeployDialog
+        disabled={disabled}
+        paths={snapshot?.bindPaths ?? []}
+        submit={submit}
+      />
+    </div>
+  );
+  return (
+    <>
+      {embedded ? (
+        <div className="sharing-toolbar">
+          <span>{ko.containersDescription}</span>
+          {actions}
+        </div>
+      ) : (
+        <div className="page-heading">
+          <div>
+            <h1>{ko.containersTitle}</h1>
+            <p>{ko.containersDescription}</p>
+          </div>
+          {actions}
+        </div>
+      )}
+      <DockerWorkspace
+        snapshot={snapshot}
+        loading={loading}
+        error={error}
+        submit={submit}
+        disabled={disabled}
+      />
     </>
   );
 }

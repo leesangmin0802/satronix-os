@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"github.com/leesangmin0802/satronix-os/internal/auth"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
@@ -61,43 +59,11 @@ func registerDocker(mux *http.ServeMux, authentication *auth.Service, service do
 			dockeradmin.Reply(w, 0, nil, err)
 			return
 		}
-		connection, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer connection.CloseNow()
-		ctx := connection.CloseRead(r.Context())
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		var updated time.Time
-		for {
-			session := authentication.SessionForRequest(r)
-			if !session.Authenticated || session.MustChangePassword {
-				_ = connection.Close(websocket.StatusPolicyViolation, "session expired")
-				return
-			}
-			job, err := service.DockerJob(ctx, id)
-			if err != nil {
-				return
-			}
-			if !job.UpdatedAt.Equal(updated) {
-				writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				err = wsjson.Write(writeCtx, connection, job)
-				cancel()
-				if err != nil {
-					return
-				}
-				updated = job.UpdatedAt
-			}
-			if job.Terminal() {
-				_ = connection.Close(websocket.StatusNormalClosure, "job finished")
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
+		streamJobEvents(w, r, authentication,
+			func(ctx context.Context) (dockeradmin.Job, error) { return service.DockerJob(ctx, id) },
+			func(job dockeradmin.Job) time.Time { return job.UpdatedAt },
+			func(job dockeradmin.Job) bool { return job.Terminal() },
+			"job finished",
+		)
 	})
 }

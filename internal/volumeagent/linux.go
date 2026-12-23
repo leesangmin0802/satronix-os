@@ -385,3 +385,82 @@ func (LinuxBackend) Mount(ctx context.Context, job storage.Job) error {
 // OpenVerifiedDisk pins a freshly observed disk identity for another restricted
 // storage operation. The caller is responsible for locking and closing it.
 func OpenVerifiedDisk(identity storage.DiskIdentity) (*os.File, error) { return openDisk(identity) }
+
+func (LinuxBackend) WipeDisk(ctx context.Context, req storage.WipeDiskRequest) error {
+	inventory, err := storage.Read(ctx)
+	if err != nil {
+		return storage.Failed("storage_unavailable")
+	}
+	if _, err := storage.ValidateWipeTarget(inventory, req); err != nil {
+		return err
+	}
+	file, err := openDisk(req.Disk)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	holders, err := os.ReadDir(filepath.Join("/sys/class/block", filepath.Base(req.Disk.Device), "holders"))
+	if err != nil || len(holders) != 0 {
+		return storage.Failed("disk_in_use")
+	}
+	if _, err := command(ctx, file, "/usr/sbin/wipefs", "--all", "--force", "/proc/self/fd/3"); err != nil {
+		return storage.Failed("format_failed")
+	}
+	_, _ = command(ctx, file, "/usr/sbin/blockdev", "--rereadpt", "/proc/self/fd/3")
+	_, _ = command(ctx, nil, "/usr/bin/udevadm", "settle", "--timeout=10")
+	return nil
+}
+
+func (LinuxBackend) ScrubVolume(ctx context.Context, mountPoint string, start bool) (storage.VolumeScrubResult, error) {
+	if !storage.ValidManagedVolumeMount(mountPoint) {
+		return storage.VolumeScrubResult{}, storage.Failed("invalid_request")
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs(mountPoint, &fs); err != nil || fs.Type != unix.BTRFS_SUPER_MAGIC {
+		return storage.VolumeScrubResult{}, storage.Failed("mount_device_unavailable")
+	}
+	args := []string{"scrub", "status", mountPoint}
+	if start {
+		args = []string{"scrub", "start", "-Bd", mountPoint}
+	}
+	out, err := command(ctx, nil, "/usr/bin/btrfs", args...)
+	text := strings.TrimSpace(string(out))
+	status := "finished"
+	summary := text
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "Status:") {
+			status = strings.TrimSpace(strings.TrimPrefix(trimmed, "Status:"))
+		}
+		if strings.HasPrefix(trimmed, "Error summary:") {
+			summary = strings.TrimSpace(strings.TrimPrefix(trimmed, "Error summary:"))
+		}
+	}
+	if summary == "" {
+		summary = "no errors found"
+	}
+	if err != nil && !start && text == "" {
+		return storage.VolumeScrubResult{
+			MountPoint: mountPoint,
+			Status:     "none",
+			Summary:    "no scrub history",
+			CheckedAt:  time.Now().UTC(),
+		}, nil
+	}
+	if err != nil && start {
+		return storage.VolumeScrubResult{
+			MountPoint: mountPoint,
+			Status:     "failed",
+			Summary:    summary,
+			Output:     text,
+			CheckedAt:  time.Now().UTC(),
+		}, storage.Failed("storage_unavailable")
+	}
+	return storage.VolumeScrubResult{
+		MountPoint: mountPoint,
+		Status:     status,
+		Summary:    summary,
+		Output:     text,
+		CheckedAt:  time.Now().UTC(),
+	}, nil
+}

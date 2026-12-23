@@ -1,25 +1,43 @@
 import { Input } from "./components/ui/input";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { CircleAlert, LockKeyhole } from "lucide-react";
+import { CircleAlert, Eye, EyeOff, LockKeyhole, LogOut, User } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { brandLogoUrl } from "./brand";
 import { ko } from "./messages";
+import { ThemeToggle } from "./theme";
 
-export type SessionInfo = { authenticated: boolean; username?: string; mustChangePassword: boolean; setupCompleted?: boolean; fileUser?: boolean };
+export type SessionInfo = {
+  authenticated: boolean;
+  username?: string;
+  email?: string;
+  description?: string;
+  mustChangePassword: boolean;
+  setupCompleted?: boolean;
+  fileUser?: boolean;
+};
+export type ActiveSession = {
+  id: string;
+  current: boolean;
+  createdAt: string;
+  expiresAt: string;
+  remoteIp: string;
+  userAgent: string;
+};
 export type AdminActions = {
   session: SessionInfo;
   onPasswordChange: (current: string, replacement: string) => Promise<void>;
   onLogout: () => Promise<void>;
+  onProfileUpdate?: (email: string, description: string) => Promise<void>;
 };
 
 export class AuthError extends Error {
   constructor(readonly code: string, readonly retryAfter: number = 0) { super(code); }
 }
 
-export async function authRequest(path: string, body?: object, signal?: AbortSignal): Promise<SessionInfo> {
+export async function authRequest(path: string, body?: object, signal?: AbortSignal, method?: "GET" | "POST" | "PUT"): Promise<SessionInfo> {
   const response = await fetch(`/api/auth/${path}`, {
-    method: body ? "POST" : "GET",
+    method: method ?? (body ? "POST" : "GET"),
     cache: "no-store",
     credentials: "same-origin",
     headers: body ? { "Content-Type": "application/json", "X-Satronix-Request": "1" } : undefined,
@@ -33,11 +51,43 @@ export async function authRequest(path: string, body?: object, signal?: AbortSig
   return data;
 }
 
+export async function updateAdminProfile(email: string, description: string): Promise<SessionInfo> {
+  return authRequest("profile", { email, description }, undefined, "PUT");
+}
+
+export async function fetchAdminSessions(signal?: AbortSignal): Promise<ActiveSession[]> {
+  const response = await fetch("/api/auth/sessions", {
+    cache: "no-store",
+    credentials: "same-origin",
+    signal: signal ?? AbortSignal.timeout(10000),
+  });
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new AuthError("authentication_unavailable");
+  const data = await response.json();
+  if (!response.ok) throw new AuthError(typeof data?.code === "string" ? data.code : "authentication_unavailable");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function revokeOtherSessions(): Promise<{ revoked: number }> {
+  const response = await fetch("/api/auth/logout-others", {
+    method: "POST",
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-Satronix-Request": "1" },
+    body: "{}",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new AuthError("authentication_unavailable");
+  const data = await response.json();
+  if (!response.ok) throw new AuthError(typeof data?.code === "string" ? data.code : "authentication_unavailable");
+  return { revoked: Number(data?.revoked) || 0 };
+}
+
 function messageFor(error: unknown, passwordChange = false): string {
   if (!(error instanceof AuthError)) return ko.authUnavailable;
   switch (error.code) {
     case "invalid_credentials": return passwordChange ? ko.currentPasswordIncorrect : ko.invalidCredentials;
     case "invalid_password": return ko.passwordRequirements;
+    case "invalid_profile": return ko.invalidProfile;
     case "login_locked": return error.retryAfter > 0 ? `${ko.loginLocked} ${error.retryAfter}${ko.secondsRetry}` : ko.loginLocked;
     case "authentication_required": return ko.sessionExpired;
     default: return ko.authUnavailable;
@@ -47,8 +97,13 @@ function messageFor(error: unknown, passwordChange = false): string {
 export function AuthLayout({ children }: { children: ReactNode }) {
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
   return <main className="auth-layout">
+    <div className="auth-topbar">
+      <ThemeToggle compact />
+    </div>
     <div className="auth-shell">
-      <div className="auth-brand"><img src={brandLogoUrl} alt={ko.product} /></div>
+      <div className="auth-brand-header">
+        <div className="auth-brand"><img src={brandLogoUrl} alt={ko.product} /></div>
+      </div>
       {children}
       {insecure && <div className="auth-http-notice"><CircleAlert size={15} aria-hidden="true" /><span>{ko.httpWarning}</span></div>}
     </div>
@@ -62,6 +117,7 @@ function FormMessage({ error, success }: { error?: string; success?: string }) {
 export function LoginScreen({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -70,13 +126,45 @@ export function LoginScreen({ onLogin }: { onLogin: (username: string, password:
     setError("");
     try { await onLogin(username, password); }
     catch (failure) { setError(messageFor(failure)); }
-    finally { setPassword(""); setBusy(false); }
+    finally { setPassword(""); setShowPassword(false); setBusy(false); }
   }
   return <AuthLayout><Card className="auth-card">
-    <CardHeader><CardTitle render={<h1 />}>{ko.login}</CardTitle><p>{ko.loginDescription}</p></CardHeader>
+    <CardHeader>
+      <CardTitle render={<h1 />}>{ko.login}</CardTitle>
+    </CardHeader>
     <CardPanel><form className="auth-form" onSubmit={submit}>
-      <label className="auth-field"><span>{ko.loginUserId}</span><Input className="auth-input" type="text" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} maxLength={128} required disabled={busy} /></label>
-      <label className="auth-field"><span>{ko.password}</span><Input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} maxLength={512} required disabled={busy} /></label>
+      <label className="auth-field">
+        <span>{ko.loginUserId}</span>
+        <div className="auth-input-shell">
+          <User size={15} className="auth-input-icon" aria-hidden="true" />
+          <Input className="auth-input" type="text" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} maxLength={128} required disabled={busy} />
+        </div>
+      </label>
+      <label className="auth-field">
+        <span>{ko.password}</span>
+        <div className="auth-input-shell has-toggle">
+          <LockKeyhole size={15} className="auth-input-icon" aria-hidden="true" />
+          <Input
+            className="auth-input"
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            maxLength={512}
+            required
+            disabled={busy}
+          />
+          <button
+            type="button"
+            className="auth-visibility-btn"
+            aria-label={showPassword ? ko.hidePassword : ko.showPassword}
+            onClick={() => setShowPassword((prev) => !prev)}
+            disabled={busy}
+          >
+            {showPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+          </button>
+        </div>
+      </label>
       <FormMessage error={error} />
       <Button type="submit" size="xl" loading={busy} className="auth-submit">{ko.login}</Button>
     </form></CardPanel>
@@ -111,7 +199,7 @@ export function PasswordForm({ onPasswordChange, firstLogin = false }: { onPassw
   </form>;
 }
 
-export function LogoutButton({ onLogout }: { onLogout: AdminActions["onLogout"] }) {
+export function LogoutButton({ onLogout, size = "default" }: { onLogout: AdminActions["onLogout"]; size?: "sm" | "default" | "lg" }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function logout() {
@@ -121,7 +209,7 @@ export function LogoutButton({ onLogout }: { onLogout: AdminActions["onLogout"] 
     catch (failure) { setError(messageFor(failure)); }
     finally { setBusy(false); }
   }
-  return <><Button variant="outline" loading={busy} onClick={() => void logout()}>{ko.logout}</Button><FormMessage error={error} /></>;
+  return <><Button variant="outline" size={size} loading={busy} onClick={() => void logout()}><LogOut size={14} aria-hidden="true" />{ko.logout}</Button><FormMessage error={error} /></>;
 }
 
 export function FirstPasswordScreen({ onPasswordChange, onLogout }: Omit<AdminActions, "session">) {

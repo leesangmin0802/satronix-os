@@ -57,6 +57,21 @@ func (f *fakeTLS) TLSChallenge(_ context.Context, token string) (string, error) 
 	}
 	return "", os.ErrNotExist
 }
+func (f *fakeTLS) SetDefaultTLSCertificate(context.Context, string) (tlsadmin.Snapshot, error) {
+	return tlsadmin.Snapshot{Available: true}, nil
+}
+func (f *fakeTLS) DeleteTLSCertificate(context.Context, string) (tlsadmin.Snapshot, error) {
+	return tlsadmin.Snapshot{Available: true}, nil
+}
+func (f *fakeTLS) ExportTLSCertificate(context.Context, string) (tlsadmin.ExportCertResult, error) {
+	return tlsadmin.ExportCertResult{Name: "test", CertificatePEM: "PEM"}, nil
+}
+func (f *fakeTLS) CreateTLSCSR(context.Context, tlsadmin.CSRRequest) (tlsadmin.CSRResult, error) {
+	return tlsadmin.CSRResult{CSRPEM: "CSR"}, nil
+}
+func (f *fakeTLS) DeleteTLSCSR(context.Context, string) (tlsadmin.Snapshot, error) {
+	return tlsadmin.Snapshot{Available: true}, nil
+}
 
 func TestTLSAPIAccessAndController(t *testing.T) {
 	service := &fakeTLS{challenge: "good-token.thumbprint"}

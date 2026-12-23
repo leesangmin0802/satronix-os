@@ -18,10 +18,11 @@ type fakeBackend struct {
 	files       map[string]string
 	validateErr error
 	applyErr    error
-	installed   bool
-	active      bool
-	applyCalls  int
-	mdnsCalls   int
+	installed    bool
+	active       bool
+	applyCalls   int
+	mdnsCalls    int
+	trafficCmds  [][]string
 }
 
 func newFakeBackend() *fakeBackend {
@@ -364,5 +365,58 @@ func TestMDNSConfigurationAndAgentHTTP(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func (f *fakeBackend) ApplyTraffic(_ context.Context, cmds [][]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.trafficCmds = append(f.trafficCmds, cmds...)
+	return nil
+}
+
+func TestTrafficControlQoSAndTCCommands(t *testing.T) {
+	backend := newFakeBackend()
+	manager, err := Open(t.Context(), t.TempDir(), backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+
+	snap, err := manager.AddTrafficRule(t.Context(), TrafficRuleRequest{
+		Interface:      "enp0s1",
+		Protocol:       "tcp",
+		Port:           "8000-8010",
+		GuaranteedKBps: 5000,
+		MaxKBps:        20000,
+		Priority:       "high",
+		Comment:        "SMB/SFTP cap",
+		Enabled:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.TrafficRules) != 1 || snap.TrafficRules[0].PortStart != 8000 || snap.TrafficRules[0].PortEnd != 8010 {
+		t.Fatalf("unexpected traffic rules: %+v", snap.TrafficRules)
+	}
+	if len(backend.trafficCmds) < 5 {
+		t.Fatalf("expected tc commands emitted, got %v", backend.trafficCmds)
+	}
+	joined := ""
+	for _, cmd := range backend.trafficCmds {
+		joined += strings.Join(cmd, " ") + "\n"
+	}
+	if !strings.Contains(joined, "htb default 99") || !strings.Contains(joined, "ceil 20000kbps") || !strings.Contains(joined, "0x1f40 0xfff8") {
+		t.Fatalf("missing expected tc htb/u32 command parts:\n%s", joined)
+	}
+
+	id := snap.TrafficRules[0].ID
+	snap, err = manager.ToggleTrafficRule(t.Context(), ToggleTrafficRuleRequest{ID: id, Enabled: false})
+	if err != nil || snap.TrafficRules[0].Enabled {
+		t.Fatalf("expected toggled rule disabled: %+v err=%v", snap.TrafficRules, err)
+	}
+	snap, err = manager.DeleteTrafficRule(t.Context(), id)
+	if err != nil || len(snap.TrafficRules) != 0 {
+		t.Fatalf("expected rule deleted: %+v err=%v", snap.TrafficRules, err)
 	}
 }

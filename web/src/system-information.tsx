@@ -1,6 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
-import { Input } from "./components/ui/input";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { Button } from "./components/ui/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
@@ -36,8 +35,17 @@ function systemTime(time: string | undefined, timezone: string | undefined) {
 
 function PingTest({ connection }: { connection: ConnectionState }) {
   const [running, setRunning] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
   const [result, setResult] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setTimeout(() => setCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
+
   async function run() {
+    if (cooldown > 0 || running) return;
     setRunning(true);
     setResult(null);
     const controller = new AbortController();
@@ -54,9 +62,20 @@ function PingTest({ connection }: { connection: ConnectionState }) {
     } finally {
       clearTimeout(timeout);
       setRunning(false);
+      setCooldown(5);
     }
   }
-  return <InfoCard title={ko.ping}><p className="empty-copy">{ko.pingDescription}</p><div className="action-row"><Button variant="outline" loading={running} disabled={connection !== "connected"} onClick={() => void run()}>{ko.test}</Button><span role="status" className="action-result">{result}</span></div></InfoCard>;
+  return (
+    <InfoCard title={ko.ping}>
+      <p className="empty-copy">{ko.pingDescription}</p>
+      <div className="action-row">
+        <Button variant="outline" loading={running} disabled={connection !== "connected" || cooldown > 0} onClick={() => void run()}>
+          {cooldown > 0 ? `${cooldown}초 후 재시도` : ko.test}
+        </Button>
+        <span role="status" className="action-result">{result}</span>
+      </div>
+    </InfoCard>
+  );
 }
 
 function GeneralInformation({ status, connection }: { status: ServerStatus | null; connection: ConnectionState }) {
@@ -85,8 +104,8 @@ function GeneralInformation({ status, connection }: { status: ServerStatus | nul
       { label: ko.pcieSlots, value: hardware?.pcieSlots == null ? ko.unavailable : hardware.pcieSlots.length ? hardware.pcieSlots.join(", ") : ko.noSlots },
     ]} /></InfoCard>
     <InfoCard title={ko.time}><InfoRows rows={[
-      { label: ko.ntpServer, value: <Input className="field-input" aria-label={ko.ntpServer} value={time?.ntpServers?.join(", ") ?? ""} placeholder={ko.notConfigured} disabled /> },
-      { label: ko.timezone, value: <Input className="field-input" aria-label={ko.timezone} value={time?.timezone ?? ""} placeholder={ko.pendingData} disabled /> },
+      { label: ko.ntpServer, value: time?.ntpServers?.length ? time.ntpServers.join(", ") : ko.notConfigured },
+      { label: ko.timezone, value: unknown(time?.timezone) },
       { label: ko.systemTime, value: systemTime(time?.systemTime, time?.timezone) },
       { label: ko.uptime, value: formatUptime(status?.uptimeSeconds) },
     ]} /><div className="action-row"><a className="storage-dashboard-link" href="#/system/region">{ko.region} →</a></div></InfoCard>

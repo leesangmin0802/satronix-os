@@ -31,6 +31,14 @@ func Handler(m *Manager) http.Handler {
 		data, err := m.Job(r.PathValue("id"))
 		Reply(w, data, err)
 	})
+	mux.HandleFunc("DELETE /package-admin/jobs", func(w http.ResponseWriter, r *http.Request) {
+		data, err := m.ClearJobs()
+		Reply(w, data, err)
+	})
+	mux.HandleFunc("DELETE /package-admin/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		data, err := m.DeleteJob(r.PathValue("id"))
+		Reply(w, data, err)
+	})
 	mux.HandleFunc("POST /package-admin/actions", func(w http.ResponseWriter, r *http.Request) {
 		var a Action
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))

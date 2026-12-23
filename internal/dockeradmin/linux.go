@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,6 +81,110 @@ func (b LinuxBackend) Containers(ctx context.Context) ([]Container, error) {
 	}
 	return containers, nil
 }
+func parseDockerSize(raw string) uint64 {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0
+	}
+	var numEnd int
+	for numEnd < len(s) && ((s[numEnd] >= '0' && s[numEnd] <= '9') || s[numEnd] == '.') {
+		numEnd++
+	}
+	if numEnd == 0 {
+		return 0
+	}
+	val, err := strconv.ParseFloat(s[:numEnd], 64)
+	if err != nil || val < 0 {
+		return 0
+	}
+	unit := strings.ToUpper(strings.TrimSpace(s[numEnd:]))
+	var mult float64 = 1
+	switch unit {
+	case "", "B":
+		mult = 1
+	case "KB":
+		mult = 1_000
+	case "KIB":
+		mult = 1024
+	case "MB":
+		mult = 1_000_000
+	case "MIB":
+		mult = 1024 * 1024
+	case "GB":
+		mult = 1_000_000_000
+	case "GIB":
+		mult = 1024 * 1024 * 1024
+	case "TB":
+		mult = 1_000_000_000_000
+	case "TIB":
+		mult = 1024 * 1024 * 1024 * 1024
+	}
+	return uint64(val * mult)
+}
+
+func (b LinuxBackend) Images(ctx context.Context) ([]Image, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	format := `{"id":{{json .ID}},"repo":{{json .Repository}},"tag":{{json .Tag}},"size":{{json .Size}},"created":{{json .CreatedAt}}}`
+	output, err := b.docker(ctx, 512<<10, "images", "--no-trunc", "--format", format)
+	if err != nil || output.truncated {
+		return nil, storage.Failed("docker_unavailable")
+	}
+	images := []Image{}
+	for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var row struct {
+			ID      string `json:"id"`
+			Repo    string `json:"repo"`
+			Tag     string `json:"tag"`
+			Size    string `json:"size"`
+			Created string `json:"created"`
+		}
+		if json.Unmarshal([]byte(line), &row) != nil || !ValidImageID(row.ID) {
+			continue
+		}
+		ref := row.Repo
+		if ref == "<none>" || ref == "" {
+			ref = row.ID
+		} else if row.Tag != "" && row.Tag != "<none>" {
+			ref = ref + ":" + row.Tag
+		}
+		images = append(images, Image{
+			ID:        row.ID,
+			Reference: ref,
+			Tag:       row.Tag,
+			SizeBytes: parseDockerSize(row.Size),
+			CreatedAt: row.Created,
+		})
+	}
+	return images, nil
+}
+
+func (b LinuxBackend) ImageAction(ctx context.Context, action, target string) error {
+	switch action {
+	case "image-pull":
+		if !ValidImageRef(target) {
+			return storage.Failed("invalid_request")
+		}
+		if _, err := b.docker(ctx, 256<<10, "pull", target); err != nil {
+			return storage.Failed("image_pull_failed")
+		}
+		return nil
+	case "image-remove":
+		if !ValidImageID(target) && !ValidImageRef(target) {
+			return storage.Failed("invalid_request")
+		}
+		if _, err := b.docker(ctx, 32<<10, "image", "rm", target); err != nil {
+			return storage.Failed("docker_operation_failed")
+		}
+		return nil
+	default:
+		return storage.Failed("invalid_request")
+	}
+}
+
 func (b LinuxBackend) Logs(ctx context.Context, id string) (Logs, error) {
 	if !ValidContainerID(id) {
 		return Logs{}, storage.Failed("invalid_request")

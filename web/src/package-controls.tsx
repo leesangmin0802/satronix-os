@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Download,
   Package,
@@ -9,12 +9,12 @@ import {
   Upload,
   Search,
   CheckCircle2,
+  History,
   X,
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Badge } from "./components/ui/badge";
 import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
-import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import {
   Dialog,
   DialogClose,
@@ -24,6 +24,7 @@ import {
   DialogPanel,
   DialogDescription,
   DialogFooter,
+  DialogTrigger,
 } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
 import { Field, FieldLabel } from "./components/ui/field";
@@ -65,7 +66,9 @@ export type PackageAction =
   | "manage";
 export type PackageControl = {
   busy: boolean;
+  refreshing?: boolean;
   manage: (action: PackageAction, pkg?: ManagedPackage) => void;
+  refreshNow?: () => Promise<void>;
   external: (file: File) => Promise<void>;
 };
 const labels: Record<string, string> = {
@@ -104,20 +107,17 @@ async function request<T>(
   body?: object | File,
 ): Promise<T> {
   const external = typeof File !== "undefined" && body instanceof File;
+  const mutating = method !== "GET" && method !== "HEAD";
+  const headers: Record<string, string> = {};
+  if (mutating) headers["X-Satronix-Request"] = "1";
+  if (body) {
+    headers["Content-Type"] = external ? "application/octet-stream" : "application/json";
+  }
   const response = await fetch(`/api/package-admin${path}`, {
     method,
     cache: "no-store",
-    ...(body
-      ? {
-          headers: {
-            "X-Satronix-Request": "1",
-            "Content-Type": external
-              ? "application/octet-stream"
-              : "application/json",
-          },
-          body: external ? body : JSON.stringify(body),
-        }
-      : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(body ? { body: external ? body : JSON.stringify(body) } : {}),
   });
   if (!response.ok)
     throw new Error(failure((await response.json().catch(() => ({}))).code));
@@ -127,9 +127,11 @@ async function request<T>(
 export function PackageActions({
   pkg,
   control,
+  extra,
 }: {
   pkg: ManagedPackage;
   control: PackageControl;
+  extra?: ReactNode;
 }) {
   return (
     <div className="package-management-actions">
@@ -142,6 +144,7 @@ export function PackageActions({
         <Settings2 size={14} />
         {ko.packageManage}
       </Button>
+      {extra}
     </div>
   );
 }
@@ -298,16 +301,19 @@ export function PackageControlDialog({
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadingVersions, setLoadingVersions] = useState(false);
   const [versions, setVersions] = useState<string[]>(pkg?.versions ?? []);
 
   useEffect(() => {
-    if ((action === "manage" || action === "change") && pkg) {
+    if ((action === "manage" || action === "change" || action === "install") && pkg) {
+      setLoadingVersions(true);
       request<ManagedPackage>(`/versions?name=${encodeURIComponent(pkg.name)}`)
         .then((data) => {
           setVersions(data.versions ?? []);
           setVersion(data.candidate ?? data.versions?.[0] ?? "");
         })
-        .catch((err) => setError(err.message));
+        .catch((err) => setError(err.message))
+        .finally(() => setLoadingVersions(false));
     }
   }, [action, pkg?.name]);
 
@@ -468,6 +474,39 @@ export function PackageControlDialog({
             </>
           )}
 
+          {action === "install" && pkg && (
+            <div className="grid gap-3">
+              {pkg.description && <p className="empty-copy">{pkg.description}</p>}
+              {loadingVersions ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Spinner className="size-4" />
+                  <span>설치 가능한 버전을 조회하는 중...</span>
+                </div>
+              ) : versions.length > 0 ? (
+                <Field>
+                  <FieldLabel>설치할 버전</FieldLabel>
+                  <Select
+                    value={version}
+                    onValueChange={(value) => setVersion(value ?? "")}
+                  >
+                    <SelectTrigger className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {versions.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {value}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </Field>
+              ) : (
+                <p className="empty-copy">저장소 기본 버전으로 설치합니다.</p>
+              )}
+            </div>
+          )}
+
           {action !== "manage" && action === "update" && (
             latest ? (
               <Alert variant="success">
@@ -517,15 +556,23 @@ export function PackageControlDialog({
   );
 }
 
-export function PackageJobs({ jobs }: { jobs: PackageJob[] }) {
-  if (!jobs.length) return null;
+export function PackageJobs({
+  jobs,
+  onDeleteJob,
+  deletingId,
+}: {
+  jobs: PackageJob[];
+  onDeleteJob?: (id: string) => Promise<void>;
+  deletingId?: string | null;
+}) {
+  if (!jobs.length) {
+    return <p className="empty-copy">{ko.noRecentPackageJobs}</p>;
+  }
   return (
-    <Card className="mt-4">
-      <CardHeader>
-        <CardTitle>최근 패키지 작업</CardTitle>
-      </CardHeader>
-      <CardPanel>
-        {jobs.slice(0, 8).map((job) => (
+    <div className="grid gap-1">
+      {jobs.slice(0, 12).map((job) => {
+        const isTerminal = job.state === "complete" || job.state === "failed";
+        return (
           <div className="package-job" key={job.id}>
             <div>
               <strong>
@@ -533,27 +580,188 @@ export function PackageJobs({ jobs }: { jobs: PackageJob[] }) {
               </strong>
               {job.error && <p className="file-hint">{failure(job.error)}</p>}
             </div>
-            <Badge
-              variant={
-                job.state === "complete"
-                  ? "success"
+            <div className="package-job-actions">
+              <Badge
+                variant={
+                  job.state === "complete"
+                    ? "success"
+                    : job.state === "failed"
+                      ? "warning"
+                      : "outline"
+                }
+              >
+                {job.state === "complete"
+                  ? "완료"
                   : job.state === "failed"
-                    ? "warning"
-                    : "outline"
-              }
-            >
-              {job.state === "complete"
-                ? "완료"
-                : job.state === "failed"
-                  ? "실패"
-                  : job.state === "queued"
-                    ? "대기 중"
-                    : "적용 중"}
-            </Badge>
+                    ? "실패"
+                    : job.state === "queued"
+                      ? "대기 중"
+                      : "적용 중"}
+              </Badge>
+              {isTerminal && onDeleteJob && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={deletingId === job.id}
+                  aria-label={`${labels[job.action] ?? job.action} ${job.name} ${ko.deleteJobRecord}`}
+                  onClick={() => void onDeleteJob(job.id)}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                </Button>
+              )}
+            </div>
           </div>
-        ))}
-      </CardPanel>
-    </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+export function PackageJobsDialog({
+  jobs,
+  onDeleteJob,
+  onClearJobs,
+}: {
+  jobs: PackageJob[];
+  onDeleteJob?: (id: string) => Promise<void>;
+  onClearJobs?: () => Promise<void>;
+}) {
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const [error, setError] = useState("");
+  const activeCount = jobs.filter((job) => job.state !== "complete" && job.state !== "failed").length;
+  const clearableCount = jobs.filter((job) => job.state === "complete" || job.state === "failed").length;
+
+  async function handleDelete(id: string) {
+    if (!onDeleteJob) return;
+    setDeletingId(id);
+    setError("");
+    try {
+      await onDeleteJob(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : failure());
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function handleClear() {
+    if (!onClearJobs) return;
+    setClearing(true);
+    setError("");
+    try {
+      await onClearJobs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : failure());
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  return (
+    <Dialog onOpenChange={(open) => { if (!open) setError(""); }}>
+      <DialogTrigger render={<Button type="button" variant="outline" />}>
+        {activeCount > 0 ? <Spinner className="size-4" /> : <History size={15} aria-hidden="true" />}
+        <span>{ko.recentPackageJobs}</span>
+        {jobs.length > 0 && <Badge variant={activeCount > 0 ? "info" : "outline"}>{activeCount > 0 ? activeCount : jobs.length}</Badge>}
+      </DialogTrigger>
+      <DialogPopup className="max-w-xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle>{ko.recentPackageJobs}</DialogTitle>
+            <DialogDescription>패키지 설치, 업데이트, 버전 변경, 제거 작업 기록입니다.</DialogDescription>
+          </div>
+          <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+            <X size={19} />
+          </DialogClose>
+        </DialogHeader>
+        <DialogPanel className="grid gap-3">
+          {error && (
+            <Alert variant="warning">
+              <AlertTitle>{error}</AlertTitle>
+            </Alert>
+          )}
+          <PackageJobs jobs={jobs} onDeleteJob={onDeleteJob ? handleDelete : undefined} deletingId={deletingId} />
+        </DialogPanel>
+        <DialogFooter className={clearableCount > 0 && onClearJobs ? "items-center justify-between" : undefined}>
+          {clearableCount > 0 && onClearJobs && (
+            <Button
+              type="button"
+              variant="outline"
+              loading={clearing}
+              disabled={clearing || deletingId !== null}
+              onClick={() => void handleClear()}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              {ko.clearCompletedJobs}
+            </Button>
+          )}
+          <DialogClose render={<Button variant="outline" />}>{ko.close}</DialogClose>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+export function AvailableUpdatesDialog({
+  open,
+  onOpenChange,
+  packages,
+  control,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  packages: ManagedPackage[];
+  control?: PackageControl;
+}) {
+  const updatable = packages.filter((pkg) => !isPackageLatest(pkg));
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-xl" showCloseButton={false}>
+        <DialogHeader className="flex-row items-start justify-between gap-3">
+          <div>
+            <DialogTitle>업데이트 가능한 패키지 ({updatable.length})</DialogTitle>
+            <DialogDescription>새로운 버전이 확인된 패키지입니다. 원하는 항목을 바로 업데이트할 수 있습니다.</DialogDescription>
+          </div>
+          <DialogClose render={<Button variant="ghost" size="icon" aria-label={ko.close} />}>
+            <X size={19} />
+          </DialogClose>
+        </DialogHeader>
+        <DialogPanel>
+          {updatable.length ? (
+            <div className="grid gap-1">
+              {updatable.map((pkg) => (
+                <div className="package-job" key={pkg.name}>
+                  <div>
+                    <strong>{pkg.name}</strong>
+                    <p className="file-hint">{pkg.version} → {pkg.candidate}</p>
+                  </div>
+                  <div className="package-job-actions">
+                    <Button
+                      size="sm"
+                      disabled={!control || control.busy}
+                      onClick={() => {
+                        onOpenChange(false);
+                        control?.manage("update", pkg);
+                      }}
+                    >
+                      <Download size={14} aria-hidden="true" />
+                      {labels.update}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="empty-copy">모든 패키지가 최신 버전입니다.</p>
+          )}
+        </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>{ko.close}</DialogClose>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -567,6 +775,32 @@ export function usePackageControl() {
     action: PackageAction;
     pkg?: ManagedPackage;
   } | null>(null);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [refreshFeedback, setRefreshFeedback] = useState<{
+    variant: "success" | "warning";
+    message: string;
+  } | null>(null);
+  const pendingRefreshJobId = useRef<string | null>(null);
+
+  const finalizeRefreshCheck = useCallback((snapshotInstalled: ManagedPackage[], snapshotJobs: PackageJob[]) => {
+    const trackedId = pendingRefreshJobId.current;
+    if (!trackedId) return;
+    const tracked = snapshotJobs.find((item) => item.id === trackedId);
+    if (!tracked || (tracked.state !== "complete" && tracked.state !== "failed")) return;
+    pendingRefreshJobId.current = null;
+    if (tracked.state === "failed") {
+      setRefreshFeedback({ variant: "warning", message: failure(tracked.error) });
+      return;
+    }
+    const updatable = snapshotInstalled.filter((item) => !isPackageLatest(item));
+    if (updatable.length > 0) {
+      setRefreshFeedback(null);
+      setUpdatesOpen(true);
+    } else {
+      setRefreshFeedback({ variant: "success", message: "모든 패키지가 최신 버전입니다." });
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const data = await request<{
@@ -576,10 +810,11 @@ export function usePackageControl() {
       setInstalled(data.installed);
       setJobs(data.jobs);
       setReady("ready");
+      finalizeRefreshCheck(data.installed, data.jobs);
     } catch {
       setReady("unavailable");
     }
-  }, []);
+  }, [finalizeRefreshCheck]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -606,9 +841,27 @@ export function usePackageControl() {
   function add(job: PackageJob) {
     setJobs((old) => [job, ...old.filter((item) => item.id !== job.id)]);
   }
+  async function refreshNow() {
+    setRefreshFeedback(null);
+    try {
+      const job = await request<PackageJob>("/actions", "POST", {
+        action: "refresh",
+        name: "",
+      });
+      pendingRefreshJobId.current = job.id;
+      add(job);
+    } catch (err) {
+      setRefreshFeedback({
+        variant: "warning",
+        message: err instanceof Error ? err.message : failure(),
+      });
+    }
+  }
   const control: PackageControl = {
     busy: !!active,
+    refreshing: active?.action === "refresh",
     manage: (action, pkg) => setDialog({ action, pkg }),
+    refreshNow,
     external: async (file) => {
       add(await request<PackageJob>("/external", "PUT", file));
     },
@@ -622,12 +875,20 @@ export function usePackageControl() {
       await request<PackageJob>("/actions", "POST", {
         action,
         name: pkg?.name ?? "",
-        ...(action === "change" ? { version } : {}),
+        ...((action === "change" || action === "install") && version ? { version } : {}),
         ...(action === "remove" || action === "change"
           ? { confirmation: pkg?.name }
           : {}),
       }),
     );
+  }
+  async function removeJob(id: string) {
+    const remaining = await request<PackageJob[]>(`/jobs/${encodeURIComponent(id)}`, "DELETE");
+    setJobs(remaining);
+  }
+  async function clearJobs() {
+    const remaining = await request<PackageJob[]>("/jobs", "DELETE");
+    setJobs(remaining);
   }
   return {
     installed,
@@ -638,6 +899,12 @@ export function usePackageControl() {
     dialog,
     setDialog,
     submit,
+    removeJob,
+    clearJobs,
+    updatesOpen,
+    setUpdatesOpen,
+    refreshFeedback,
+    setRefreshFeedback,
   };
 }
 
@@ -645,8 +912,12 @@ export function PackageRefresh({ control }: { control: PackageControl }) {
   return (
     <Button
       variant="outline"
+      loading={Boolean(control.refreshing)}
       disabled={control.busy}
-      onClick={() => control.manage("refresh")}
+      onClick={() => {
+        if (control.refreshNow) void control.refreshNow();
+        else control.manage("refresh");
+      }}
     >
       <RefreshCw size={15} />
       {labels.refresh}

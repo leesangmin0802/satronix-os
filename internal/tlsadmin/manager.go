@@ -8,10 +8,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	_ "modernc.org/sqlite"
 )
@@ -161,6 +163,36 @@ func (m *Manager) load(ctx context.Context) error {
 	if m.state.HTTPSPort <= 0 || m.state.HTTPSPort > 65535 {
 		m.state.HTTPSPort = DefaultHTTPSPort
 	}
+	if m.state.Certificates == nil {
+		m.state.Certificates = []ManagedCertificate{}
+	}
+	if m.state.CSRs == nil {
+		m.state.CSRs = []PendingCSR{}
+	}
+	if len(m.state.Certificates) == 0 && m.backend != nil {
+		certRaw, certOK, _ := m.backend.ReadFile(ManagedCertPath)
+		keyRaw, keyOK, _ := m.backend.ReadFile(ManagedKeyPath)
+		if certOK && keyOK {
+			if info, certErr := ValidateCertificatePair(string(certRaw), string(keyRaw), m.state.CertSource, m.now()); certErr == nil {
+				id := uuid.NewString()
+				name := strings.TrimSpace(info.Subject)
+				if name == "" {
+					name = "기본 인증서"
+				}
+				if writeErr := m.writeStoreFiles(id, string(certRaw), string(keyRaw)); writeErr == nil {
+					m.state.Certificates = []ManagedCertificate{{
+						ID:        id,
+						Name:      name,
+						IsDefault: true,
+						Services:  []string{"web-https"},
+						Info:      info,
+						CreatedAt: m.now(),
+					}}
+					_ = m.persistLocked()
+				}
+			}
+		}
+	}
 	if len(pendingRaw) > 0 {
 		var pending pendingRecord
 		if err := json.Unmarshal(pendingRaw, &pending); err != nil {
@@ -291,12 +323,23 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 		}
 	}
 
+	certs := slices.Clone(m.state.Certificates)
+	if certs == nil {
+		certs = []ManagedCertificate{}
+	}
+	csrs := slices.Clone(m.state.CSRs)
+	if csrs == nil {
+		csrs = []PendingCSR{}
+	}
+
 	return Snapshot{
 		Available:          true,
 		Enabled:            m.state.Enabled,
 		HTTPSPort:          m.state.HTTPSPort,
 		RedirectHTTP:       m.state.RedirectHTTP,
 		Certificate:        m.observeCertLocked(),
+		Certificates:       certs,
+		CSRs:               csrs,
 		ACME:               m.state.ACME,
 		Pending:            pendingView,
 		Issuing:            m.issuing,
@@ -307,14 +350,98 @@ func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	}
 }
 
-func (m *Manager) saveCertAndSyncLocked(certPEM, keyPEM, source string) error {
-	if err := m.backend.WriteCertificate(certPEM, keyPEM); err != nil {
+func (m *Manager) writeStoreFiles(id, certPEM, keyPEM string) error {
+	storeDir := filepath.Join(m.dir, "store")
+	if err := os.MkdirAll(storeDir, 0700); err != nil {
 		return err
 	}
-	m.state.CertSource = source
-	m.state.ExpectedCertSHA256 = SHA256Hex([]byte(certPEM))
-	m.state.ExpectedKeySHA256 = SHA256Hex([]byte(keyPEM))
-	m.state.ExpectedFilesSet = true
+	if err := os.WriteFile(filepath.Join(storeDir, id+".crt"), []byte(certPEM), 0600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(storeDir, id+".key"), []byte(keyPEM), 0600)
+}
+
+func (m *Manager) readStoreFiles(id string) (certPEM, keyPEM string, err error) {
+	storeDir := filepath.Join(m.dir, "store")
+	certRaw, err := os.ReadFile(filepath.Join(storeDir, id+".crt"))
+	if err != nil {
+		return "", "", err
+	}
+	keyRaw, err := os.ReadFile(filepath.Join(storeDir, id+".key"))
+	if err != nil {
+		return "", "", err
+	}
+	return string(certRaw), string(keyRaw), nil
+}
+
+func (m *Manager) saveCertAndSyncLocked(certPEM, keyPEM, source string) error {
+	return m.saveNamedCertLocked("", "", "", certPEM, keyPEM, source, true)
+}
+
+func (m *Manager) saveNamedCertLocked(id, name, desc, certPEM, keyPEM, source string, setDefault bool) error {
+	info, err := ValidateCertificatePair(certPEM, keyPEM, source, m.now())
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		if setDefault {
+			for i := range m.state.Certificates {
+				if m.state.Certificates[i].IsDefault && m.state.Certificates[i].Info.Source == source {
+					id = m.state.Certificates[i].ID
+					break
+				}
+			}
+		}
+		if id == "" {
+			id = uuid.NewString()
+		}
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = strings.TrimSpace(info.Subject)
+	}
+	if name == "" {
+		name = "SatronixOS 인증서"
+	}
+	if len(m.state.Certificates) >= 32 && slices.IndexFunc(m.state.Certificates, func(c ManagedCertificate) bool { return c.ID == id }) < 0 {
+		return storage.Failed("tls_apply_failed")
+	}
+	if err := m.writeStoreFiles(id, certPEM, keyPEM); err != nil {
+		return err
+	}
+	if len(m.state.Certificates) == 0 {
+		setDefault = true
+	}
+	if setDefault {
+		if err := m.backend.WriteCertificate(certPEM, keyPEM); err != nil {
+			return err
+		}
+		m.state.CertSource = source
+		m.state.ExpectedCertSHA256 = SHA256Hex([]byte(certPEM))
+		m.state.ExpectedKeySHA256 = SHA256Hex([]byte(keyPEM))
+		m.state.ExpectedFilesSet = true
+		for i := range m.state.Certificates {
+			m.state.Certificates[i].IsDefault = false
+			m.state.Certificates[i].Services = nil
+		}
+	}
+	entry := ManagedCertificate{
+		ID:          id,
+		Name:        name,
+		Description: strings.TrimSpace(desc),
+		IsDefault:   setDefault,
+		Info:        info,
+		CreatedAt:   m.now(),
+	}
+	if setDefault {
+		entry.Services = []string{"web-https"}
+	}
+	if idx := slices.IndexFunc(m.state.Certificates, func(c ManagedCertificate) bool { return c.ID == id }); idx >= 0 {
+		entry.CreatedAt = m.state.Certificates[idx].CreatedAt
+		m.state.Certificates[idx] = entry
+	} else {
+		m.state.Certificates = append(m.state.Certificates, entry)
+	}
 	m.revision++
 	if err := m.writeAndRecordAPIConfigLocked(m.issuing); err != nil {
 		return err
@@ -354,8 +481,13 @@ func (m *Manager) GenerateSelfSigned(ctx context.Context, req SelfSignedRequest)
 		return Snapshot{}, err
 	}
 
+	setDefault := true
+	if req.SetDefault != nil {
+		setDefault = *req.SetDefault
+	}
+
 	m.mu.Lock()
-	if err := m.saveCertAndSyncLocked(certPEM, keyPEM, SourceSelfSigned); err != nil {
+	if err := m.saveNamedCertLocked("", req.Name, req.Description, certPEM, keyPEM, SourceSelfSigned, setDefault); err != nil {
 		m.mu.Unlock()
 		return Snapshot{}, err
 	}
@@ -364,8 +496,23 @@ func (m *Manager) GenerateSelfSigned(ctx context.Context, req SelfSignedRequest)
 }
 
 func (m *Manager) UploadCustomCertificate(ctx context.Context, req CustomCertRequest) (Snapshot, error) {
-	if _, err := ValidateCertificatePair(req.CertificatePEM, req.PrivateKeyPEM, SourceCustom, m.now()); err != nil {
+	keyPEM := req.PrivateKeyPEM
+	if strings.TrimSpace(keyPEM) == "" && strings.TrimSpace(req.CSRId) != "" {
+		if _, err := uuid.Parse(strings.TrimSpace(req.CSRId)); err != nil {
+			return Snapshot{}, storage.Failed("invalid_request")
+		}
+		rawKey, err := os.ReadFile(filepath.Join(m.dir, "csr", strings.TrimSpace(req.CSRId)+".key"))
+		if err != nil {
+			return Snapshot{}, storage.Failed("tls_csr_not_found")
+		}
+		keyPEM = string(rawKey)
+	}
+	if _, err := ValidateCertificatePair(req.CertificatePEM, keyPEM, SourceCustom, m.now()); err != nil {
 		return Snapshot{}, err
+	}
+	setDefault := true
+	if req.SetDefault != nil {
+		setDefault = *req.SetDefault
 	}
 
 	m.mu.Lock()
@@ -377,9 +524,165 @@ func (m *Manager) UploadCustomCertificate(ctx context.Context, req CustomCertReq
 		m.mu.Unlock()
 		return Snapshot{}, storage.Failed("tls_config_changed")
 	}
-	if err := m.saveCertAndSyncLocked(req.CertificatePEM, req.PrivateKeyPEM, SourceCustom); err != nil {
+	if err := m.saveNamedCertLocked("", req.Name, req.Description, req.CertificatePEM, keyPEM, SourceCustom, setDefault); err != nil {
 		m.mu.Unlock()
 		return Snapshot{}, err
+	}
+	if strings.TrimSpace(req.CSRId) != "" {
+		csrID := strings.TrimSpace(req.CSRId)
+		m.state.CSRs = slices.DeleteFunc(m.state.CSRs, func(c PendingCSR) bool { return c.ID == csrID })
+		_ = os.Remove(filepath.Join(m.dir, "csr", csrID+".key"))
+		_ = m.persistLocked()
+	}
+	m.mu.Unlock()
+	return m.Snapshot(ctx), nil
+}
+
+func (m *Manager) SetDefaultCertificate(ctx context.Context, id string) (Snapshot, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return Snapshot{}, storage.Failed("invalid_request")
+	}
+	m.mu.Lock()
+	if m.pending != nil || m.applying || m.issuing {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_busy")
+	}
+	if issue := m.conflictIssueLocked(); issue != "" {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_config_changed")
+	}
+	idx := slices.IndexFunc(m.state.Certificates, func(c ManagedCertificate) bool { return c.ID == id })
+	if idx < 0 {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_certificate_not_found")
+	}
+	certPEM, keyPEM, err := m.readStoreFiles(id)
+	if err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_certificate_invalid")
+	}
+	existing := m.state.Certificates[idx]
+	if err := m.saveNamedCertLocked(id, existing.Name, existing.Description, certPEM, keyPEM, existing.Info.Source, true); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, err
+	}
+	cb := m.onChange
+	m.mu.Unlock()
+	if cb != nil {
+		cb(ctx)
+	}
+	return m.Snapshot(ctx), nil
+}
+
+func (m *Manager) DeleteCertificate(ctx context.Context, id string) (Snapshot, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return Snapshot{}, storage.Failed("invalid_request")
+	}
+	m.mu.Lock()
+	if m.pending != nil || m.applying || m.issuing {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_busy")
+	}
+	idx := slices.IndexFunc(m.state.Certificates, func(c ManagedCertificate) bool { return c.ID == id })
+	if idx < 0 {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_certificate_not_found")
+	}
+	if m.state.Certificates[idx].IsDefault {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_certificate_in_use")
+	}
+	m.state.Certificates = append(m.state.Certificates[:idx], m.state.Certificates[idx+1:]...)
+	_ = os.Remove(filepath.Join(m.dir, "store", id+".crt"))
+	_ = os.Remove(filepath.Join(m.dir, "store", id+".key"))
+	m.revision++
+	if err := m.persistLocked(); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_apply_failed")
+	}
+	m.mu.Unlock()
+	return m.Snapshot(ctx), nil
+}
+
+func (m *Manager) ExportCertificate(_ context.Context, id string) (ExportCertResult, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return ExportCertResult{}, storage.Failed("invalid_request")
+	}
+	m.mu.Lock()
+	idx := slices.IndexFunc(m.state.Certificates, func(c ManagedCertificate) bool { return c.ID == id })
+	if idx < 0 {
+		m.mu.Unlock()
+		return ExportCertResult{}, storage.Failed("tls_certificate_not_found")
+	}
+	name := m.state.Certificates[idx].Name
+	m.mu.Unlock()
+
+	certRaw, err := os.ReadFile(filepath.Join(m.dir, "store", id+".crt"))
+	if err != nil {
+		return ExportCertResult{}, storage.Failed("tls_certificate_not_found")
+	}
+	return ExportCertResult{Name: name, CertificatePEM: string(certRaw)}, nil
+}
+
+func (m *Manager) CreateCSR(ctx context.Context, req CSRRequest) (CSRResult, error) {
+	localDNS, localIPs := m.backend.LocalSANs(ctx)
+	csrPEM, keyPEM, cn, err := GenerateCSR(req, localDNS, localIPs)
+	if err != nil {
+		return CSRResult{}, err
+	}
+	csrDir := filepath.Join(m.dir, "csr")
+	if err := os.MkdirAll(csrDir, 0700); err != nil {
+		return CSRResult{}, storage.Failed("tls_cert_generate_failed")
+	}
+	id := uuid.NewString()
+	if err := os.WriteFile(filepath.Join(csrDir, id+".key"), []byte(keyPEM), 0600); err != nil {
+		return CSRResult{}, storage.Failed("tls_cert_generate_failed")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = cn
+	}
+	entry := PendingCSR{
+		ID:           id,
+		Name:         name,
+		CommonName:   cn,
+		Organization: strings.TrimSpace(req.Organization),
+		DNSNames:     append([]string{}, req.DNSNames...),
+		CreatedAt:    m.now(),
+	}
+
+	m.mu.Lock()
+	if len(m.state.CSRs) >= 16 {
+		m.mu.Unlock()
+		_ = os.Remove(filepath.Join(csrDir, id+".key"))
+		return CSRResult{}, storage.Failed("tls_apply_failed")
+	}
+	m.state.CSRs = append(m.state.CSRs, entry)
+	m.revision++
+	if err := m.persistLocked(); err != nil {
+		m.mu.Unlock()
+		return CSRResult{}, storage.Failed("tls_apply_failed")
+	}
+	m.mu.Unlock()
+	return CSRResult{CSR: entry, CSRPEM: csrPEM}, nil
+}
+
+func (m *Manager) DeleteCSR(ctx context.Context, id string) (Snapshot, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return Snapshot{}, storage.Failed("invalid_request")
+	}
+	m.mu.Lock()
+	idx := slices.IndexFunc(m.state.CSRs, func(c PendingCSR) bool { return c.ID == id })
+	if idx < 0 {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_csr_not_found")
+	}
+	m.state.CSRs = append(m.state.CSRs[:idx], m.state.CSRs[idx+1:]...)
+	_ = os.Remove(filepath.Join(m.dir, "csr", id+".key"))
+	m.revision++
+	if err := m.persistLocked(); err != nil {
+		m.mu.Unlock()
+		return Snapshot{}, storage.Failed("tls_apply_failed")
 	}
 	m.mu.Unlock()
 	return m.Snapshot(ctx), nil
@@ -820,6 +1123,8 @@ func (m *Manager) Reset(_ context.Context) error {
 	}
 	_ = os.Remove(ManagedCertPath)
 	_ = os.Remove(ManagedKeyPath)
+	_ = os.RemoveAll(filepath.Join(m.dir, "store"))
+	_ = os.RemoveAll(filepath.Join(m.dir, "csr"))
 	m.revision++
 	return m.persistLocked()
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -93,6 +94,11 @@ func (m *Manager) load(ctx context.Context) error {
 	}
 	if json.Unmarshal(current, &m.state) != nil || validateState(m.state) != nil {
 		return errors.New("invalid sharing state")
+	}
+	if EnsureBuiltinGroups(&m.state) {
+		if encoded, marshalErr := json.Marshal(m.state); marshalErr == nil {
+			_, _ = m.db.Exec(`UPDATE sharing_state SET current=? WHERE id=1`, encoded)
+		}
 	}
 	if len(pending) > 0 {
 		var desired State
@@ -193,7 +199,9 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 	next := cloneState(m.state)
 	switch action.Action {
 	case "user-create":
-		if !ValidAccount(action.Name) || !ValidPassword(action.Password) {
+		email := strings.TrimSpace(action.Email)
+		desc := strings.TrimSpace(action.Description)
+		if !ValidAccount(action.Name) || !ValidPassword(action.Password) || !ValidEmail(email) || !ValidDescription(desc) || !ValidServicePermissions(action.Services) || !ValidLimits(action.QuotaMB, action.SpeedLimitKBps) {
 			return Snapshot{}, storage.Failed("invalid_user")
 		}
 		if userIndex(next, action.Name) >= 0 {
@@ -202,17 +210,36 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 		if err := checkGroups(next, action.Groups); err != nil {
 			return Snapshot{}, err
 		}
-		next.Users = append(next.Users, User{Name: action.Name, Groups: append([]string{}, action.Groups...), Enabled: true})
+		user := User{
+			Name:                   action.Name,
+			Email:                  email,
+			Description:            desc,
+			Groups:                 append([]string{}, action.Groups...),
+			Enabled:                !action.Disabled,
+			DisallowPasswordChange: action.DisallowPasswordChange,
+			QuotaMB:                action.QuotaMB,
+			SpeedLimitKBps:         action.SpeedLimitKBps,
+			Services:               action.Services,
+		}
+		next.Users = append(next.Users, user)
+		if err := applyGrantInputs(&next, "user", action.Name, action.SharePermissions); err != nil {
+			return Snapshot{}, err
+		}
 		if err := validateState(next); err != nil {
 			return Snapshot{}, err
 		}
 		if err := m.backend.CreateUser(ctx, action.Name, action.Password); err != nil {
 			return Snapshot{}, err
 		}
+		if user.Enabled {
+			if err := m.backend.Password(ctx, action.Name, action.Password, true); err != nil {
+				return Snapshot{}, err
+			}
+		}
 		if err := m.setCredential(action.Name, action.Password); err != nil {
 			return Snapshot{}, err
 		}
-	case "user-password", "user-update", "user-delete":
+	case "user-password", "user-update", "user-delete", "user-revoke-sessions":
 		i := userIndex(next, action.Name)
 		if i < 0 || next.Users[i].Deleted {
 			return Snapshot{}, storage.Failed("account_not_found")
@@ -228,12 +255,35 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 			if err := m.setCredential(action.Name, action.Password); err != nil {
 				return Snapshot{}, err
 			}
+		case "user-revoke-sessions":
+			if err := m.bumpRevision(action.Name); err != nil {
+				return Snapshot{}, err
+			}
 		case "user-update":
+			email := strings.TrimSpace(action.Email)
+			desc := strings.TrimSpace(action.Description)
+			if !ValidEmail(email) || !ValidDescription(desc) || !ValidServicePermissions(action.Services) || !ValidLimits(action.QuotaMB, action.SpeedLimitKBps) {
+				return Snapshot{}, storage.Failed("invalid_user")
+			}
 			if err := checkGroups(next, action.Groups); err != nil {
 				return Snapshot{}, err
 			}
+			next.Users[i].Email = email
+			next.Users[i].Description = desc
 			next.Users[i].Groups = append([]string{}, action.Groups...)
 			next.Users[i].Enabled = action.Enabled
+			next.Users[i].DisallowPasswordChange = action.DisallowPasswordChange
+			next.Users[i].QuotaMB = action.QuotaMB
+			next.Users[i].SpeedLimitKBps = action.SpeedLimitKBps
+			next.Users[i].Services = action.Services
+			if err := applyGrantInputs(&next, "user", action.Name, action.SharePermissions); err != nil {
+				return Snapshot{}, err
+			}
+			if !action.Enabled {
+				if err := m.bumpRevision(action.Name); err != nil {
+					return Snapshot{}, err
+				}
+			}
 		case "user-delete":
 			if action.Confirmation != action.Name {
 				return Snapshot{}, storage.Failed("confirmation_required")
@@ -244,19 +294,57 @@ func (m *Manager) Perform(ctx context.Context, action Action) (Snapshot, error) 
 			for j := range next.Shares {
 				next.Shares[j].Grants = slices.DeleteFunc(next.Shares[j].Grants, func(g Grant) bool { return g.Kind == "user" && g.Name == action.Name })
 			}
+			_ = m.bumpRevision(action.Name)
 		}
 	case "group-create":
-		if !ValidAccount(action.Name) {
+		desc := strings.TrimSpace(action.Description)
+		if !ValidAccount(action.Name) || !ValidDescription(desc) || !ValidServicePermissions(action.Services) || !ValidLimits(action.QuotaMB, action.SpeedLimitKBps) {
 			return Snapshot{}, storage.Failed("invalid_group")
 		}
 		if groupIndex(next, action.Name) >= 0 {
 			return Snapshot{}, storage.Failed("name_exists")
 		}
-		next.Groups = append(next.Groups, Group{Name: action.Name})
+		next.Groups = append(next.Groups, Group{
+			Name:           action.Name,
+			Description:    desc,
+			QuotaMB:        action.QuotaMB,
+			SpeedLimitKBps: action.SpeedLimitKBps,
+			Services:       action.Services,
+		})
+		if err := applyGroupMembers(&next, action.Name, action.Members); err != nil {
+			return Snapshot{}, err
+		}
+		if err := applyGrantInputs(&next, "group", action.Name, action.SharePermissions); err != nil {
+			return Snapshot{}, err
+		}
+	case "group-update":
+		i := groupIndex(next, action.Name)
+		if i < 0 {
+			return Snapshot{}, storage.Failed("account_not_found")
+		}
+		desc := strings.TrimSpace(action.Description)
+		if !ValidDescription(desc) || !ValidServicePermissions(action.Services) || !ValidLimits(action.QuotaMB, action.SpeedLimitKBps) {
+			return Snapshot{}, storage.Failed("invalid_group")
+		}
+		next.Groups[i].Description = desc
+		next.Groups[i].QuotaMB = action.QuotaMB
+		next.Groups[i].SpeedLimitKBps = action.SpeedLimitKBps
+		next.Groups[i].Services = action.Services
+		if action.Members != nil {
+			if err := applyGroupMembers(&next, action.Name, action.Members); err != nil {
+				return Snapshot{}, err
+			}
+		}
+		if err := applyGrantInputs(&next, "group", action.Name, action.SharePermissions); err != nil {
+			return Snapshot{}, err
+		}
 	case "group-delete":
 		i := groupIndex(next, action.Name)
 		if i < 0 {
 			return Snapshot{}, storage.Failed("account_not_found")
+		}
+		if next.Groups[i].System || IsBuiltinGroup(action.Name) {
+			return Snapshot{}, storage.Failed("group_protected")
 		}
 		if action.Confirmation != action.Name {
 			return Snapshot{}, storage.Failed("confirmation_required")
@@ -405,4 +493,62 @@ func (m *Manager) Reset(ctx context.Context) error {
 		return nil
 	}
 	return m.finish(next)
+}
+
+func applyGrantInputs(state *State, kind, name string, inputs []ShareGrantInput) error {
+	if inputs == nil {
+		return nil
+	}
+	byShare := map[string]string{}
+	for _, in := range inputs {
+		if !storage.ValidJobID(in.ShareID) {
+			return storage.Failed("invalid_grant")
+		}
+		switch in.Access {
+		case "", "none", "read", "write":
+			byShare[in.ShareID] = in.Access
+		default:
+			return storage.Failed("invalid_grant")
+		}
+	}
+	for idx := range state.Shares {
+		acc, ok := byShare[state.Shares[idx].ID]
+		if !ok {
+			continue
+		}
+		state.Shares[idx].Grants = slices.DeleteFunc(state.Shares[idx].Grants, func(g Grant) bool {
+			return g.Kind == kind && g.Name == name
+		})
+		if acc == "read" || acc == "write" {
+			state.Shares[idx].Grants = append(state.Shares[idx].Grants, Grant{Kind: kind, Name: name, Access: acc})
+		}
+	}
+	return nil
+}
+
+func applyGroupMembers(state *State, groupName string, members []string) error {
+	if members == nil {
+		return nil
+	}
+	wanted := map[string]bool{}
+	for _, name := range members {
+		idx := userIndex(*state, name)
+		if idx < 0 || state.Users[idx].Deleted {
+			return storage.Failed("invalid_user")
+		}
+		wanted[name] = true
+	}
+	for idx := range state.Users {
+		if state.Users[idx].Deleted {
+			continue
+		}
+		has := slices.Contains(state.Users[idx].Groups, groupName)
+		want := wanted[state.Users[idx].Name]
+		if want && !has {
+			state.Users[idx].Groups = append(state.Users[idx].Groups, groupName)
+		} else if !want && has {
+			state.Users[idx].Groups = slices.DeleteFunc(state.Users[idx].Groups, func(g string) bool { return g == groupName })
+		}
+	}
+	return nil
 }

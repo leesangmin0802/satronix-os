@@ -12,6 +12,8 @@ RuntimeDirectoryMode=0750
 StateDirectory=satronix-agent
 StateDirectoryMode=0700
 UMask=0077
+Environment="GOMEMLIMIT=96MiB"
+Environment="GOGC=50"
 ExecStart=/opt/satronix-os/current/satronix-agent
 Restart=on-failure
 RestartSec=2s

@@ -111,6 +111,40 @@ func (m *Manager) Job(id string) (Job, error) {
 	err := json.Unmarshal(data, &job)
 	return job, err
 }
+func (m *Manager) DeleteJob(id string) ([]Job, error) {
+	if !storage.ValidJobID(id) {
+		return nil, storage.Failed("package_not_found")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job, err := m.Job(id)
+	if err != nil {
+		return nil, err
+	}
+	if !job.Terminal() {
+		return nil, storage.Failed("package_busy")
+	}
+	if _, err := m.db.Exec(`DELETE FROM jobs WHERE id=?`, id); err != nil {
+		return nil, err
+	}
+	return m.jobs()
+}
+func (m *Manager) ClearJobs() ([]Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	jobs, err := m.jobs()
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		if job.Terminal() {
+			if _, err := m.db.Exec(`DELETE FROM jobs WHERE id=?`, job.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return m.jobs()
+}
 func output(ctx context.Context, program string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
@@ -292,6 +326,12 @@ func (m *Manager) submit(ctx context.Context, a Action, deb string) (Job, error)
 				return Job{}, storage.Failed("package_up_to_date")
 			}
 		}
+		if a.Action == "install" && a.Version != "" {
+			p, err := Versions(ctx, a.Name)
+			if err != nil || !slices.Contains(p.Versions, a.Version) {
+				return Job{}, storage.Failed("package_version_unavailable")
+			}
+		}
 		if a.Action == "change" {
 			p, err := Versions(ctx, a.Name)
 			if err != nil || !slices.Contains(p.Versions, a.Version) {
@@ -374,7 +414,11 @@ func (m *Manager) execute(ctx context.Context, j Job) error {
 	case "refresh":
 		args = []string{"update"}
 	case "install":
-		args = append(args, "install", j.Name)
+		if j.Version != "" {
+			args = append(args, "--allow-downgrades", "install", j.Name+"="+j.Version)
+		} else {
+			args = append(args, "install", j.Name)
+		}
 	case "external":
 		file := filepath.Join(m.dir, j.ID+".deb")
 		defer os.Remove(file)

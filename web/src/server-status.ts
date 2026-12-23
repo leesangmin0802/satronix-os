@@ -32,7 +32,15 @@ export type ServerStatus = {
   uptimeSeconds: number | null;
   ipAddresses: string[];
   cpu: { cores: number; usagePercent: number | null };
-  memory: { totalBytes: number; usedBytes: number } | null;
+  memory: {
+    totalBytes: number;
+    usedBytes: number;
+    availableBytes?: number;
+    cachedBytes?: number;
+    freeBytes?: number;
+    swapTotalBytes?: number;
+    swapUsedBytes?: number;
+  } | null;
   network: { receiveBytesPerSecond: number | null; transmitBytesPerSecond: number | null } | null;
   details?: SystemDetails;
 };

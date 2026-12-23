@@ -42,3 +42,34 @@ func TestValidateVolumeTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateWipeTargetAndMount(t *testing.T) {
+	size := uint64(20_000_000_000)
+	base := Drive{
+		Device:         "/dev/vdc",
+		MajorMinor:     "254:32",
+		DiskSequence: "4",
+		SizeBytes:      &size,
+		Role:           Data,
+		PartitionTable: "gpt",
+		Partitions:     []Partition{{Device: "/dev/vdc1"}},
+	}
+	validReq := WipeDiskRequest{Disk: base.Identity(), Confirmation: "/dev/vdc"}
+	if _, err := ValidateWipeTarget(Inventory{SystemIdentified: true, Drives: []Drive{base}}, validReq); err != nil {
+		t.Fatalf("expected unmounted stale partition disk wipe allowed, got %v", err)
+	}
+	// Partition mounted -> blocked.
+	mounted := base
+	mounted.Partitions = []Partition{{Device: "/dev/vdc1", MountPoints: []string{"/mnt/tmp"}}}
+	if _, err := ValidateWipeTarget(Inventory{SystemIdentified: true, Drives: []Drive{mounted}}, validReq); ErrorCode(err) != "disk_in_use" {
+		t.Fatalf("expected disk_in_use for mounted partition, got %v", err)
+	}
+	// RAID member -> blocked.
+	if _, err := ValidateWipeTarget(Inventory{SystemIdentified: true, Drives: []Drive{base}, Arrays: []Array{{Device: "/dev/md0", Members: []string{"/dev/vdc"}}}}, validReq); ErrorCode(err) != "disk_in_use" {
+		t.Fatalf("expected disk_in_use for RAID member, got %v", err)
+	}
+	// Managed mount check.
+	if !ValidManagedVolumeMount("/srv/satronix/volumes/b26757fe41904fab9167ba79a66ebc6a") || ValidManagedVolumeMount("/") || ValidManagedVolumeMount("/srv/satronix/volumes/bad") {
+		t.Fatal("unexpected ValidManagedVolumeMount behavior")
+	}
+}

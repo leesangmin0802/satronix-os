@@ -114,5 +114,62 @@ func Handler(manager *Manager) http.Handler {
 		snap, err := manager.DeleteRule(r.Context(), r.PathValue("id"))
 		Reply(w, http.StatusOK, snap, err)
 	})
+	mux.HandleFunc("POST /security/firewall/rules/move", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req MoveRuleRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snap, err := manager.MoveRule(r.Context(), req)
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("PUT /security/firewall/autoblock", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req AutoBlockPolicy
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snap, err := manager.SetAutoBlock(r.Context(), req)
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("POST /security/firewall/blocks", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req BlockIPRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snap, err := manager.AddBlockIP(r.Context(), req)
+		Reply(w, http.StatusCreated, snap, err)
+	})
+	mux.HandleFunc("POST /security/firewall/blocks/remove", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req UnblockIPRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snap, err := manager.RemoveBlockIP(r.Context(), req.CIDR)
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("POST /security/firewall/auth-failure", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req struct {
+			IP string `json:"ip"`
+		}
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		blocked := manager.RecordAuthFailure(r.Context(), req.IP)
+		Reply(w, http.StatusOK, map[string]bool{"blocked": blocked}, nil)
+	})
 	return mux
 }

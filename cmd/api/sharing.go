@@ -14,7 +14,7 @@ type sharingService interface {
 	SharingAction(context.Context, sharing.Action) (sharing.Snapshot, error)
 }
 
-func registerSharing(mux *http.ServeMux, service sharingService) {
+func registerSharing(mux *http.ServeMux, authentication *auth.Service, service sharingService) {
 	mux.HandleFunc("GET /api/sharing", func(w http.ResponseWriter, r *http.Request) {
 		if service == nil {
 			sharing.Write(w, nil, storage.Failed("sharing_unavailable"))
@@ -25,7 +25,7 @@ func registerSharing(mux *http.ServeMux, service sharingService) {
 	})
 	mux.HandleFunc("POST /api/sharing/actions", func(w http.ResponseWriter, r *http.Request) {
 		var action sharing.Action
-		if !auth.ReadJSONRequest(w, r, &action) {
+		if !auth.ReadJSONRequestLimit(w, r, &action, 16384) {
 			return
 		}
 		if service == nil {
@@ -33,6 +33,16 @@ func registerSharing(mux *http.ServeMux, service sharingService) {
 			return
 		}
 		result, err := service.SharingAction(r.Context(), action)
+		if err == nil && authentication != nil {
+			switch action.Action {
+			case "user-revoke-sessions", "user-delete", "user-password":
+				authentication.RevokeUserSessions(action.Name)
+			case "user-update":
+				if !action.Enabled {
+					authentication.RevokeUserSessions(action.Name)
+				}
+			}
+		}
 		sharing.Write(w, result, err)
 	})
 }

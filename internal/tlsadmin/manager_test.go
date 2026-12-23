@@ -341,3 +341,83 @@ func TestACMEIssuanceAndAutoRenewal(t *testing.T) {
 		t.Fatalf("unexpected ACME status: %+v", snap.ACME)
 	}
 }
+
+func TestMultiCertificatesAndCSRWorkflow(t *testing.T) {
+	backend := newFakeBackend()
+	manager, err := Open(t.Context(), t.TempDir(), backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+
+	// Create CSR and simulate signing with an ephemeral test CA, then import via CSRId without re-uploading key.
+	csrRes, err := manager.CreateCSR(t.Context(), CSRRequest{
+		Name:         "External CA Cert",
+		CommonName:   "portal.example.com",
+		Organization: "Satronix Lab",
+		Country:      "KR",
+		DNSNames:     []string{"nas.example.com"},
+	})
+	if err != nil || !strings.Contains(csrRes.CSRPEM, "CERTIFICATE REQUEST") {
+		t.Fatalf("expected valid CSR, got err=%v", err)
+	}
+	block, _ := pem.Decode([]byte(csrRes.CSRPEM))
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(99),
+		Subject:      csr.Subject,
+		DNSNames:     csr.DNSNames,
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	signedDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, csr.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signedDER}))
+
+	// Create an initial self-signed cert as default, then import signed cert as non-default via CSRId.
+	if _, err := manager.GenerateSelfSigned(t.Context(), SelfSignedRequest{Name: "Local Cert", CommonName: "satronix.local"}); err != nil {
+		t.Fatal(err)
+	}
+	notDefault := false
+	snap, err := manager.UploadCustomCertificate(t.Context(), CustomCertRequest{
+		Name:           "Portal CA",
+		CertificatePEM: signedPEM,
+		CSRId:          csrRes.CSR.ID,
+		SetDefault:     &notDefault,
+	})
+	if err != nil || len(snap.Certificates) != 2 || len(snap.CSRs) != 0 {
+		t.Fatalf("unexpected multi-cert state: certs=%d csrs=%d err=%v", len(snap.Certificates), len(snap.CSRs), err)
+	}
+
+	var localID, portalID string
+	for _, c := range snap.Certificates {
+		if c.Name == "Local Cert" {
+			localID = c.ID
+		} else if c.Name == "Portal CA" {
+			portalID = c.ID
+		}
+	}
+	if _, err := manager.DeleteCertificate(t.Context(), localID); storage.ErrorCode(err) != "tls_certificate_in_use" {
+		t.Fatalf("expected active default cert delete blocked, got %v", err)
+	}
+	exported, err := manager.ExportCertificate(t.Context(), portalID)
+	if err != nil || !strings.Contains(exported.CertificatePEM, "BEGIN CERTIFICATE") || strings.Contains(exported.CertificatePEM, "PRIVATE KEY") {
+		t.Fatalf("unexpected certificate export: %+v err=%v", exported, err)
+	}
+	switched, err := manager.SetDefaultCertificate(t.Context(), portalID)
+	if err != nil || switched.Certificate.Subject != "portal.example.com" {
+		t.Fatalf("expected switched active certificate, got %+v err=%v", switched.Certificate, err)
+	}
+	afterDelete, err := manager.DeleteCertificate(t.Context(), localID)
+	if err != nil || len(afterDelete.Certificates) != 1 {
+		t.Fatalf("expected non-default cert deleted, got len=%d err=%v", len(afterDelete.Certificates), err)
+	}
+}

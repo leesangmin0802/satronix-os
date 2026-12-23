@@ -30,6 +30,7 @@ type ObservedServices struct {
 	SSHPort      int  `json:"sshPort,omitempty"`
 	SMB          bool `json:"smb"`
 	SFTP         bool `json:"sftp"`
+	SFTPPort     int  `json:"sftpPort,omitempty"`
 	MDNS         bool `json:"mdns"`
 	HTTPSEnabled bool `json:"httpsEnabled"`
 	HTTPSPort    int  `json:"httpsPort,omitempty"`
@@ -47,12 +48,28 @@ type ServicePortView struct {
 
 type CustomRule struct {
 	ID         string `json:"id"`
+	Action     string `json:"action,omitempty"`
 	Protocol   string `json:"protocol"`
 	PortStart  int    `json:"portStart"`
 	PortEnd    int    `json:"portEnd"`
 	SourceCIDR string `json:"sourceCidr,omitempty"`
 	Comment    string `json:"comment,omitempty"`
 	Enabled    bool   `json:"enabled"`
+}
+
+type AutoBlockPolicy struct {
+	Enabled       bool     `json:"enabled"`
+	MaxAttempts   int      `json:"maxAttempts"`
+	WindowMinutes int      `json:"windowMinutes"`
+	BlockMinutes  int      `json:"blockMinutes"`
+	AllowCIDRs    []string `json:"allowCidrs"`
+}
+
+type BlockedIP struct {
+	CIDR      string     `json:"cidr"`
+	Reason    string     `json:"reason,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
 }
 
 type PendingState struct {
@@ -75,6 +92,8 @@ type Snapshot struct {
 	WebUISourceCIDR    string            `json:"webUiSourceCidr,omitempty"`
 	Services           []ServicePortView `json:"services"`
 	Rules              []CustomRule      `json:"rules"`
+	AutoBlock          AutoBlockPolicy   `json:"autoBlock"`
+	BlockedIPs         []BlockedIP       `json:"blockedIps"`
 	Pending            *PendingState     `json:"pending,omitempty"`
 	ConfigConflict     bool              `json:"configConflict"`
 	ConfigIssue        string            `json:"configIssue,omitempty"`
@@ -89,8 +108,9 @@ type PolicyRequest struct {
 }
 
 type RuleRequest struct {
+	Action     string `json:"action,omitempty"`
 	Protocol   string `json:"protocol"`
-	Port       string `json:"port"`
+	Port       string `json:"port,omitempty"`
 	SourceCIDR string `json:"sourceCidr,omitempty"`
 	Comment    string `json:"comment,omitempty"`
 	Enabled    bool   `json:"enabled"`
@@ -101,20 +121,49 @@ type ToggleRuleRequest struct {
 	Enabled bool   `json:"enabled"`
 }
 
+type MoveRuleRequest struct {
+	ID        string `json:"id"`
+	Direction string `json:"direction"`
+}
+
+type BlockIPRequest struct {
+	CIDR         string `json:"cidr"`
+	Reason       string `json:"reason,omitempty"`
+	BlockMinutes int    `json:"blockMinutes,omitempty"`
+}
+
+type UnblockIPRequest struct {
+	CIDR string `json:"cidr"`
+}
+
 type State struct {
-	Enabled         bool         `json:"enabled"`
-	AllowSSH        bool         `json:"allowSsh"`
-	WebUISourceCIDR string       `json:"webUiSourceCidr,omitempty"`
-	Rules           []CustomRule `json:"rules"`
-	ExpectedNFT     string       `json:"expectedNft"`
-	ExpectedNFTSet  bool         `json:"expectedNftSet"`
+	Enabled         bool            `json:"enabled"`
+	AllowSSH        bool            `json:"allowSsh"`
+	WebUISourceCIDR string          `json:"webUiSourceCidr,omitempty"`
+	Rules           []CustomRule    `json:"rules"`
+	AutoBlock       AutoBlockPolicy `json:"autoBlock,omitempty"`
+	BlockedIPs      []BlockedIP     `json:"blockedIps,omitempty"`
+	ExpectedNFT     string          `json:"expectedNft"`
+	ExpectedNFTSet  bool            `json:"expectedNftSet"`
+}
+
+func DefaultAutoBlockPolicy() AutoBlockPolicy {
+	return AutoBlockPolicy{
+		Enabled:       false,
+		MaxAttempts:   5,
+		WindowMinutes: 5,
+		BlockMinutes:  60,
+		AllowCIDRs:    []string{},
+	}
 }
 
 func EmptyState() State {
 	return State{
-		Enabled:  false,
-		AllowSSH: true,
-		Rules:    []CustomRule{},
+		Enabled:    false,
+		AllowSSH:   true,
+		Rules:      []CustomRule{},
+		AutoBlock:  DefaultAutoBlockPolicy(),
+		BlockedIPs: []BlockedIP{},
 	}
 }
 
@@ -123,6 +172,14 @@ func (s State) Clone() State {
 	next.Rules = slices.Clone(s.Rules)
 	if next.Rules == nil {
 		next.Rules = []CustomRule{}
+	}
+	next.AutoBlock.AllowCIDRs = slices.Clone(s.AutoBlock.AllowCIDRs)
+	if next.AutoBlock.AllowCIDRs == nil {
+		next.AutoBlock.AllowCIDRs = []string{}
+	}
+	next.BlockedIPs = slices.Clone(s.BlockedIPs)
+	if next.BlockedIPs == nil {
+		next.BlockedIPs = []BlockedIP{}
 	}
 	return next
 }
@@ -186,17 +243,36 @@ func (r PolicyRequest) Normalized() (PolicyRequest, error) {
 }
 
 func (r RuleRequest) Normalized(id string) (CustomRule, error) {
-	proto := strings.ToLower(strings.TrimSpace(r.Protocol))
-	if proto != "tcp" && proto != "udp" {
-		return CustomRule{}, storage.Failed("invalid_protocol")
+	action := strings.ToLower(strings.TrimSpace(r.Action))
+	if action == "" {
+		action = "accept"
 	}
-	start, end, err := ParsePortSpec(r.Port)
-	if err != nil {
-		return CustomRule{}, err
+	if action != "accept" && action != "drop" {
+		return CustomRule{}, storage.Failed("invalid_request")
+	}
+	proto := strings.ToLower(strings.TrimSpace(r.Protocol))
+	if proto != "tcp" && proto != "udp" && proto != "all" {
+		return CustomRule{}, storage.Failed("invalid_protocol")
 	}
 	cidr, err := NormalizeSourceCIDR(r.SourceCIDR)
 	if err != nil {
 		return CustomRule{}, err
+	}
+	portText := strings.TrimSpace(r.Port)
+	var start, end int
+	if proto == "all" {
+		if (portText != "" && portText != "*") || cidr == "" {
+			return CustomRule{}, storage.Failed("invalid_port")
+		}
+	} else if portText == "" || portText == "*" {
+		if cidr == "" {
+			return CustomRule{}, storage.Failed("invalid_port")
+		}
+	} else {
+		start, end, err = ParsePortSpec(portText)
+		if err != nil {
+			return CustomRule{}, err
+		}
 	}
 	comment := strings.TrimSpace(r.Comment)
 	if len([]rune(comment)) > 80 {
@@ -209,6 +285,7 @@ func (r RuleRequest) Normalized(id string) (CustomRule, error) {
 	}
 	return CustomRule{
 		ID:         id,
+		Action:     action,
 		Protocol:   proto,
 		PortStart:  start,
 		PortEnd:    end,
@@ -218,15 +295,90 @@ func (r RuleRequest) Normalized(id string) (CustomRule, error) {
 	}, nil
 }
 
+func (p AutoBlockPolicy) Normalized() (AutoBlockPolicy, error) {
+	maxAttempts := p.MaxAttempts
+	if maxAttempts == 0 {
+		maxAttempts = 5
+	}
+	window := p.WindowMinutes
+	if window == 0 {
+		window = 5
+	}
+	if maxAttempts < 1 || maxAttempts > 100 || window < 1 || window > 1440 || p.BlockMinutes < 0 || p.BlockMinutes > 525600 {
+		return AutoBlockPolicy{}, storage.Failed("invalid_request")
+	}
+	seen := map[string]bool{}
+	allow := make([]string, 0, len(p.AllowCIDRs))
+	for _, raw := range p.AllowCIDRs {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		cidr, err := NormalizeSourceCIDR(raw)
+		if err != nil || cidr == "" {
+			return AutoBlockPolicy{}, storage.Failed("invalid_source_cidr")
+		}
+		if !seen[cidr] {
+			seen[cidr] = true
+			allow = append(allow, cidr)
+		}
+	}
+	if len(allow) > 64 {
+		return AutoBlockPolicy{}, storage.Failed("firewall_rule_limit")
+	}
+	return AutoBlockPolicy{
+		Enabled:       p.Enabled,
+		MaxAttempts:   maxAttempts,
+		WindowMinutes: window,
+		BlockMinutes:  p.BlockMinutes,
+		AllowCIDRs:    allow,
+	}, nil
+}
+
+func (r BlockIPRequest) Normalized(now time.Time) (BlockedIP, error) {
+	cidr, err := NormalizeSourceCIDR(r.CIDR)
+	if err != nil || cidr == "" {
+		return BlockedIP{}, storage.Failed("invalid_source_cidr")
+	}
+	if r.BlockMinutes < 0 || r.BlockMinutes > 525600 {
+		return BlockedIP{}, storage.Failed("invalid_request")
+	}
+	reason := strings.TrimSpace(r.Reason)
+	if reason == "" {
+		reason = "manual"
+	}
+	var exp *time.Time
+	if r.BlockMinutes > 0 {
+		t := now.UTC().Add(time.Duration(r.BlockMinutes) * time.Minute)
+		exp = &t
+	}
+	return BlockedIP{
+		CIDR:      cidr,
+		Reason:    reason,
+		ExpiresAt: exp,
+		CreatedAt: now.UTC(),
+	}, nil
+}
+
 func validateState(s State) error {
 	if _, err := NormalizeSourceCIDR(s.WebUISourceCIDR); err != nil {
 		return err
 	}
 	for _, rule := range s.Rules {
-		if rule.ID == "" || (rule.Protocol != "tcp" && rule.Protocol != "udp") {
+		if rule.ID == "" || (rule.Protocol != "tcp" && rule.Protocol != "udp" && rule.Protocol != "all") {
 			return storage.Failed("invalid_request")
 		}
-		if rule.PortStart < 1 || rule.PortEnd > 65535 || rule.PortStart > rule.PortEnd {
+		if rule.Action != "" && rule.Action != "accept" && rule.Action != "drop" {
+			return storage.Failed("invalid_request")
+		}
+		if rule.Protocol == "all" {
+			if rule.PortStart != 0 || rule.PortEnd != 0 || rule.SourceCIDR == "" {
+				return storage.Failed("invalid_port")
+			}
+		} else if rule.PortStart != 0 || rule.PortEnd != 0 {
+			if rule.PortStart < 1 || rule.PortEnd > 65535 || rule.PortStart > rule.PortEnd {
+				return storage.Failed("invalid_port")
+			}
+		} else if rule.SourceCIDR == "" {
 			return storage.Failed("invalid_port")
 		}
 		if _, err := NormalizeSourceCIDR(rule.SourceCIDR); err != nil {

@@ -12,9 +12,11 @@ func Reply(w http.ResponseWriter, status int, value any, err error) {
 	if err != nil {
 		code := storage.ErrorCode(err)
 		switch code {
-		case "invalid_request", "invalid_ssh_port", "ssh_port_reserved", "ssh_config_invalid", "invalid_timezone", "invalid_ntp_server":
+		case "invalid_request", "invalid_ssh_port", "ssh_port_reserved", "ssh_config_invalid", "invalid_timezone", "invalid_ntp_server", "invalid_log_source", "invalid_log_level", "invalid_device", "device_not_external":
 			status = http.StatusBadRequest
-		case "ssh_config_changed", "time_config_changed":
+		case "device_protected":
+			status = http.StatusForbidden
+		case "ssh_config_changed", "time_config_changed", "device_not_mounted", "unmount_failed":
 			status = http.StatusConflict
 		default:
 			status = http.StatusServiceUnavailable
@@ -93,6 +95,29 @@ func Handler(manager *Manager) http.Handler {
 			return
 		}
 		snap, err := manager.ExternalDevices(r.Context())
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("POST /system/external-devices/unmount", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		var req UnmountDeviceRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		snap, err := manager.UnmountExternalDevice(r.Context(), req)
+		Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /system/logs", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		q, err := ParseLogQuery(r.URL.Query())
+		if err != nil {
+			Reply(w, 0, nil, err)
+			return
+		}
+		snap, err := manager.Logs(r.Context(), q)
 		Reply(w, http.StatusOK, snap, err)
 	})
 	return mux

@@ -100,17 +100,17 @@ func (a Action) Validate() error {
 }
 func StatusFor(err error) int {
 	switch storage.ErrorCode(err) {
-	case "invalid_request", "file_invalid_path", "confirmation_required":
+	case "invalid_request", "file_invalid_path", "confirmation_required", "sftp_invalid_port":
 		return http.StatusBadRequest
 	case "file_disabled", "file_unsafe", "file_share_unavailable", "file_read_only":
 		return http.StatusForbidden
 	case "file_not_found":
 		return http.StatusNotFound
-	case "file_exists", "file_not_empty", "file_changed", "file_cross_volume":
+	case "file_exists", "file_not_empty", "file_changed", "file_cross_volume", "sftp_port_unavailable":
 		return http.StatusConflict
 	case "file_preview_unsupported":
 		return http.StatusUnsupportedMediaType
-	case "file_preview_too_large":
+	case "file_preview_too_large", "file_quota_exceeded":
 		return http.StatusRequestEntityTooLarge
 	case "file_storage_full":
 		return http.StatusInsufficientStorage
@@ -119,4 +119,13 @@ func StatusFor(err error) int {
 	default:
 		return http.StatusServiceUnavailable
 	}
+}
+
+// QuotaExceeded evaluates decimal MB storage quotas consistent with display units.
+func QuotaExceeded(usedBytes, addBytes int64, quotaMB int) bool {
+	if quotaMB <= 0 {
+		return false
+	}
+	limit := int64(quotaMB) * 1_000_000
+	return usedBytes+addBytes > limit
 }

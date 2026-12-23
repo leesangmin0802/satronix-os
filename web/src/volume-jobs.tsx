@@ -41,7 +41,8 @@ const failures: Record<string, string> = {
   raid_array_unavailable: ko.raidArrayUnavailable, raid_array_changed: ko.raidArrayChanged,
   raid_add_failed: ko.raidAddFailed, raid_remove_failed: ko.raidRemoveFailed,
   raid_rebuild_failed: ko.raidRebuildFailed, raid_unavailable: ko.volumeAgentUnavailable,
-  raid_array_exists: ko.raidArrayChanged,
+  raid_array_exists: ko.raidArrayChanged, wipe_failed: ko.volumeOperationUnavailable,
+  scrub_failed: ko.volumeOperationUnavailable,
 };
 export const failureText = (code?: string) => failures[code ?? ""] ?? ko.volumeOperationUnavailable;
 

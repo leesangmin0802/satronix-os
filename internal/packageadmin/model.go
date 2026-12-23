@@ -62,6 +62,10 @@ func (a Action) Validate() error {
 		if !versionName.MatchString(a.Version) || a.Confirmation != a.Name {
 			return storage.Failed("confirmation_required")
 		}
+	} else if a.Action == "install" {
+		if a.Version != "" && !versionName.MatchString(a.Version) {
+			return storage.Failed("invalid_request")
+		}
 	} else if a.Version != "" {
 		return storage.Failed("invalid_request")
 	}

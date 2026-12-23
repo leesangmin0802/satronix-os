@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Package, FolderOpen, Network, Settings, Archive,
-  Folder, FolderTree, Files, Users, Shield, Terminal, Info, Clock, Container,
-  HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, ChevronDown, UserCog,
+  Folder, FolderTree, Files, Users, Shield, Terminal, Info, Clock,
+  HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, ChevronDown, ScrollText,
   type LucideIcon,
 } from "lucide-react";
 import { useState, useEffect, type RefObject } from "react";
@@ -10,7 +10,7 @@ import { ko } from "./messages";
 
 export const pages = {
   dashboard: { label: ko.dashboard, path: "#/dashboard", icon: LayoutDashboard },
-  docker: { label: ko.docker, path: "#/docker", icon: Container },
+  packages: { label: ko.packages, path: "#/packages", icon: Package },
   "file-manager": { label: ko.fileManager, path: "#/files/manager", icon: FolderTree },
   disks: { label: ko.diskManagement, path: "#/storage/disks", icon: HardDrive },
   volumes: { label: ko.volumeManagement, path: "#/storage/volumes", icon: Database },
@@ -25,10 +25,9 @@ export const pages = {
   "data-backup": { label: ko.dataBackup, path: "#/maintenance/data-backup", icon: Archive },
   "settings-backup": { label: ko.settingsBackup, path: "#/maintenance/settings-backup", icon: Save },
   "system-info": { label: ko.systemInfo, path: "#/system/info", icon: Info },
-  packages: { label: ko.packages, path: "#/packages", icon: Package },
+  logs: { label: ko.logCenter, path: "#/system/logs", icon: ScrollText },
   region: { label: ko.region, path: "#/system/region", icon: Clock },
   updates: { label: ko.systemUpdate, path: "#/maintenance/updates", icon: Download },
-  "admin-settings": { label: ko.adminSettings, path: "#/system/admin", icon: UserCog },
   "system-reset": { label: ko.systemReset, path: "#/maintenance/reset", icon: RotateCcw },
 } as const;
 export type Page = keyof typeof pages;
@@ -39,16 +38,22 @@ const menuGroups: MenuGroup[] = [
   { id: "files", label: ko.fileSharing, icon: FolderOpen, children: ["shares", "file-services", "users"] },
   { id: "connectivity", label: ko.connectivity, icon: Network, children: ["network", "security", "terminal"] },
   { id: "backup", label: ko.updateBackup, icon: Archive, children: ["data-backup", "settings-backup"] },
-  { id: "system", label: ko.system, icon: Settings, children: ["system-info", "packages", "region", "updates", "admin-settings", "system-reset"] },
+  { id: "system", label: ko.system, icon: Settings, children: ["system-info", "logs", "region", "updates", "system-reset"] },
 ];
 
 export function pageFromHash(hash: string): Page {
+  if (hash === "#/docker" || hash === "#/packages/docker" || hash === "#/packages/containers") return "packages";
+  if (hash === "#/system/admin") return "users";
   if (hash === "#/settings/system-info" || hash === "#/settings/display") return "system-info";
   if (hash === "#/connectivity/external") return "security";
   if (hash === "#/system/notifications") return "dashboard";
   if (hash === "#/system/drive-standby") return "disks";
   if (hash === "#/maintenance/recovery") return "settings-backup";
   return (Object.keys(pages) as Page[]).find((page) => pages[page].path === hash) ?? "dashboard";
+}
+
+export function packageContainersFromHash(hash: string): boolean {
+  return hash === "#/docker" || hash === "#/packages/docker" || hash === "#/packages/containers";
 }
 
 function groupForPage(page: Page) {
@@ -92,7 +97,7 @@ export function Sidebar({ page, expanded, brandButton, onToggle, onExpand, onHov
       <nav className="sidebar-navigation" aria-label={ko.navigation}>
         <ul className="menu-list">
           <li><MenuLink page="dashboard" current={page} onNavigate={onNavigate} /></li>
-          <li><MenuLink page="docker" current={page} onNavigate={onNavigate} /></li>
+          <li><MenuLink page="packages" current={page} onNavigate={onNavigate} /></li>
           <li><MenuLink page="file-manager" current={page} onNavigate={onNavigate} /></li>
           {menuGroups.map((group) => {
             const showChildren = expanded && openGroup === group.id;

@@ -52,6 +52,21 @@ func (f *fakeFirewall) DeleteFirewallRule(context.Context, string) (firewalladmi
 	f.deletes++
 	return firewalladmin.Snapshot{Available: true}, nil
 }
+func (f *fakeFirewall) MoveFirewallRule(context.Context, firewalladmin.MoveRuleRequest) (firewalladmin.Snapshot, error) {
+	return firewalladmin.Snapshot{Available: true}, nil
+}
+func (f *fakeFirewall) SetFirewallAutoBlock(context.Context, firewalladmin.AutoBlockPolicy) (firewalladmin.Snapshot, error) {
+	return firewalladmin.Snapshot{Available: true}, nil
+}
+func (f *fakeFirewall) AddFirewallBlockIP(context.Context, firewalladmin.BlockIPRequest) (firewalladmin.Snapshot, error) {
+	return firewalladmin.Snapshot{Available: true}, nil
+}
+func (f *fakeFirewall) RemoveFirewallBlockIP(context.Context, firewalladmin.UnblockIPRequest) (firewalladmin.Snapshot, error) {
+	return firewalladmin.Snapshot{Available: true}, nil
+}
+func (f *fakeFirewall) RecordFirewallAuthFailure(context.Context, string) error {
+	return nil
+}
 
 func TestFirewallAPIAccessAndValidation(t *testing.T) {
 	service := &fakeFirewall{}

@@ -1,32 +1,30 @@
 import type { ReactNode } from "react";
-import { Badge } from "./components/ui/badge";
 import { FileManagerPage } from "./file-manager";
 import { BackupPage } from "./backup";
-import { DockerPage } from "./docker";
 import { SharingPage } from "./sharing";
-import { InfoCard, InfoRows } from "./system-information";
 import { NetworkPage } from "./network";
 import { SecurityPage } from "./security";
 import { ExternalDevicesPage, SSHManagementPage, TimeRegionPage } from "./system-admin";
 import { SystemUpdatesPage } from "./updates";
 import { SettingsBackupPage, SystemResetPage } from "./config-backup";
+import { LogCenterPage } from "./logs";
 import { pages, type Page } from "./navigation";
 import { ko } from "./messages";
 import { PackagesPage } from "./packages";
 import { StoragePage, type StorageView, type StoragePageName } from "./storage";
 import type { SmartView } from "./smart";
-import { LogoutButton, PasswordForm, type AdminActions } from "./auth";
+import type { AdminActions } from "./auth";
 import type { ServerStatus, ConnectionState } from "./server-status";
 
-type SettingsPage = Exclude<Page, "dashboard" | "system-info">;
-const descriptions: Record<Exclude<SettingsPage, "packages" | "docker" | "file-manager" | "data-backup" | StoragePageName>, string> = {
+type SettingsPageName = Exclude<Page, "dashboard" | "system-info">;
+const descriptions: Record<Exclude<SettingsPageName, "packages" | "file-manager" | "data-backup" | StoragePageName>, string> = {
   shares: ko.shareDescription,
   "file-services": ko.fileServiceDescription,
   users: ko.usersDescription,
   network: ko.networkDescription,
   security: ko.securityDescription,
   terminal: ko.terminalDescription,
-  "admin-settings": ko.adminDescription,
+  logs: ko.logCenterDescription,
   region: ko.regionDescription,
   "external-devices": ko.externalDevicesDescription,
   updates: ko.updateDescription,
@@ -34,41 +32,59 @@ const descriptions: Record<Exclude<SettingsPage, "packages" | "docker" | "file-m
   "system-reset": ko.resetDescription,
 };
 
-function AdminSettings({ session, onPasswordChange, onLogout }: AdminActions) {
-  return <div className="info-grid">
-    <InfoCard title={ko.adminAccount}><InfoRows rows={[
-      { label: ko.loginId, value: session.username ?? ko.unavailable },
-      { label: ko.accountType, value: ko.administrator },
-      { label: ko.accessScope, value: ko.webManagement },
-      { label: ko.authenticationStatus, value: <Badge variant="success">{ko.authenticated}</Badge> },
-    ]} /><div className="action-row"><LogoutButton onLogout={onLogout} /></div></InfoCard>
-    <InfoCard title={ko.changePassword}><PasswordForm onPasswordChange={onPasswordChange} /></InfoCard>
-    <InfoCard title={ko.loginSecurity}><InfoRows rows={[
-      { label: ko.firstLoginPasswordChange, value: <Badge variant="success">{ko.completed}</Badge> },
-      { label: ko.failedLoginProtection, value: ko.loginProtectionPolicy },
-      { label: ko.sessionPolicy, value: ko.sessionPolicyValue },
-    ]} /></InfoCard>
-  </div>;
-}
+const narrowPages = new Set<SettingsPageName>([
+  "region",
+  "terminal",
+  "settings-backup",
+  "system-reset",
+]);
 
-export function SettingsPage({ page, status, connection: _connection, admin, storage, smart, onSessionExpired }: { page: SettingsPage; status: ServerStatus | null; connection: ConnectionState; admin: AdminActions; storage: StorageView; smart?: SmartView; onSessionExpired?: () => void }) {
-  if (page === "packages") return <PackagesPage />;
-  if (page === "docker") return <DockerPage />;
+export function SettingsPage({
+  page,
+  showContainers = false,
+  status,
+  connection: _connection,
+  admin,
+  storage,
+  smart,
+  onSessionExpired,
+}: {
+  page: SettingsPageName;
+  showContainers?: boolean;
+  status: ServerStatus | null;
+  connection: ConnectionState;
+  admin: AdminActions;
+  storage: StorageView;
+  smart?: SmartView;
+  onSessionExpired?: () => void;
+}) {
+  if (page === "packages") return <PackagesPage showContainers={showContainers} />;
   if (page === "file-manager") return <FileManagerPage />;
   if (page === "data-backup") return <BackupPage />;
   if (page === "disks" || page === "volumes" || page === "raid") return <StoragePage page={page} storage={storage} smart={smart} />;
   let content: ReactNode;
   switch (page) {
-    case "shares": case "file-services": case "users": content = <SharingPage page={page} />; break;
+    case "shares": case "file-services": case "users": content = <SharingPage page={page} admin={admin} />; break;
     case "network": content = <NetworkPage status={status} onSessionExpired={onSessionExpired} />; break;
     case "security": content = <SecurityPage onSessionExpired={onSessionExpired} />; break;
     case "terminal": content = <SSHManagementPage onSessionExpired={onSessionExpired} />; break;
-    case "admin-settings": content = <AdminSettings {...admin} />; break;
+    case "logs": content = <LogCenterPage onSessionExpired={onSessionExpired} />; break;
     case "region": content = <TimeRegionPage onSessionExpired={onSessionExpired} />; break;
     case "external-devices": content = <ExternalDevicesPage onSessionExpired={onSessionExpired} />; break;
     case "updates": content = <SystemUpdatesPage onSessionExpired={onSessionExpired} />; break;
     case "settings-backup": content = <SettingsBackupPage onSessionExpired={onSessionExpired} />; break;
     case "system-reset": content = <SystemResetPage status={status} onSessionExpired={onSessionExpired} />; break;
   }
-  return <><div className="page-heading"><div><h1>{pages[page].label}</h1><p>{descriptions[page]}</p></div></div><div className="info-stack">{content}</div></>;
+  const narrowClass = narrowPages.has(page) ? " settings-narrow" : "";
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <h1>{pages[page].label}</h1>
+          <p>{descriptions[page]}</p>
+        </div>
+      </div>
+      <div className={`info-stack${narrowClass}`}>{content}</div>
+    </>
+  );
 }

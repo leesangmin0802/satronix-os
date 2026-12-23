@@ -6,7 +6,7 @@ import {
   EmptyDescription,
 } from "./components/ui/empty";
 import { Input } from "./components/ui/input";
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import {
   Dialog,
   DialogTrigger,
@@ -20,8 +20,11 @@ import {
 import {
   Code,
   Coffee,
+  Container,
+  Database,
   FileArchive,
   Globe,
+  Layers,
   Package,
   Play,
   Plus,
@@ -30,19 +33,25 @@ import {
 } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { Alert, AlertTitle } from "./components/ui/alert";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
+import { ContainersDialog } from "./docker";
+import { PageSkeleton, StatusKpiStrip } from "./ui-helpers";
+import { packageContainersFromHash } from "./navigation";
 import {
+  AvailableUpdatesDialog,
   PackageActions,
   RepositorySearch,
   ExternalInstall,
   PackageControlDialog,
-  PackageJobs,
+  PackageJobsDialog,
   PackageRefresh,
   isPackageLatest,
   usePackageControl,
   type PackageControl,
+  type PackageJob,
   type ManagedPackage,
 } from "./package-controls";
 
@@ -50,42 +59,58 @@ const catalog = [
   {
     id: "docker",
     name: ko.docker,
+    packageName: "docker.io",
     description: ko.defaultDockerDescription,
-    icon: Package,
+    icon: Container,
     keywords: "docker-ce docker.io 컨테이너",
-    included: true,
-  },
-  {
-    id: "plex",
-    name: ko.plex,
-    description: ko.plexDescription,
-    icon: Play,
-    keywords: "plexmediaserver 미디어",
-    included: false,
-  },
-  {
-    id: "java",
-    name: ko.java,
-    description: ko.javaDescription,
-    icon: Coffee,
-    keywords: "jdk jre openjdk 자바",
-    included: false,
-  },
-  {
-    id: "php",
-    name: ko.php,
-    description: ko.phpDescription,
-    icon: Code,
-    keywords: "php-cli php-fpm",
-    included: false,
   },
   {
     id: "web-server",
     name: ko.webServer,
-    description: ko.webServerDescription,
+    packageName: "nginx",
+    description: `${ko.webServerDescription} (간편 웹 서버 관리 확장 예정)`,
     icon: Globe,
     keywords: "nginx apache caddy lighttpd 웹 서버",
-    included: false,
+  },
+  {
+    id: "plex",
+    name: ko.plex,
+    packageName: "plexmediaserver",
+    description: ko.plexDescription,
+    icon: Play,
+    keywords: "plexmediaserver 미디어",
+  },
+  {
+    id: "java",
+    name: ko.java,
+    packageName: "default-jre-headless",
+    description: ko.javaDescription,
+    icon: Coffee,
+    keywords: "jdk jre openjdk 자바",
+  },
+  {
+    id: "php",
+    name: ko.php,
+    packageName: "php-fpm",
+    description: ko.phpDescription,
+    icon: Code,
+    keywords: "php-cli php-fpm",
+  },
+  {
+    id: "postgresql",
+    name: "PostgreSQL",
+    packageName: "postgresql",
+    description: "안정적인 오픈소스 관계형 데이터베이스 서버입니다.",
+    icon: Database,
+    keywords: "postgres sql db 데이터베이스",
+  },
+  {
+    id: "redis",
+    name: "Redis",
+    packageName: "redis-server",
+    description: "인메모리 캐시 및 메시지 브로커 저장소입니다.",
+    icon: Layers,
+    keywords: "redis cache 캐시",
   },
 ];
 
@@ -141,21 +166,23 @@ function PackageEmpty({ title, detail }: { title: string; detail?: string }) {
 
 export function PackageCatalog({
   installed,
+  control,
 }: {
   installed: InstalledPackage[];
+  control?: PackageControl;
 }) {
   const [query, setQuery] = useState("");
   const results = catalog.filter((item) =>
-    matches(query, item.name, item.description, item.keywords),
+    matches(query, item.name, item.packageName, item.description, item.keywords),
   );
   return (
     <div className="package-catalog">
       <SearchField label={ko.searchCatalog} value={query} onChange={setQuery} />
       {results.length ? (
         <ul className="catalog-list">
-          {results.map(({ id, name, description, icon: Icon, included }) => {
+          {results.map(({ id, name, packageName, description, icon: Icon }) => {
             const isInstalled = installed.some(
-              (item) => item.application === id,
+              (item) => item.application === id || item.name === packageName,
             );
             return (
               <li key={id} className="catalog-item">
@@ -165,14 +192,20 @@ export function PackageCatalog({
                 <div className="catalog-description">
                   <div className="catalog-name">
                     <strong>{name}</strong>
-                    {included && (
-                      <Badge variant="outline">{ko.includedPackage}</Badge>
-                    )}
+                    <Badge variant="outline">{packageName}</Badge>
                   </div>
                   <p>{description}</p>
                 </div>
                 {isInstalled ? (
                   <Badge variant="success">{ko.installed}</Badge>
+                ) : control ? (
+                  <Button
+                    variant="outline"
+                    disabled={control.busy}
+                    onClick={() => control.manage("install", { name: packageName, version: "" })}
+                  >
+                    {ko.install}
+                  </Button>
                 ) : (
                   <Button variant="outline" disabled>
                     {ko.install}
@@ -246,8 +279,8 @@ function AddPackageDialog({
 }) {
   return (
     <Dialog>
-      <DialogTrigger render={<Button size="lg" />}>
-        <Plus size={17} />
+      <DialogTrigger render={<Button />}>
+        <Plus size={16} />
         {ko.add}
       </DialogTrigger>
       <DialogPopup className="max-w-2xl" showCloseButton={false}>
@@ -264,16 +297,20 @@ function AddPackageDialog({
             <X size={19} />
           </DialogClose>
         </DialogHeader>
-        <Tabs defaultValue="catalog" className="package-dialog-tabs">
+        <Tabs defaultValue="recommended" className="package-dialog-tabs">
           <TabsList variant="underline" aria-label={ko.addPackage}>
-            <TabsTab value="catalog">{ko.packageCatalog}</TabsTab>
+            <TabsTab value="recommended">{ko.recommendedPackages}</TabsTab>
+            <TabsTab value="search">{ko.repositorySearch}</TabsTab>
             <TabsTab value="external">{ko.installExternalPackage}</TabsTab>
           </TabsList>
-          <TabsPanel value="catalog" className="package-dialog-panel">
+          <TabsPanel value="recommended" className="package-dialog-panel">
+            <PackageCatalog installed={installed} control={control} />
+          </TabsPanel>
+          <TabsPanel value="search" className="package-dialog-panel">
             {control ? (
               <RepositorySearch control={control} />
             ) : (
-              <PackageCatalog installed={installed} />
+              <PackageEmpty title={ko.packageInstallPending} />
             )}
           </TabsPanel>
           <TabsPanel value="external" className="package-dialog-panel">
@@ -299,10 +336,22 @@ export function PackageManager({
   inventory,
   onRetry,
   control,
+  jobs = [],
+  onDeleteJob,
+  onClearJobs,
+  onOpenContainers,
+  refreshFeedback,
+  onDismissRefreshFeedback,
 }: {
   inventory: Inventory;
   onRetry: () => void;
   control?: PackageControl;
+  jobs?: PackageJob[];
+  onDeleteJob?: (id: string) => Promise<void>;
+  onClearJobs?: () => Promise<void>;
+  onOpenContainers?: () => void;
+  refreshFeedback?: { variant: "success" | "warning"; message: string } | null;
+  onDismissRefreshFeedback?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const installedApps: {
@@ -311,7 +360,6 @@ export function PackageManager({
     description: string;
     icon: typeof Package;
     keywords: string;
-    included: boolean;
     packages: InstalledPackage[];
   }[] = catalog.flatMap((item) => {
     const packages = inventory.packages.filter(
@@ -329,7 +377,6 @@ export function PackageManager({
       description: "",
       icon: Package,
       keywords: "",
-      included: false,
       packages: otherPackages,
     });
   const filtered = installedApps.filter((item) =>
@@ -341,6 +388,20 @@ export function PackageManager({
       ...item.packages.flatMap(({ name, version }) => [name, version]),
     ),
   );
+  const latestCount = inventory.packages.filter((item) => isPackageLatest(item)).length;
+  const updatableCount = Math.max(0, inventory.packages.length - latestCount);
+  const toolbar = (
+    <div className="package-toolbar">
+      <SearchField
+        label={ko.searchInstalledPackages}
+        value={query}
+        onChange={setQuery}
+      />
+      {control && <PackageRefresh control={control} />}
+      <PackageJobsDialog jobs={jobs} onDeleteJob={onDeleteJob} onClearJobs={onClearJobs} />
+      <AddPackageDialog installed={inventory.packages} control={control} />
+    </div>
+  );
   return (
     <>
       <div className="page-heading package-page-heading">
@@ -348,16 +409,27 @@ export function PackageManager({
           <h1>{ko.packages}</h1>
           <p>{ko.packageDescription}</p>
         </div>
-        <div className="package-toolbar">
-          <SearchField
-            label={ko.searchInstalledPackages}
-            value={query}
-            onChange={setQuery}
-          />
-          {control && <PackageRefresh control={control} />}
-          <AddPackageDialog installed={inventory.packages} control={control} />
-        </div>
+        {toolbar}
       </div>
+      {refreshFeedback && (
+        <Alert variant={refreshFeedback.variant} className="mb-4 flex items-center justify-between gap-3">
+          <AlertTitle>{refreshFeedback.message}</AlertTitle>
+          {onDismissRefreshFeedback && (
+            <Button variant="ghost" size="icon-sm" aria-label={ko.close} onClick={onDismissRefreshFeedback}>
+              <X size={15} />
+            </Button>
+          )}
+        </Alert>
+      )}
+      {inventory.state === "ready" && (
+        <StatusKpiStrip
+          items={[
+            { label: ko.installedPackages, value: inventory.packages.length },
+            { label: ko.packageLatestBadge, value: latestCount },
+            { label: "업데이트 가능", value: updatableCount },
+          ]}
+        />
+      )}
       <section aria-label={ko.installedPackages}>
         <div className="package-list-heading">
           <h2>{ko.installedPackages}</h2>
@@ -369,9 +441,7 @@ export function PackageManager({
           )}
         </div>
         {inventory.state === "pending" ? (
-          <Card>
-            <PackageEmpty title={ko.loadingPackages} />
-          </Card>
+          <PageSkeleton cards={2} kpis={3} />
         ) : inventory.state === "unavailable" ? (
           <Card>
             <PackageEmpty title={ko.packageInventoryUnavailable} />
@@ -408,7 +478,24 @@ export function PackageManager({
                           )}
                         </div>
                         {control && (
-                          <PackageActions pkg={item} control={control} />
+                          <PackageActions
+                            pkg={item}
+                            control={control}
+                            extra={
+                              id === "docker" ? (
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    if (onOpenContainers) onOpenContainers();
+                                    else if (typeof window !== "undefined") window.location.hash = "#/packages/containers";
+                                  }}
+                                >
+                                  <Container size={14} aria-hidden="true" />
+                                  {ko.containersTitle}
+                                </Button>
+                              ) : undefined
+                            }
+                          />
                         )}
                       </li>
                     ))}
@@ -433,16 +520,45 @@ export function PackageManager({
   );
 }
 
-export function PackagesPage() {
+export function PackagesPage({
+  showContainers = false,
+}: {
+  showContainers?: boolean;
+}) {
   const manager = usePackageControl();
+  const [containersOpen, setContainersOpen] = useState(showContainers);
+  useEffect(() => {
+    setContainersOpen(showContainers);
+  }, [showContainers]);
+  function handleContainersOpenChange(open: boolean) {
+    setContainersOpen(open);
+    if (!open && typeof window !== "undefined" && packageContainersFromHash(window.location.hash)) {
+      window.location.hash = "#/packages";
+    }
+  }
   return (
     <>
       <PackageManager
         inventory={{ state: manager.ready, packages: manager.installed }}
         onRetry={manager.refresh}
         control={manager.control}
+        jobs={manager.jobs}
+        onDeleteJob={manager.removeJob}
+        onClearJobs={manager.clearJobs}
+        onOpenContainers={() => setContainersOpen(true)}
+        refreshFeedback={manager.refreshFeedback}
+        onDismissRefreshFeedback={() => manager.setRefreshFeedback(null)}
       />
-      <PackageJobs jobs={manager.jobs} />
+      <ContainersDialog
+        open={containersOpen}
+        onOpenChange={handleContainersOpenChange}
+      />
+      <AvailableUpdatesDialog
+        open={manager.updatesOpen}
+        onOpenChange={manager.setUpdatesOpen}
+        packages={manager.installed}
+        control={manager.control}
+      />
       {manager.dialog && (
         <PackageControlDialog
           action={manager.dialog.action}

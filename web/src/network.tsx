@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, CheckCircle2, Globe, Network, RefreshCw, RotateCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Globe, Network, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -12,15 +12,33 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
+  DialogTrigger,
 } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
 import { Radio, RadioGroup } from "./components/ui/radio-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Switch } from "./components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
 import type { ServerStatus } from "./server-status";
 import { InfoCard, InfoRows } from "./system-information";
+import { StatusKpiStrip } from "./ui-helpers";
 
 export type NetworkMode = "dhcp" | "static";
+
+export type TrafficRule = {
+  id: string;
+  interface: string;
+  protocol: "all" | "tcp" | "udp";
+  portStart?: number;
+  portEnd?: number;
+  guaranteedKbps?: number;
+  maxKbps: number;
+  priority: "high" | "normal" | "low";
+  comment?: string;
+  enabled: boolean;
+};
 
 export type NetworkInterfaceConfig = {
   name: string;
@@ -60,6 +78,7 @@ export type NetworkSnapshot = {
   defaultGateway: string;
   dnsServers: string[];
   interfaces: NetworkInterfaceInfo[];
+  trafficRules?: TrafficRule[];
   mdns: {
     enabled: boolean;
     active: boolean;
@@ -90,6 +109,9 @@ const errorMessages: Record<string, string> = {
   mdns_config_changed: ko.networkErrConfigChanged,
   network_config_invalid: ko.networkErrInvalidConfig,
   mdns_unavailable: ko.networkErrMdnsUnavailable,
+  invalid_traffic_limit: ko.trafficErrLimit,
+  traffic_apply_failed: ko.trafficErrApply,
+  invalid_port: ko.firewallErrInvalidPort,
 };
 
 function messageForError(code?: string): string {
@@ -420,6 +442,10 @@ export function NetworkView({
   onConfirm,
   onRollback,
   onSaveMDNS,
+  onAddTrafficRule,
+  onToggleTrafficRule,
+  onDeleteTrafficRule,
+  defaultTab = "interfaces",
 }: {
   snapshot: NetworkSnapshot | null;
   loading?: boolean;
@@ -439,16 +465,41 @@ export function NetworkView({
   onConfirm?: () => Promise<void>;
   onRollback?: () => Promise<void>;
   onSaveMDNS?: (payload: { enabled: boolean; hostname: string }) => Promise<void>;
+  onAddTrafficRule?: (payload: {
+    interface: string;
+    protocol: "all" | "tcp" | "udp";
+    port?: string;
+    guaranteedKbps?: number;
+    maxKbps: number;
+    priority: "high" | "normal" | "low";
+    comment?: string;
+    enabled: boolean;
+  }) => Promise<boolean>;
+  onToggleTrafficRule?: (payload: { id: string; enabled: boolean }) => Promise<void>;
+  onDeleteTrafficRule?: (id: string) => Promise<void>;
+  defaultTab?: "interfaces" | "traffic";
 }) {
   const [mdnsEnabled, setMdnsEnabled] = useState(snapshot?.mdns.enabled ?? true);
   const [mdnsHost, setMdnsHost] = useState(snapshot?.mdns.hostname ?? "satronix");
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [qosOpen, setQosOpen] = useState(false);
+  const [qosIface, setQosIface] = useState(snapshot?.interfaces[0]?.name ?? "");
+  const [qosProto, setQosProto] = useState<"all" | "tcp" | "udp">("tcp");
+  const [qosPort, setQosPort] = useState("");
+  const [qosGuaranteed, setQosGuaranteed] = useState("0");
+  const [qosMax, setQosMax] = useState("10000");
+  const [qosPrio, setQosPrio] = useState<"high" | "normal" | "low">("normal");
+  const [qosComment, setQosComment] = useState("");
+  const [qosError, setQosError] = useState("");
 
   useEffect(() => {
     if (!snapshot) return;
     setMdnsEnabled(snapshot.mdns.enabled);
     setMdnsHost(snapshot.mdns.hostname);
-  }, [snapshot?.mdns.enabled, snapshot?.mdns.hostname, snapshot?.revision]);
+    if (!qosIface && snapshot.interfaces.length > 0) {
+      setQosIface(snapshot.interfaces[0].name);
+    }
+  }, [snapshot?.mdns.enabled, snapshot?.mdns.hostname, snapshot?.interfaces, snapshot?.revision, qosIface]);
 
   useEffect(() => {
     if (!snapshot?.pending) return;
@@ -566,108 +617,313 @@ export function NetworkView({
         </Alert>
       )}
 
-      <div className="info-grid">
-        <InfoCard title={ko.networkMdnsTitle}>
-          <div className="network-card-badges">
-            <Badge
-              variant={
-                !snapshot.mdns.packageInstalled ? "secondary" : snapshot.mdns.active ? "success" : "outline"
-              }
-            >
-              {!snapshot.mdns.packageInstalled
-                ? ko.networkMdnsNotInstalled
-                : snapshot.mdns.active
-                  ? ko.networkMdnsActive
-                  : ko.networkMdnsInactive}
-            </Badge>
-          </div>
-          <form
-            className="network-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void onSaveMDNS?.({ enabled: mdnsEnabled, hostname: mdnsHost.trim() });
-            }}
-          >
-            <label className="network-switch-row">
-              <Switch
-                checked={mdnsEnabled}
-                onCheckedChange={setMdnsEnabled}
-                disabled={busy || !snapshot.mdns.packageInstalled || snapshot.mdns.conflict}
-              />
-              <span>{ko.networkMdnsToggle}</span>
-            </label>
-            <label className="network-input-group">
-              <span>{ko.networkMdnsHostname}</span>
-              <div className="network-mdns-input">
-                <Input
-                  value={mdnsHost}
-                  onChange={(e) => setMdnsHost(e.target.value)}
-                  placeholder="satronix"
-                  disabled={busy || !snapshot.mdns.packageInstalled || snapshot.mdns.conflict}
-                />
-                <span>.local</span>
+      <StatusKpiStrip
+        items={[
+          { label: ko.networkHostname, value: snapshot.hostname || status?.hostname || ko.pendingData },
+          { label: ko.gateway, value: snapshot.defaultGateway || ko.unavailable },
+          { label: ko.dns, value: snapshot.dnsServers?.length ? snapshot.dnsServers.join(", ") : ko.unavailable },
+        ]}
+      />
+
+      <Tabs defaultValue={defaultTab}>
+        <TabsList variant="underline">
+          <TabsTab value="interfaces">{ko.networkTabGeneral}</TabsTab>
+          <TabsTab value="traffic">{ko.networkTabTraffic}</TabsTab>
+        </TabsList>
+
+        <TabsPanel value="interfaces">
+          <div className="info-grid">
+            <InfoCard title={ko.networkMdnsTitle}>
+              <div className="network-card-badges">
+                <Badge
+                  variant={
+                    !snapshot.mdns.packageInstalled ? "secondary" : snapshot.mdns.active ? "success" : "outline"
+                  }
+                >
+                  {!snapshot.mdns.packageInstalled
+                    ? ko.networkMdnsNotInstalled
+                    : snapshot.mdns.active
+                      ? ko.networkMdnsActive
+                      : ko.networkMdnsInactive}
+                </Badge>
               </div>
-            </label>
-            <InfoRows
-              rows={[
-                {
-                  label: ko.networkMdnsAccessAddress,
-                  value: (
-                    <span className="network-fqdn">
-                      <Globe size={14} />
-                      {`${protocol()}//${previewFqdn}${accessPort()}`}
-                    </span>
-                  ),
-                },
-              ]}
-            />
-            <div className="action-row">
-              <Button
-                type="submit"
-                variant="outline"
-                disabled={busy || !snapshot.mdns.packageInstalled || snapshot.mdns.conflict}
+              <form
+                className="network-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void onSaveMDNS?.({ enabled: mdnsEnabled, hostname: mdnsHost.trim() });
+                }}
               >
-                {ko.networkMdnsApply}
-              </Button>
-            </div>
-          </form>
-        </InfoCard>
+                <label className="network-switch-row">
+                  <Switch
+                    checked={mdnsEnabled}
+                    onCheckedChange={setMdnsEnabled}
+                    disabled={busy || !snapshot.mdns.packageInstalled || snapshot.mdns.conflict}
+                  />
+                  <span>{ko.networkMdnsToggle}</span>
+                </label>
+                <label className="network-input-group">
+                  <span>{ko.networkMdnsHostname}</span>
+                  <div className="network-mdns-input">
+                    <Input
+                      value={mdnsHost}
+                      onChange={(e) => setMdnsHost(e.target.value)}
+                      placeholder="satronix"
+                      disabled={busy || !snapshot.mdns.packageInstalled || snapshot.mdns.conflict}
+                    />
+                    <span>.local</span>
+                  </div>
+                </label>
+                <InfoRows
+                  rows={[
+                    {
+                      label: ko.networkMdnsAccessAddress,
+                      value: (
+                        <span className="network-fqdn">
+                          <Globe size={14} />
+                          {`${protocol()}//${previewFqdn}${accessPort()}`}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+                <div className="network-apply-row">
+                  <span />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={busy || !snapshot.mdns.packageInstalled || snapshot.mdns.conflict}
+                  >
+                    {ko.networkMdnsApply}
+                  </Button>
+                </div>
+              </form>
+            </InfoCard>
 
-        <InfoCard title={ko.networkHostTitle}>
-          <InfoRows
-            rows={[
-              { label: ko.networkHostname, value: snapshot.hostname || status?.hostname || ko.pendingData },
-              { label: ko.gateway, value: snapshot.defaultGateway || ko.unavailable },
-              {
-                label: ko.dns,
-                value: snapshot.dnsServers?.length ? snapshot.dnsServers.join(", ") : ko.unavailable,
-              },
-            ]}
-          />
-        </InfoCard>
-      </div>
-
-      {snapshot.interfaces.length > 0 ? (
-        <div className="network-interfaces">
-          {snapshot.interfaces.map((iface, index) => (
-            <InterfaceCard
-              key={iface.name}
-              iface={iface}
-              index={index}
-              snapshot={snapshot}
-              busy={busy}
-              onApply={async (payload) => (onApplyInterface ? onApplyInterface(payload) : false)}
-            />
-          ))}
-        </div>
-      ) : (
-        <InfoCard title={ko.network}>
-          <div className="network-empty">
-            <Network size={22} />
-            <p className="empty-copy">{ko.networkNoInterfaces}</p>
+            {snapshot.interfaces.length > 0 ? (
+              snapshot.interfaces.map((iface, index) => (
+                <InterfaceCard
+                  key={iface.name}
+                  iface={iface}
+                  index={index}
+                  snapshot={snapshot}
+                  busy={busy}
+                  onApply={async (payload) => (onApplyInterface ? onApplyInterface(payload) : false)}
+                />
+              ))
+            ) : (
+              <InfoCard title={ko.network}>
+                <div className="network-empty">
+                  <Network size={22} />
+                  <p className="empty-copy">{ko.networkNoInterfaces}</p>
+                </div>
+              </InfoCard>
+            )}
           </div>
-        </InfoCard>
-      )}
+        </TabsPanel>
+
+        <TabsPanel value="traffic">
+          <InfoCard title={ko.trafficTitle}>
+            <div className="firewall-section-head">
+              <p className="empty-copy">{ko.trafficDescription}</p>
+              <Dialog
+                open={qosOpen}
+                onOpenChange={(next) => {
+                  setQosOpen(next);
+                  if (next) {
+                    setQosError("");
+                    setQosIface((prev) => prev || snapshot.interfaces[0]?.name || "");
+                  }
+                }}
+              >
+                <DialogTrigger render={<Button variant="outline" size="sm" disabled={busy || snapshot.interfaces.length === 0} />}>
+                  <Plus size={14} />
+                  {ko.trafficAddRule}
+                </DialogTrigger>
+                <DialogPopup>
+                  <DialogHeader>
+                    <DialogTitle>{ko.trafficAddRule}</DialogTitle>
+                    <DialogDescription>{ko.trafficDescription}</DialogDescription>
+                  </DialogHeader>
+                  <form
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      setQosError("");
+                      const g = Number.parseInt(qosGuaranteed.trim() || "0", 10);
+                      const m = Number.parseInt(qosMax.trim() || "0", 10);
+                      if (!Number.isInteger(m) || m < 1 || !Number.isInteger(g) || g < 0 || g > m) {
+                        setQosError(ko.trafficErrLimit);
+                        return;
+                      }
+                      const ok = await onAddTrafficRule?.({
+                        interface: qosIface || snapshot.interfaces[0]?.name || "",
+                        protocol: qosProto,
+                        port: qosProto === "all" ? "" : qosPort.trim(),
+                        guaranteedKbps: g,
+                        maxKbps: m,
+                        priority: qosPrio,
+                        comment: qosComment.trim(),
+                        enabled: true,
+                      });
+                      if (ok) {
+                        setQosPort("");
+                        setQosComment("");
+                        setQosOpen(false);
+                      }
+                    }}
+                  >
+                    <DialogPanel>
+                      <div className="firewall-rule-form">
+                        <label className="network-input-group">
+                          <span>{ko.trafficInterface}</span>
+                          <Select value={qosIface} onValueChange={(v) => v && setQosIface(v)}>
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectPopup>
+                              {snapshot.interfaces.map((iface) => (
+                                <SelectItem key={iface.name} value={iface.name}>
+                                  {iface.name}
+                                </SelectItem>
+                              ))}
+                            </SelectPopup>
+                          </Select>
+                        </label>
+                        <label className="network-input-group">
+                          <span>{ko.trafficProtocol}</span>
+                          <Select value={qosProto} onValueChange={(v) => setQosProto(v as "all" | "tcp" | "udp")}>
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectPopup>
+                              <SelectItem value="tcp">TCP</SelectItem>
+                              <SelectItem value="udp">UDP</SelectItem>
+                              <SelectItem value="all">전체 (ALL)</SelectItem>
+                            </SelectPopup>
+                          </Select>
+                        </label>
+                        {qosProto !== "all" && (
+                          <label className="network-input-group">
+                            <span>{ko.trafficPort}</span>
+                            <Input value={qosPort} onChange={(e) => setQosPort(e.target.value)} placeholder="445 또는 8000-8010" />
+                            <small>{ko.trafficPortHint}</small>
+                          </label>
+                        )}
+                        <div className="sharing-limits-grid">
+                          <label className="network-input-group">
+                            <span>{ko.trafficGuaranteed}</span>
+                            <Input inputMode="numeric" value={qosGuaranteed} onChange={(e) => setQosGuaranteed(e.target.value)} />
+                          </label>
+                          <label className="network-input-group">
+                            <span>{ko.trafficMaxLimit}</span>
+                            <Input inputMode="numeric" value={qosMax} onChange={(e) => setQosMax(e.target.value)} />
+                          </label>
+                        </div>
+                        <label className="network-input-group">
+                          <span>{ko.trafficPriority}</span>
+                          <Select value={qosPrio} onValueChange={(v) => setQosPrio(v as "high" | "normal" | "low")}>
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectPopup>
+                              <SelectItem value="high">{ko.trafficPriorityHigh}</SelectItem>
+                              <SelectItem value="normal">{ko.trafficPriorityNormal}</SelectItem>
+                              <SelectItem value="low">{ko.trafficPriorityLow}</SelectItem>
+                            </SelectPopup>
+                          </Select>
+                        </label>
+                        <label className="network-input-group">
+                          <span>{ko.firewallRuleComment}</span>
+                          <Input value={qosComment} onChange={(e) => setQosComment(e.target.value)} placeholder="SMB 대역폭 제한" maxLength={64} />
+                        </label>
+                        {qosError && (
+                          <Alert variant="warning">
+                            <AlertTriangle size={16} />
+                            <AlertDescription>{qosError}</AlertDescription>
+                          </Alert>
+                        )}
+                      </div>
+                    </DialogPanel>
+                    <DialogFooter>
+                      <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>{ko.networkCancel}</DialogClose>
+                      <Button type="submit" loading={busy}>{ko.add}</Button>
+                    </DialogFooter>
+                  </form>
+                </DialogPopup>
+              </Dialog>
+            </div>
+
+            <div className="table-scroll">
+              <Table variant="card" className="data-table">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{ko.trafficInterface}</TableHead>
+                    <TableHead>{ko.trafficProtocol} · {ko.trafficPort}</TableHead>
+                    <TableHead>{ko.trafficGuaranteed} / {ko.trafficMaxLimit}</TableHead>
+                    <TableHead>{ko.trafficPriority}</TableHead>
+                    <TableHead>{ko.firewallRuleComment}</TableHead>
+                    <TableHead>{ko.status}</TableHead>
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(snapshot.trafficRules ?? []).length > 0 ? (
+                    (snapshot.trafficRules ?? []).map((rule) => {
+                      const portLabel =
+                        rule.portStart && rule.portStart > 0
+                          ? rule.portEnd && rule.portEnd > rule.portStart
+                            ? `${rule.portStart}-${rule.portEnd}`
+                            : String(rule.portStart)
+                          : ko.trafficPortAll;
+                      const prioLabel =
+                        rule.priority === "high"
+                          ? ko.trafficPriorityHigh
+                          : rule.priority === "low"
+                            ? ko.trafficPriorityLow
+                            : ko.trafficPriorityNormal;
+                      return (
+                        <TableRow key={rule.id}>
+                          <TableCell><code>{rule.interface}</code></TableCell>
+                          <TableCell><code>{rule.protocol.toUpperCase()} · {portLabel}</code></TableCell>
+                          <TableCell className="tabular-nums">
+                            {`${(rule.guaranteedKbps ?? 0).toLocaleString("ko-KR")} / ${rule.maxKbps.toLocaleString("ko-KR")} KB/s`}
+                          </TableCell>
+                          <TableCell><Badge variant="outline">{prioLabel}</Badge></TableCell>
+                          <TableCell>{rule.comment || "—"}</TableCell>
+                          <TableCell>
+                            <Switch
+                              checked={rule.enabled}
+                              disabled={busy}
+                              onCheckedChange={(checked) => void onToggleTrafficRule?.({ id: rule.id, enabled: checked })}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busy}
+                              aria-label={ko.trafficDeleteRule}
+                              onClick={() => void onDeleteTrafficRule?.(rule.id)}
+                            >
+                              <Trash2 size={14} />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={7} className="table-empty">
+                        {ko.trafficNoRules}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </InfoCard>
+        </TabsPanel>
+      </Tabs>
     </div>
   );
 }
@@ -683,7 +939,7 @@ export function NetworkPage({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
 
-  async function runRequest(url: string, method: "POST" | "PUT", body?: unknown): Promise<boolean> {
+  async function runRequest(url: string, method: "POST" | "PUT" | "DELETE", body?: unknown): Promise<boolean> {
     setBusy(true);
     setActionError("");
     try {
@@ -734,6 +990,13 @@ export function NetworkPage({
       }}
       onSaveMDNS={async (payload) => {
         await runRequest("/api/network/mdns", "PUT", payload);
+      }}
+      onAddTrafficRule={(payload) => runRequest("/api/network/traffic", "POST", payload)}
+      onToggleTrafficRule={async (payload) => {
+        await runRequest("/api/network/traffic/toggle", "PUT", payload);
+      }}
+      onDeleteTrafficRule={async (id) => {
+        await runRequest(`/api/network/traffic/${encodeURIComponent(id)}`, "DELETE", {});
       }}
     />
   );

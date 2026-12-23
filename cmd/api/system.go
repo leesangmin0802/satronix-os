@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
+	"strconv"
 
 	"github.com/leesangmin0802/satronix-os/internal/auth"
+	"github.com/leesangmin0802/satronix-os/internal/status"
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
 )
@@ -16,6 +19,11 @@ type systemService interface {
 	SystemTime(context.Context) (systemadmin.TimeStatus, error)
 	ApplySystemTime(context.Context, systemadmin.TimeRequest) (systemadmin.TimeStatus, error)
 	ExternalDevices(context.Context) (systemadmin.ExternalDevicesSnapshot, error)
+	SystemLogs(context.Context, systemadmin.LogQuery) (systemadmin.LogsSnapshot, error)
+}
+
+type externalUnmountService interface {
+	UnmountExternalDevice(context.Context, systemadmin.UnmountDeviceRequest) (systemadmin.ExternalDevicesSnapshot, error)
 }
 
 func registerSystem(mux *http.ServeMux, authentication *auth.Service, service systemService) {
@@ -26,6 +34,17 @@ func registerSystem(mux *http.ServeMux, authentication *auth.Service, service sy
 		}
 		return true
 	}
+	processes := status.NewProcessSampler(os.DirFS("/"))
+	mux.HandleFunc("GET /api/system/processes", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		snap := processes.Snapshot(status.ProcessQuery{
+			SortBy: q.Get("sort"),
+			Query:  q.Get("q"),
+			Limit:  limit,
+		})
+		systemadmin.Reply(w, http.StatusOK, snap, nil)
+	})
 	mux.HandleFunc("GET /api/system/overview", func(w http.ResponseWriter, r *http.Request) {
 		var overview systemadmin.Overview
 		if service != nil {
@@ -96,6 +115,35 @@ func registerSystem(mux *http.ServeMux, authentication *auth.Service, service sy
 			return
 		}
 		snap, err := service.ExternalDevices(r.Context())
+		systemadmin.Reply(w, http.StatusOK, snap, err)
+	})
+	unmounter, _ := service.(externalUnmountService)
+	mux.HandleFunc("POST /api/system/external-devices/unmount", func(w http.ResponseWriter, r *http.Request) {
+		var req systemadmin.UnmountDeviceRequest
+		if !auth.ReadJSONRequest(w, r, &req) {
+			return
+		}
+		if err := req.Validate(); err != nil {
+			systemadmin.Reply(w, 0, nil, err)
+			return
+		}
+		if unmounter == nil {
+			systemadmin.Reply(w, 0, nil, storage.Failed("system_unavailable"))
+			return
+		}
+		snap, err := unmounter.UnmountExternalDevice(r.Context(), req)
+		systemadmin.Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("GET /api/system/logs", func(w http.ResponseWriter, r *http.Request) {
+		q, err := systemadmin.ParseLogQuery(r.URL.Query())
+		if err != nil {
+			systemadmin.Reply(w, 0, nil, err)
+			return
+		}
+		if !available(w) {
+			return
+		}
+		snap, err := service.SystemLogs(r.Context(), q)
 		systemadmin.Reply(w, http.StatusOK, snap, err)
 	})
 }

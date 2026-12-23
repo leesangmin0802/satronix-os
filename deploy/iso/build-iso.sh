@@ -84,11 +84,12 @@ parted
 dosfstools
 e2fsprogs
 btrfs-progs
-python3-minimal
+python3
 whiptail
 PKGS
 
 install -m 0755 "$ROOT_DIR/deploy/iso/satronix-installer.sh" config/includes.chroot/usr/local/sbin/satronix-installer
+install -m 0755 "$ROOT_DIR/deploy/iso/satronix-installer-tui.py" config/includes.chroot/usr/local/sbin/satronix-installer-tui.py
 install -m 0644 "$ROOT_DIR/deploy/iso/satronix-installer.service" config/includes.chroot/etc/systemd/system/satronix-installer.service
 ln -sfn /etc/systemd/system/satronix-installer.service config/includes.chroot/etc/systemd/system/multi-user.target.wants/satronix-installer.service
 

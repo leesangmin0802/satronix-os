@@ -63,6 +63,11 @@ func TestDebControlAndMaintainerScripts(t *testing.T) {
 			t.Fatalf("shell syntax error in %s: %v\n%s", rel, err, string(out))
 		}
 	}
+
+	tuiPath := filepath.Join(root, "deploy", "iso", "satronix-installer-tui.py")
+	if out, err := exec.Command("python3", "-m", "py_compile", tuiPath).CombinedOutput(); err != nil {
+		t.Fatalf("python syntax error in %s: %v\n%s", tuiPath, err, string(out))
+	}
 }
 
 func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
@@ -93,14 +98,33 @@ func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 		}
 	}
 
-	installerBytes, err := os.ReadFile(filepath.Join(root, "deploy", "iso", "satronix-installer.sh"))
+	tuiPath := filepath.Join(root, "deploy", "iso", "satronix-installer-tui.py")
+	tuiBytes, err := os.ReadFile(tuiPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	installer := string(installerBytes)
-	for _, want := range []string{`x86_64) GRUB_TARGET="x86_64-efi"`, `aarch64) GRUB_TARGET="arm64-efi"`, `LIVE_DISK`, `CONFIRM_DISK`, `CONFIRM_YES`, `grub-background.png`, `satronix-agent.service satronix-api.service`} {
-		if !strings.Contains(installer, want) {
-			t.Fatalf("installer missing guard/feature %q", want)
+	tui := string(tuiBytes)
+	for _, want := range []string{`x86_64`, `arm64-efi`, `live_disk`, `confirm_erase_modal`, `10-satronix-dhcp.yaml`, `grub-background.png`, `satronix-agent.service`, `satronix-api.service`} {
+		if !strings.Contains(tui, want) {
+			t.Fatalf("TUI installer missing guard/feature %q", want)
 		}
+	}
+
+	pyTest := `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("tui", r"` + tuiPath + `")
+mod = importlib.util.module_from_spec(spec)
+sys.modules["tui"] = mod
+spec.loader.exec_module(mod)
+assert mod.partition_path("/dev/vda", 1) == "/dev/vda1"
+assert mod.partition_path("/dev/nvme0n1", 2) == "/dev/nvme0n1p2"
+assert mod.grub_efi_target("x86_64") == "x86_64-efi"
+assert mod.grub_efi_target("aarch64") == "arm64-efi"
+assert mod.valid_hostname("satronix") and not mod.valid_hostname("../bad")
+disks = mod.parse_lsblk_disks('{"blockdevices":[{"name":"sda","type":"disk","size":480000000,"ro":false},{"name":"vda","type":"disk","size":34359738368,"ro":false,"tran":"virtio","model":"DiskA","children":[{"name":"vda1"}]},{"name":"loop0","type":"loop","size":100000}]}', live_disk="/dev/sda")
+assert len(disks) == 1 and disks[0].device == "/dev/vda" and disks[0].partitions == 1
+`
+	if out, err := exec.Command("python3", "-c", pyTest).CombinedOutput(); err != nil {
+		t.Fatalf("TUI helper logic test failed: %v\n%s", err, string(out))
 	}
 }

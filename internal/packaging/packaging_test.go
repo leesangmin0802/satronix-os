@@ -76,6 +76,22 @@ func TestDebControlAndMaintainerScripts(t *testing.T) {
 		}
 	}
 
+	motd, err := os.ReadFile(filepath.Join(root, "deploy", "satronix-motd.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(motd), "--art") || !strings.Contains(string(motd), "print_satronix_art") {
+		t.Fatalf("motd script missing --art support")
+	}
+
+	profileChk, err := os.ReadFile(filepath.Join(root, "deploy", "satronix-profile-boot-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(profileChk), "10-satronix --art") {
+		t.Fatalf("profile boot check missing 10-satronix --art banner")
+	}
+
 	tuiPath := filepath.Join(root, "deploy", "iso", "satronix-installer-tui.py")
 	if out, err := exec.Command("python3", "-m", "py_compile", tuiPath).CombinedOutput(); err != nil {
 		t.Fatalf("python syntax error in %s: %v\n%s", tuiPath, err, string(out))
@@ -129,6 +145,22 @@ func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 		if !strings.Contains(string(bootChk), want) {
 			t.Fatalf("boot check script missing %q", want)
 		}
+	}
+
+	motd, err := os.ReadFile(filepath.Join(root, "deploy", "satronix-motd.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(motd), "--art") || !strings.Contains(string(motd), "print_satronix_art") {
+		t.Fatalf("motd script missing --art support")
+	}
+
+	profileChk, err := os.ReadFile(filepath.Join(root, "deploy", "satronix-profile-boot-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(profileChk), "10-satronix --art") {
+		t.Fatalf("profile boot check missing 10-satronix --art banner")
 	}
 
 	tuiPath := filepath.Join(root, "deploy", "iso", "satronix-installer-tui.py")

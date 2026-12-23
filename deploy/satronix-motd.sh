@@ -2,6 +2,44 @@
 # Dynamic Debian SSH login banner (MOTD) for SatronixOS.
 set -u
 
+ART_ONLY=0
+for arg in "$@"; do
+    case "$arg" in
+        --art) ART_ONLY=1 ;;
+    esac
+done
+
+c_reset='\033[0m'
+c_bold='\033[1m'
+c_cyan='\033[1;36m'
+c_green='\033[1;32m'
+c_dim='\033[2m'
+
+print_satronix_art() {
+    printf '\n%b' "$c_bold"
+    cat <<'EOF'
+   _   _ _____ _     _     ___  _
+  | | | | ____| |   | |   / _ \| |
+  | |_| |  _| | |   | |  | | | | |
+  |  _  | |___| |___| |__| |_| |_|
+  |_| |_|_____|_____|_____\___/(_)
+EOF
+    printf '%b' "$c_cyan"
+    cat <<'EOF'
+   ____     _     _____  ____    ___   _   _  ___ __  __    ___   ____
+  / ___|   / \   |_   _||  _ \  / _ \ | \ | ||_ _|\ \/ /   / _ \ / ___|
+  \___ \  / _ \    | |  | |_) || | | ||  \| | | |  \  /   | | | |\___ \
+   ___) |/ ___ \   | |  |  _ < | |_| || |\  | | |  /  \   | |_| | ___) |
+  |____//_/   \_\  |_|  |_| \_\ \___/ |_| \_||___|/_/\_\   \___/ |____/
+EOF
+    printf '%b' "$c_reset"
+}
+
+if [ "$ART_ONLY" -eq 1 ]; then
+    print_satronix_art
+    exit 0
+fi
+
 host=$(hostname 2>/dev/null || echo "satronix")
 os_name="Debian"
 if [ -r /etc/os-release ]; then
@@ -67,12 +105,6 @@ if [ -r /etc/satronix/tls/config.json ] && grep -q '"enabled":true' /etc/satroni
 fi
 web_url="${web_proto}://${first_ip}:${web_port}"
 
-c_reset='\033[0m'
-c_bold='\033[1m'
-c_cyan='\033[1;36m'
-c_green='\033[1;32m'
-c_dim='\033[2m'
-
 svc_summary=""
 if command -v systemctl >/dev/null 2>&1; then
     for pair in "satronix-api:API" "satronix-agent:Agent" "smbd:SMB" "docker:Docker" "satronix-firewall:FW" "ssh:SSH"; do
@@ -95,23 +127,8 @@ if [ -r /proc/mdstat ]; then
     [ -n "$md_devs" ] && raid_summary=$(printf '%s' "$md_devs" | sed 's/ *$//')
 fi
 
-printf '\n%b' "$c_bold"
-cat <<'EOF'
-   _   _ _____ _     _     ___  _
-  | | | | ____| |   | |   / _ \| |
-  | |_| |  _| | |   | |  | | | | |
-  |  _  | |___| |___| |__| |_| |_|
-  |_| |_|_____|_____|_____\___/(_)
-EOF
-printf '%b' "$c_cyan"
-cat <<'EOF'
-   ____     _     _____  ____    ___   _   _  ___ __  __    ___   ____
-  / ___|   / \   |_   _||  _ \  / _ \ | \ | ||_ _|\ \/ /   / _ \ / ___|
-  \___ \  / _ \    | |  | |_) || | | ||  \| | | |  \  /   | | | |\___ \
-   ___) |/ ___ \   | |  |  _ < | |_| || |\  | | |  /  \   | |_| | ___) |
-  |____//_/   \_\  |_|  |_| \_\ \___/ |_| \_||___|/_/\_\   \___/ |____/
-EOF
-printf '%b\n' "$c_reset"
+print_satronix_art
+printf '\n'
 printf '  +----------------------------------------------------------------------+\n'
 printf '  | %-13s : %-52s |\n' "Host" "$host"
 printf '  | %-13s : %-52s |\n' "OS / Kernel" "${os_name} (${arch})"

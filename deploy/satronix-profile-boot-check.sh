@@ -25,6 +25,7 @@ EOF
             rc=0
             if [ -e /dev/fb0 ] && command -v fbterm >/dev/null 2>&1; then
                 fbterm -n "DejaVu Sans Mono,Unifont" -s 16 --font-width=8 --font-height=16 -- /bin/sh -c '
+                    [ -x /etc/update-motd.d/10-satronix ] && /etc/update-motd.d/10-satronix --art
                     TERM=linux LANG=C.UTF-8 LC_ALL=C.UTF-8 /usr/bin/satronix-boot-check --ko
                     info=$(/usr/bin/satronix-boot-check --url 2>/dev/null || true)
                     IFS="|" read -r proto port ip_now host_now <<EOF
@@ -55,6 +56,7 @@ EOF
                     exit 42
                 ' || rc=$?
             else
+                [ -x /etc/update-motd.d/10-satronix ] && /etc/update-motd.d/10-satronix --art
                 /usr/bin/satronix-boot-check --ascii
                 info=$(/usr/bin/satronix-boot-check --url 2>/dev/null || true)
                 IFS='|' read -r proto port ip_now host_now <<EOF

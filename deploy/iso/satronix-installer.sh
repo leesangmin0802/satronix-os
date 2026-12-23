@@ -185,10 +185,24 @@ cat > "$TARGET/etc/hosts" <<HOSTS
 ::1 localhost ip6-localhost ip6-loopback
 HOSTS
 
-rm -f "$TARGET/etc/systemd/system/multi-user.target.wants/satronix-installer.service"
+rm -f "$TARGET/etc/systemd/system/multi-user.target.wants/satronix-installer.service" "$TARGET/etc/systemd/system/satronix-installer.service"
 rm -f "$TARGET/etc/ssh/ssh_host_"*
 rm -rf "$TARGET/var/lib/satronix-os/"* "$TARGET/var/lib/satronix-agent/"*
 rm -f "$TARGET/etc/machine-id"
+
+mkdir -p "$TARGET/etc/netplan"
+cat > "$TARGET/etc/netplan/10-satronix-dhcp.yaml" <<'NETPLAN'
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    all-en:
+      match:
+        name: "en* eth*"
+      dhcp4: true
+      optional: true
+NETPLAN
+chmod 0600 "$TARGET/etc/netplan/10-satronix-dhcp.yaml"
 
 if [ -f "$GRUB_BG" ]; then
     mkdir -p "$TARGET/boot/grub"
@@ -216,7 +230,7 @@ if [ -x /usr/sbin/dpkg-reconfigure ]; then
 fi
 grub-install --target="$GRUB_TARGET" --efi-directory=/boot/efi --bootloader-id=satronix --recheck
 update-grub
-systemctl enable satronix-agent.service satronix-api.service || true
+systemctl enable systemd-networkd.service satronix-agent.service satronix-api.service || true
 CHROOT
 
 sync
@@ -229,3 +243,6 @@ echo ""
 echo "SatronixOS installation complete!"
 echo "Remove the installation medium and reboot."
 echo "After boot, connect to http://${HOSTNAME_IN}.local:8080 (admin / admin) to complete setup."
+printf 'Press Enter to reboot now... '
+read -r _ || true
+systemctl reboot || true

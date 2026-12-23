@@ -1,0 +1,19 @@
+[Unit]
+Description=SatronixOS Interactive Disk Installer
+After=multi-user.target local-fs.target
+ConditionKernelCommandLine=satronix.autoinstall=1
+Conflicts=getty@tty1.service
+
+[Service]
+Type=oneshot
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+ExecStart=/usr/local/sbin/satronix-installer
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

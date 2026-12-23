@@ -1,0 +1,15 @@
+Package: satronix-os
+Version: @VERSION@
+Architecture: @ARCH@
+Section: admin
+Priority: optional
+Maintainer: SatronixOS Maintainers <maintainers@satronix.local>
+Homepage: https://github.com/leesangmin0802/satronix-os
+Installed-Size: @INSTALLED_SIZE@
+Depends: systemd, util-linux, udev, btrfs-progs, mdadm, curl, iproute2, samba, samba-vfs-modules, smbclient, restic, smartmontools, netplan.io, avahi-daemon, libnss-mdns, nftables, lynis, debsecan, unattended-upgrades, openssh-server, ca-certificates, acl, passwd
+Recommends: docker.io, docker-cli, docker-compose
+Description: Lightweight Debian 13 server management console and privileged agent
+ SatronixOS provides a browser-based server administration interface and a
+ restricted root agent on Debian 13 (trixie) for amd64 and arm64 (UEFI) systems,
+ managing Btrfs storage, mdadm RAID, SMART health, SMB/SFTP sharing, network
+ recovery, nftables firewalling, HTTPS/ACME, backups, and security updates.

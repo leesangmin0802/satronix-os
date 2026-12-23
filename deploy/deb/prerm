@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    remove|deconfigure)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl stop satronix-api.service satronix-agent.service 2>/dev/null || true
+            systemctl disable satronix-api.service satronix-agent.service 2>/dev/null || true
+        fi
+        ;;
+    upgrade|failed-upgrade)
+        ;;
+    *)
+        exit 0
+        ;;
+esac

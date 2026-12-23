@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    remove|purge)
+        if [ -L /opt/satronix-os/current ] && [ "$(readlink /opt/satronix-os/current 2>/dev/null || true)" = "/opt/satronix-os/pkg" ]; then
+            rm -f /opt/satronix-os/current
+        fi
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload || true
+        fi
+        ;;
+    *)
+        exit 0
+        ;;
+esac

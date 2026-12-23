@@ -1,0 +1,85 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    configure|abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+
+if ! getent group satronix-api >/dev/null 2>&1; then
+    /usr/sbin/groupadd --system satronix-api
+fi
+if ! getent passwd satronix-api >/dev/null 2>&1; then
+    /usr/sbin/useradd --system --gid satronix-api --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin satronix-api
+fi
+if [ "$(id -u satronix-api)" -eq 0 ]; then
+    echo "satronix-api must not have UID 0." >&2
+    exit 1
+fi
+if ! getent group satronix-files >/dev/null 2>&1; then
+    /usr/sbin/groupadd --system satronix-files
+fi
+
+install -d -m 0755 /opt/satronix-os
+if [ -d /opt/satronix-os/current ] && [ ! -L /opt/satronix-os/current ]; then
+    echo "Expected /opt/satronix-os/current to be a symbolic link." >&2
+    exit 1
+fi
+ln -sfn /opt/satronix-os/pkg /opt/satronix-os/current
+
+if [ -L /etc/satronix ]; then
+    echo "Unsafe directory: /etc/satronix" >&2
+    exit 1
+fi
+if [ ! -e /etc/satronix ]; then
+    install -d -m 0750 -o root -g satronix-api /etc/satronix
+else
+    chown root:satronix-api /etc/satronix
+    chmod 0750 /etc/satronix
+fi
+
+if [ -L /etc/satronix/tls ]; then
+    echo "Unsafe TLS directory: /etc/satronix/tls" >&2
+    exit 1
+fi
+if [ ! -e /etc/satronix/tls ]; then
+    install -d -m 0750 -o root -g satronix-api /etc/satronix/tls
+else
+    chown root:satronix-api /etc/satronix/tls
+    chmod 0750 /etc/satronix/tls
+fi
+
+for dir in /etc/satronix/samba /etc/satronix/nftables /var/lib/satronix-smb /var/lib/satronix-smb/private /var/lib/satronix-smb/state /var/lib/satronix-smb/cache /var/lib/satronix-smb/lock /var/lib/satronix-smb/logs; do
+    if [ -L "$dir" ]; then
+        echo "Unsafe directory: $dir" >&2
+        exit 1
+    fi
+    if [ ! -e "$dir" ]; then
+        install -d -m 0700 "$dir"
+    fi
+done
+
+for mount_dir in /srv /srv/satronix /srv/satronix/volumes; do
+    if [ -L "$mount_dir" ]; then
+        echo "Unsafe mount directory: $mount_dir" >&2
+        exit 1
+    fi
+    if [ ! -e "$mount_dir" ]; then
+        install -d -m 0755 "$mount_dir"
+    fi
+done
+
+if [ -d /etc/update-motd.d ]; then
+    chmod 0644 /etc/update-motd.d/10-uname 2>/dev/null || true
+    printf '' > /etc/motd 2>/dev/null || true
+fi
+
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload
+    systemctl enable satronix-agent.service satronix-api.service >/dev/null 2>&1 || true
+    systemctl restart satronix-agent.service || true
+    systemctl restart satronix-api.service || true
+fi

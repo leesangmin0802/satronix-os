@@ -187,6 +187,12 @@ Debian 시스템 패키지 `lynis`(GPL-3+), `debsecan`(GPL-2+), `unattended-upgr
 
 신규 설치 또는 시스템 초기화 이후 첫 로그인 시 4단계 마법사(`1. 관리자 계정 비밀번호 변경` → `2. 장치 이름 및 .local 주소` → `3. 시간대·NTP` → `4. Btrfs 저장 공간 구성`)를 제공합니다. `administrator.sqlite`의 `setup_completed` 컬럼으로 완료 상태를 보존하며, 1단계 비밀번호 변경 전에는 기존과 동일하게 모든 일반 관리 API 및 `/api/auth/setup-complete` 접근을 차단합니다. 기존에 비밀번호 변경을 마친 VM(`must_change=0`)을 업그레이드하면 마이그레이션 시 `setup_completed=1`로 자동 전환됩니다.
 
+### 설치 ISO, 부팅 점검 및 콘솔 잠금
+
+`deploy/deb/control.in`에는 `systemd-timesyncd`(LGPL-2.1-or-later)와 `tzdata`(Public Domain 계열)를 필수 의존성으로 포함해 `--apt-recommends false` 기반 최소 ISO에서도 초기 마법사의 시간대·NTP 설정이 즉시 동작하도록 했습니다. `deploy/iso/satronix-installer-tui.py`는 한국어 `fbterm`(`DejaVu Sans Mono,Unifont`, `8x16`) 환경에서 디스크 선택·GPT UEFI 파티션·squashfs 복사를 수행하고 `/etc/netplan/10-satronix-dhcp.yaml`(`en*`/`eth*` 분리 매칭), `/etc/issue`(`\4` IPv4 표시), GRUB 배경(`grub-background.png`) 및 Plymouth 스플래시(`boot-splash.png`)를 구성합니다.
+
+부팅 후 `tty1`에서는 상단 `HELLO! SATRONIX OS` 아스키 아트와 함께 `satronix-boot-check`가 하드웨어(CPU·RAM·저장소/EFI·SMART/RAID/볼륨·네트워크) 및 소프트웨어(OS/도구·데몬/API·방화벽/TLS/SSH/NTP) 8종을 점검하고 실제 LAN 접속 IPv4를 표시합니다. 10초 내 키 입력이 없으면 보안을 위해 화면을 끄고 이후 키 입력 시 접속 IP 배너와 함께 `/bin/login`으로 전환합니다.
+
 ## 의존성 라이선스
 
 전체 웹 의존성 및 버전은 [`web/package-lock.json`](../web/package-lock.json)에 기록합니다. 배포되는 UI의 의존성 라이선스는 [`web/public/licenses/dependencies.txt`](../web/public/licenses/dependencies.txt)에 포함합니다.
@@ -206,6 +212,6 @@ Compose YAML 파싱 라이브러리 `go.yaml.in/yaml/v3`는 MIT 및 Apache-2.0 �
 
 ## 현재 검증 범위와 후속 개발
 
-[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 **18단계(설치 ISO 및 APT 패키지)**까지 작업을 마쳤습니다. `make test`, ARM64·AMD64 `.deb`/APT 저장소 빌드, ARM64 `live-build` ISO 생성과 ARM64 시험 VM에서의 핵심 기능·UI 개편 검증을 완료했습니다.
+[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. **18단계(설치 ISO 및 APT 패키지)**까지 완료했고 `make test`, `arm64`·`amd64` `.deb`/APT 저장소, `arm64`·`amd64` `live-build` UEFI ISO 빌드 및 ARM64 ISO 실부팅·초기 설정 마법사 완주를 확인했습니다.
 
-마지막 남은 **19단계(첫 출시 최종 시험)**에서 실제 `amd64` 장비 및 설치 ISO 실부팅→디스크 포맷 설치→초기 마법사 완주 회귀 시험을 진행합니다.
+남은 **19단계(첫 출시 최종 시험)** 항목은 실제 `amd64` 물리 장비 설치·부팅 및 다중 NIC/외장 ext4/공인 도메인 ACME 등 실환경 회귀 시험입니다.

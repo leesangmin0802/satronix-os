@@ -62,26 +62,29 @@ make test
 # 기본 VERSION=0.1.0-dev (개발자 버전)
 make deb ARCH=amd64
 make deb ARCH=arm64
-make apt-repo ARCH=arm64
+make apt-repo
 ```
 
-산출물은 `build/satronix-os_<version>_<arch>.deb` 및 `build/apt-repo/`에 생성됩니다.
+산출물은 `build/satronix-os_<version>_<arch>.deb` 및 `build/apt-repo/`(멀티 아키텍처 `amd64`·`arm64` 인덱스)에 생성됩니다.
 
 ### 4. UEFI 설치 ISO 빌드 (Debian 13 환경)
 
 ```sh
+make deb ARCH=arm64
 make deb ARCH=amd64
+sudo make iso ARCH=arm64
 sudo make iso ARCH=amd64
 ```
 
-- 부팅 GRUB 배경 이미지를 바꾸려면 [`deploy/iso/assets/grub-background.png`](deploy/iso/assets/grub-background.png)을 교체하세요. ([안내 문서](deploy/iso/assets/README.md))
-- 설치 후 웹 콘솔(`http://satronix.local:8080`)에 접속하면 4단계 초기 설정 마법사로 연결됩니다.
+- `arm64` Debian 13 호스트에서 `amd64` ISO를 교차 빌드하려면 `qemu-user-static` 및 `binfmt-support` 패키지가 필요합니다.
+- 부팅 GRUB 배경 이미지를 바꾸려면 [`deploy/iso/assets/grub-background.png`](deploy/iso/assets/grub-background.png)을 교체하고, OS 부팅 스플래시 이미지를 바꾸려면 [`deploy/iso/assets/boot-splash.png`](deploy/iso/assets/boot-splash.png)을 교체하세요. ([안내 문서](deploy/iso/assets/README.md))
+- 설치 후 웹 콘솔(`http://<서버IP>:8080` 또는 `http://satronix.local:8080`)에 접속하면 4단계 초기 설정 마법사로 연결됩니다.
 
 ---
 
 ## 개발 현황 및 문서
 
-- **전체 로드맵 및 완료 현황**: [PLAN.md](PLAN.md) (P1 19단계 중 18단계 구현 완료, 19단계 실제 장비 최종 시험 대기)
+- **전체 로드맵 및 완료 현황**: [PLAN.md](PLAN.md) (P1 1~18단계 완료, ARM64 ISO 실설치·초기 마법사 확인 완료, 19단계 `amd64` 실제 장비 최종 시험 진행 중)
 - **아키텍처 및 상세 개발 가이드**: [docs/development.md](docs/development.md)
 - **프로젝트 규칙 및 결정 사항**: [AGENTS.md](AGENTS.md)
 

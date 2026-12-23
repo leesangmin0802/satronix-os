@@ -70,7 +70,7 @@ func TestDebControlAndMaintainerScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"/proc/meminfo", "/api/health", "satronix-agent.service", "satronix-api.service", "부팅 성공"} {
+	for _, want := range []string{"/proc/meminfo", "/api/health", "satronix-agent.service", "satronix-api.service", "smartctl", "/proc/mdstat", "satronix_firewall", "부팅 성공", "웹 브라우저"} {
 		if !strings.Contains(string(bootChk), want) {
 			t.Fatalf("boot check script missing %q", want)
 		}
@@ -125,7 +125,7 @@ func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"/proc/meminfo", "/api/health", "satronix-agent.service", "satronix-api.service", "부팅 성공"} {
+	for _, want := range []string{"/proc/meminfo", "/api/health", "satronix-agent.service", "satronix-api.service", "smartctl", "/proc/mdstat", "satronix_firewall", "부팅 성공", "웹 브라우저"} {
 		if !strings.Contains(string(bootChk), want) {
 			t.Fatalf("boot check script missing %q", want)
 		}

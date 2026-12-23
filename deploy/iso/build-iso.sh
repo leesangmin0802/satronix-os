@@ -87,6 +87,7 @@ e2fsprogs
 btrfs-progs
 python3
 fbterm
+fonts-dejavu-mono
 fonts-unifont
 plymouth
 plymouth-themes

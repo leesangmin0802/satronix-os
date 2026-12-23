@@ -27,16 +27,15 @@ API는 기본적으로 `127.0.0.1:8080`에서 실행되며 `GET /api/health`에 
 
 ### Debian 시험 서버 배포
 
-개발 장비에서 대상 아키텍처의 시험 패키지를 생성합니다. `ARCH`는 `amd64` 또는 `arm64`를 사용할 수 있습니다. 현재 이 산출물은 기존 Debian 13에 설치하는 시험 패키지입니다. 설치 ISO 및 APT 배포 패키지는 18단계에서 구현합니다.
+개발 장비에서 대상 아키텍처의 시험 패키지와 `.deb`/APT 저장소를 생성합니다. `ARCH`는 `amd64` 또는 `arm64`를 사용할 수 있으며, 기본 버전은 개발자 버전(`VERSION=0.1.0-dev`)으로 빌드됩니다. Debian 13 환경에서는 `sudo make iso ARCH=<arch>`로 UEFI 설치 ISO도 생성할 수 있습니다.
 
-새로운 시험 VM에서는 Debian 시스템 패키지를 먼저 설치합니다. 기존 VM을 사용하는 경우 필요한 패키지가 있는지 확인한 뒤 누락된 항목만 설치합니다.
+새로운 Debian 13 서버에서는 필수 시스템 패키지를 설치합니다(Docker는 웹 UI의 추천 패키지에서 선택 설치하므로 `.deb`의 `Recommends`로 분리되어 있습니다).
 
 ```sh
 sudo apt-get update
 sudo apt-get install btrfs-progs mdadm util-linux udev curl iproute2 \
-  samba samba-vfs-modules smbclient docker.io docker-cli docker-compose \
-  restic smartmontools netplan.io avahi-daemon libnss-mdns nftables \
-  lynis debsecan unattended-upgrades
+  samba samba-vfs-modules smbclient restic smartmontools netplan.io \
+  avahi-daemon libnss-mdns nftables lynis debsecan unattended-upgrades
 ```
 
 Docker 서비스가 실행 중인지 확인합니다. 원격 시험 제어에는 별도의 SSH 접속 환경이 필요합니다. 설치 스크립트는 의존성을 확인하고 SatronixOS 서비스와 파일을 배포합니다.
@@ -207,6 +206,6 @@ Compose YAML 파싱 라이브러리 `go.yaml.in/yaml/v3`는 MIT 및 Apache-2.0 �
 
 ## 현재 검증 범위와 후속 개발
 
-[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 17단계까지 작업을 마쳤습니다. ARM64·AMD64 시험 패키지 빌드와 `make test`를 확인했으며 ARM64 시험 VM에서 상태·인증·저장소·공유·Docker·파일·백업·RAID·SMART·네트워크·mDNS·방화벽·HTTPS·보안 점검·자동 보안 업데이트·설정 백업/복원/초기화·초기 설정 마법사 마이그레이션을 순차적으로 검증했습니다.
+[PLAN.md의 진행 현황](../PLAN.md#11-현재-개발-진행-현황)에 1~19단계의 상태, 기준 커밋과 남은 시험을 정리했습니다. 현재 **18단계(설치 ISO 및 APT 패키지)**까지 작업을 마쳤습니다. `make test`, ARM64·AMD64 `.deb`/APT 저장소 빌드, ARM64 `live-build` ISO 생성과 ARM64 시험 VM에서의 핵심 기능·UI 개편 검증을 완료했습니다.
 
-다음 작업은 18단계 설치 ISO 및 APT 패키지 생성 기능입니다. 최종 실기 검증은 19단계에서 진행합니다.
+마지막 남은 **19단계(첫 출시 최종 시험)**에서 실제 `amd64` 장비 및 설치 ISO 실부팅→디스크 포맷 설치→초기 마법사 완주 회귀 시험을 진행합니다.

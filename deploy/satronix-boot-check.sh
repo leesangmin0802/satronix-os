@@ -3,10 +3,12 @@
 set -u
 
 LANG_MODE="ko"
+URL_ONLY=0
 for arg in "$@"; do
     case "$arg" in
         --ascii|--en) LANG_MODE="en" ;;
         --ko) LANG_MODE="ko" ;;
+        --url) URL_ONLY=1 ;;
     esac
 done
 
@@ -45,6 +47,32 @@ t_fail() {
 
 failures=0
 host=$(hostname 2>/dev/null || echo "satronix")
+
+get_lan_ip() {
+    v4=$(ip -4 -o addr show scope global 2>/dev/null | awk '$2 !~ /^(lo|docker|veth|br-|virbr)/ {split($4, a, "/"); print a[1]; exit}' || true)
+    if [ -z "$v4" ]; then
+        v4=$(hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $i !~ /^127\./) {print $i; exit}}' || true)
+    fi
+    printf '%s' "$v4"
+}
+
+get_web_proto_port() {
+    p_proto="http"
+    p_port="8080"
+    if [ -r /etc/satronix/tls/config.json ] && grep -q '"enabled":true' /etc/satronix/tls/config.json 2>/dev/null; then
+        p_proto="https"
+        parsed=$(sed -n 's/.*"httpsPort":\([0-9]*\).*/\1/p' /etc/satronix/tls/config.json 2>/dev/null | head -n 1)
+        [ -n "$parsed" ] && p_port="$parsed"
+    fi
+    printf '%s|%s' "$p_proto" "$p_port"
+}
+
+if [ "$URL_ONLY" -eq 1 ]; then
+    cur_ip=$(get_lan_ip)
+    pp=$(get_web_proto_port)
+    printf '%s|%s|%s\n' "$pp" "$cur_ip" "$host"
+    exit 0
+fi
 
 printf '\n%b' "$C_CYAN"
 if [ "$LANG_MODE" = "ko" ]; then
@@ -157,15 +185,13 @@ fi
 
 # 5. Network Interface, Speed, Gateway & IP
 t_check "$([ "$LANG_MODE" = "ko" ] && echo "네트워크 링크 및 IPv4 할당 확인 중..." || echo "Checking network link & IPv4...")"
-ip_addr=""
+has_nic=$(ls /sys/class/net 2>/dev/null | grep -vE '^(lo|docker|veth|br-|virbr)' | head -n 1 || true)
+ip_addr=$(get_lan_ip)
 attempt=0
-while [ "$attempt" -lt 8 ]; do
-    ip_addr=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
-    if [ -n "$ip_addr" ]; then
-        break
-    fi
+while [ -z "$ip_addr" ] && [ -n "$has_nic" ] && [ "$attempt" -lt 15 ]; do
     attempt=$((attempt + 1))
     sleep 1
+    ip_addr=$(get_lan_ip)
 done
 nic_up=$(ls /sys/class/net 2>/dev/null | grep -v '^lo$' | while read -r n; do
     if [ -r "/sys/class/net/$n/operstate" ] && [ "$(cat "/sys/class/net/$n/operstate" 2>/dev/null)" = "up" ]; then
@@ -254,15 +280,10 @@ fw_state="OFF"
 if command -v nft >/dev/null 2>&1 && nft list table inet satronix_firewall >/dev/null 2>&1; then
     fw_state="ON"
 fi
-tls_state="HTTP"
-web_proto="http"
-web_port="8080"
-if [ -r /etc/satronix/tls/config.json ] && grep -q '"enabled":true' /etc/satronix/tls/config.json 2>/dev/null; then
-    tls_state="HTTPS"
-    web_proto="https"
-    parsed_port=$(sed -n 's/.*"httpsPort":\([0-9]*\).*/\1/p' /etc/satronix/tls/config.json 2>/dev/null | head -n 1)
-    [ -n "$parsed_port" ] && web_port="$parsed_port"
-fi
+pp_info=$(get_web_proto_port)
+web_proto=${pp_info%%|*}
+web_port=${pp_info#*|}
+[ "$web_proto" = "https" ] && tls_state="HTTPS" || tls_state="HTTP"
 ssh_state=$(systemctl is-active ssh.service 2>/dev/null || echo "inactive")
 ntp_sync=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo "no")
 if [ "$LANG_MODE" = "ko" ]; then

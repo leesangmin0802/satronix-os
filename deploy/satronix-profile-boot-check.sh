@@ -3,6 +3,20 @@ if [ -n "${PS1:-}" ] && [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
     cur_tty=$(tty 2>/dev/null || true)
     if [ "$cur_tty" = "/dev/tty1" ] && [ -f /etc/systemd/system/getty@tty1.service.d/autologin.conf ]; then
         if [ -f /run/satronix-boot-checked ]; then
+            if [ -x /usr/bin/satronix-boot-check ]; then
+                (
+                    info=$(/usr/bin/satronix-boot-check --url 2>/dev/null || true)
+                    IFS='|' read -r proto port ip_now host_now <<EOF
+${info:-http|8080||satronix}
+EOF
+                    printf '\n  SatronixOS Developer (%s)\n' "${host_now:-satronix}"
+                    if [ -n "$ip_now" ]; then
+                        printf '  Web UI : %s://%s:%s  (%s://%s.local:%s)\n\n' "$proto" "$ip_now" "$port" "$proto" "${host_now:-satronix}" "$port"
+                    else
+                        printf '  Web UI : DHCP pending  (%s://%s.local:%s)\n\n' "$proto" "${host_now:-satronix}" "$port"
+                    fi
+                ) >/dev/tty1 2>/dev/null || true
+            fi
             exec /bin/login </dev/tty1 >/dev/tty1 2>&1
         fi
         if [ -z "${SATRONIX_CONSOLE_ACTIVE:-}" ] && [ -x /usr/bin/satronix-boot-check ]; then
@@ -12,8 +26,15 @@ if [ -n "${PS1:-}" ] && [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
             if [ -e /dev/fb0 ] && command -v fbterm >/dev/null 2>&1; then
                 fbterm -n "DejaVu Sans Mono,Unifont" -s 16 --font-width=8 --font-height=16 -- /bin/sh -c '
                     TERM=linux LANG=C.UTF-8 LC_ALL=C.UTF-8 /usr/bin/satronix-boot-check --ko
-                    [ -x /etc/update-motd.d/10-satronix ] && /etc/update-motd.d/10-satronix
-                    echo "  웹 UI(http://<서버IP>:8080 또는 http://$(hostname 2>/dev/null || echo satronix).local:8080)로 접속해 관리하세요."
+                    info=$(/usr/bin/satronix-boot-check --url 2>/dev/null || true)
+                    IFS="|" read -r proto port ip_now host_now <<EOF
+${info:-http|8080||satronix}
+EOF
+                    if [ -n "$ip_now" ]; then
+                        printf "  현재 접속 IP : \033[1;36m%s://%s:%s\033[0m  (또는 %s://%s.local:%s)\n" "$proto" "$ip_now" "$port" "$proto" "${host_now:-satronix}" "$port"
+                    else
+                        printf "  현재 접속 IP : IPv4 할당 대기 중 (%s://%s.local:%s)\n" "$proto" "${host_now:-satronix}" "$port"
+                    fi
                     echo ""
                     keep=0
                     sec=10
@@ -35,7 +56,15 @@ if [ -n "${PS1:-}" ] && [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
                 ' || rc=$?
             else
                 /usr/bin/satronix-boot-check --ascii
-                echo "  Open the Web UI (http://$(hostname -I 2>/dev/null | awk "{print \$1}"):8080) to manage SatronixOS."
+                info=$(/usr/bin/satronix-boot-check --url 2>/dev/null || true)
+                IFS='|' read -r proto port ip_now host_now <<EOF
+${info:-http|8080||satronix}
+EOF
+                if [ -n "$ip_now" ]; then
+                    echo "  Open Web UI: ${proto}://${ip_now}:${port}  (${proto}://${host_now:-satronix}.local:${port})"
+                else
+                    echo "  Open Web UI: ${proto}://${host_now:-satronix}.local:${port} (DHCP pending)"
+                fi
                 keep=0
                 sec=10
                 while [ "$sec" -gt 0 ]; do
@@ -62,6 +91,18 @@ if [ -n "${PS1:-}" ] && [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
                 setterm --blank poke </dev/tty1 >/dev/tty1 2>/dev/null || true
                 printf '\033[?25h\033[H\033[2J' >/dev/tty1 2>/dev/null || true
             fi
+            (
+                info=$(/usr/bin/satronix-boot-check --url 2>/dev/null || true)
+                IFS='|' read -r proto port ip_now host_now <<EOF
+${info:-http|8080||satronix}
+EOF
+                printf '\n  SatronixOS Developer (%s)\n' "${host_now:-satronix}"
+                if [ -n "$ip_now" ]; then
+                    printf '  Web UI : %s://%s:%s  (%s://%s.local:%s)\n\n' "$proto" "$ip_now" "$port" "$proto" "${host_now:-satronix}" "$port"
+                else
+                    printf '  Web UI : DHCP pending  (%s://%s.local:%s)\n\n' "$proto" "${host_now:-satronix}" "$port"
+                fi
+            ) >/dev/tty1 2>/dev/null || true
             exec /bin/login </dev/tty1 >/dev/tty1 2>&1
         fi
     fi

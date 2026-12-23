@@ -47,9 +47,11 @@ if [ -r /proc/meminfo ]; then
         }' /proc/meminfo 2>/dev/null)
 fi
 
-ip_list=$(hostname -I 2>/dev/null | xargs 2>/dev/null || true)
-[ -z "$ip_list" ] && ip_list="-"
-first_ip=$(printf '%s\n' "$ip_list" | awk '{print $1}')
+first_ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '$2 !~ /^(lo|docker|veth|br-|virbr)/ {split($4, a, "/"); print a[1]; exit}' || true)
+if [ -z "$first_ip" ]; then
+    first_ip=$(hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $i !~ /^127\./) {print $i; exit}}' || true)
+fi
+[ -z "$first_ip" ] && first_ip="-"
 
 mdns_note=""
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet avahi-daemon.service 2>/dev/null; then

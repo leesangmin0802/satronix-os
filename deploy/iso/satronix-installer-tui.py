@@ -268,11 +268,22 @@ def install_os(
                 "  ethernets:\n"
                 "    all-en:\n"
                 "      match:\n"
-                '        name: "en* eth*"\n'
+                '        name: "en*"\n'
+                "      dhcp4: true\n"
+                "      optional: true\n"
+                "    all-eth:\n"
+                "      match:\n"
+                '        name: "eth*"\n'
                 "      dhcp4: true\n"
                 "      optional: true\n"
             )
         os.chmod(netplan_file, 0o600)
+
+        with open(os.path.join(TARGET_ROOT, "etc", "issue"), "w", encoding="utf-8") as fp:
+            fp.write(
+                "SatronixOS Developer (\\n) - \\l\n"
+                "Web UI: http://\\4:8080  (http://\\n.local:8080)\n\n"
+            )
 
         grub_d = os.path.join(TARGET_ROOT, "etc", "default", "grub.d")
         os.makedirs(grub_d, exist_ok=True)

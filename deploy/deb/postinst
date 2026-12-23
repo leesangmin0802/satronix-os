@@ -76,6 +76,9 @@ if [ -d /etc/update-motd.d ]; then
     chmod 0644 /etc/update-motd.d/10-uname 2>/dev/null || true
     printf '' > /etc/motd 2>/dev/null || true
 fi
+if [ -f /etc/issue ] && grep -q '^Debian GNU/Linux' /etc/issue 2>/dev/null; then
+    printf 'SatronixOS Developer (\\n) - \\l\nWeb UI: http://\\4:8080  (http://\\n.local:8080)\n\n' > /etc/issue 2>/dev/null || true
+fi
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload

@@ -1,0 +1,22 @@
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+splash = Image("boot-splash.png");
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+img_w = splash.GetWidth();
+img_h = splash.GetHeight();
+
+if (img_w > 0 && img_h > 0) {
+    scale_w = screen_w / img_w;
+    scale_h = screen_h / img_h;
+    scale = scale_w;
+    if (scale_h < scale) scale = scale_h;
+    target_w = Math.Int(img_w * scale);
+    target_h = Math.Int(img_h * scale);
+    scaled = splash.Scale(target_w, target_h);
+    sprite = Sprite(scaled);
+    sprite.SetX(Math.Int((screen_w - target_w) / 2));
+    sprite.SetY(Math.Int((screen_h - target_h) / 2));
+    sprite.SetZ(10);
+}

@@ -1,6 +1,6 @@
 [Unit]
 Description=SatronixOS Interactive Disk Installer
-After=multi-user.target local-fs.target
+After=multi-user.target local-fs.target plymouth-quit-wait.service
 ConditionKernelCommandLine=satronix.autoinstall=1
 Conflicts=getty@tty1.service
 

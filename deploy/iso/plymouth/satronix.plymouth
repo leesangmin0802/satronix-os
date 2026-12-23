@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=SatronixOS
+Description=SatronixOS Developer boot splash theme
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/satronix
+ScriptFile=/usr/share/plymouth/themes/satronix/satronix.script

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ubuntu Server (Subiquity)-style fullscreen TUI installer for SatronixOS."""
+"""Ubuntu Server (Subiquity)-style fullscreen Korean TUI installer for SatronixOS."""
 from __future__ import annotations
 
 import curses
@@ -10,8 +10,9 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 SQUASHFS_PATH = "/run/live/medium/live/filesystem.squashfs"
 TARGET_ROOT = "/mnt/satronix-target"
@@ -35,7 +36,34 @@ class DiskInfo:
 
     @property
     def note(self) -> str:
-        return f"{self.partitions} part(s)" if self.partitions > 0 else "Unpartitioned"
+        return f"파티션 {self.partitions}개" if self.partitions > 0 else "초기 상태(비어 있음)"
+
+
+def disp_width(text: str) -> int:
+    w = 0
+    for ch in text:
+        w += 2 if unicodedata.east_asian_width(ch) in ("F", "W") else 1
+    return w
+
+
+def clip_disp(text: str, max_cols: int) -> str:
+    if max_cols <= 0:
+        return ""
+    out: List[str] = []
+    cur = 0
+    for ch in text:
+        cw = 2 if unicodedata.east_asian_width(ch) in ("F", "W") else 1
+        if cur + cw > max_cols:
+            break
+        out.append(ch)
+        cur += cw
+    return "".join(out)
+
+
+def pad_disp(text: str, cols: int) -> str:
+    clipped = clip_disp(text, cols)
+    pad = max(0, cols - disp_width(clipped))
+    return clipped + (" " * pad)
 
 
 def find_live_disk() -> str:
@@ -109,7 +137,7 @@ def grub_efi_target(machine: Optional[str] = None) -> str:
         return "x86_64-efi"
     if arch == "aarch64":
         return "arm64-efi"
-    raise RuntimeError(f"Unsupported architecture: {arch}")
+    raise RuntimeError(f"지원하지 않는 CPU 아키텍처: {arch}")
 
 
 def valid_hostname(name: str) -> bool:
@@ -127,15 +155,15 @@ def install_os(
     on_progress: Callable[[int, int, str], None],
 ) -> None:
     if rootfs not in ("ext4", "btrfs"):
-        raise ValueError(f"Unsupported filesystem: {rootfs}")
+        raise ValueError(f"지원하지 않는 파일 시스템: {rootfs}")
     if not valid_hostname(hostname):
-        raise ValueError(f"Invalid hostname: {hostname}")
+        raise ValueError(f"잘못된 호스트명: {hostname}")
 
     grub_target = grub_efi_target()
     steps_total = 6
 
     # Step 1: Unmount any active partitions on target disk
-    on_progress(0, 8, f"Unmounting active partitions on {disk.device}...")
+    on_progress(0, 8, f"{disk.device}의 기존 마운트를 해제하는 중...")
     mps = subprocess.check_output(
         ["lsblk", "-nr", "-o", "MOUNTPOINT", disk.device], text=True
     ).splitlines()
@@ -143,7 +171,7 @@ def install_os(
         run_cmd(["umount", "-lf", mp], check=False)
 
     # Step 2: Partition GPT UEFI
-    on_progress(1, 18, f"Creating GPT UEFI partitions on {disk.device}...")
+    on_progress(1, 18, f"{disk.device}에 GPT UEFI 파티션을 생성하는 중...")
     run_cmd(["wipefs", "--all", "--force", disk.device], check=False)
     run_cmd(["sgdisk", "--zap-all", disk.device])
     run_cmd(["parted", "-s", disk.device, "mklabel", "gpt"])
@@ -155,10 +183,10 @@ def install_os(
     efi_part = partition_path(disk.device, 1)
     root_part = partition_path(disk.device, 2)
     if not (os.path.exists(efi_part) and os.path.exists(root_part)):
-        raise RuntimeError(f"Expected partitions {efi_part} and {root_part} not found")
+        raise RuntimeError(f"파티션 {efi_part} 또는 {root_part}을(를) 찾을 수 없습니다.")
 
     # Step 3: Format EFI & root filesystems
-    on_progress(2, 30, f"Formatting EFI ({efi_part}) and root ({root_part} as {rootfs})...")
+    on_progress(2, 30, f"EFI({efi_part}) 및 루트({root_part}, {rootfs})를 포맷하는 중...")
     run_cmd(["mkfs.vfat", "-F32", "-n", "SATRONIXEFI", efi_part])
     if rootfs == "btrfs":
         run_cmd(["mkfs.btrfs", "-f", "-L", "satronix-root", root_part])
@@ -166,7 +194,7 @@ def install_os(
         run_cmd(["mkfs.ext4", "-F", "-L", "satronix-root", root_part])
 
     # Step 4: Mount and unpack squashfs
-    on_progress(3, 42, "Extracting SatronixOS root filesystem (this takes ~20-40s)...")
+    on_progress(3, 42, "SatronixOS 시스템 이미지를 복사하는 중 (약 20~40초 소요)...")
     os.makedirs(TARGET_ROOT, exist_ok=True)
     run_cmd(["mount", root_part, TARGET_ROOT])
     try:
@@ -183,15 +211,15 @@ def install_os(
         pct = 42
         assert proc.stdout is not None
         while proc.poll() is None:
-            on_progress(3, min(74, pct), "Extracting Debian 13 + SatronixOS packages to target disk...")
+            on_progress(3, min(74, pct), "Debian 13 및 SatronixOS 패키지를 디스크에 복사하는 중...")
             pct += 2
             time.sleep(1.0)
         out = proc.stdout.read()
         if proc.returncode != 0:
-            raise RuntimeError(f"unsquashfs failed: {out[-300:]}")
+            raise RuntimeError(f"시스템 이미지 복사 실패: {out[-300:]}")
 
-        # Step 5: Configure system identity, fstab, DHCP netplan, GRUB theme
-        on_progress(4, 80, "Configuring fstab, hostname, netplan DHCP, and clean state...")
+        # Step 5: Configure system identity, fstab, DHCP netplan, GRUB & Plymouth theme
+        on_progress(4, 80, "fstab, 호스트명, DHCP 네트워크 및 부팅 화면을 설정하는 중...")
         efi_uuid = run_cmd(["blkid", "-s", "UUID", "-o", "value", efi_part]).stdout.strip()
         root_uuid = run_cmd(["blkid", "-s", "UUID", "-o", "value", root_part]).stdout.strip()
 
@@ -246,22 +274,26 @@ def install_os(
             )
         os.chmod(netplan_file, 0o600)
 
+        grub_d = os.path.join(TARGET_ROOT, "etc", "default", "grub.d")
+        os.makedirs(grub_d, exist_ok=True)
         if os.path.isfile(GRUB_BG_SRC):
             grub_boot = os.path.join(TARGET_ROOT, "boot", "grub")
             os.makedirs(grub_boot, exist_ok=True)
             shutil.copy2(GRUB_BG_SRC, os.path.join(grub_boot, "grub-background.png"))
             os.chmod(os.path.join(grub_boot, "grub-background.png"), 0o644)
-            grub_d = os.path.join(TARGET_ROOT, "etc", "default", "grub.d")
-            os.makedirs(grub_d, exist_ok=True)
-            with open(os.path.join(grub_d, "60-satronix.cfg"), "w", encoding="utf-8") as fp:
-                fp.write(
-                    'GRUB_DISTRIBUTOR="SatronixOS Developer"\n'
-                    "GRUB_TIMEOUT=5\n"
-                    'GRUB_BACKGROUND="/boot/grub/grub-background.png"\n'
-                )
+        with open(os.path.join(grub_d, "60-satronix.cfg"), "w", encoding="utf-8") as fp:
+            fp.write(
+                'GRUB_DISTRIBUTOR="SatronixOS Developer"\n'
+                "GRUB_TIMEOUT=5\n"
+                'GRUB_TERMINAL_OUTPUT="gfxterm"\n'
+                'GRUB_GFXMODE="1024x768,auto"\n'
+                'GRUB_GFXPAYLOAD_LINUX="keep"\n'
+                'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\n'
+                'GRUB_BACKGROUND="/boot/grub/grub-background.png"\n'
+            )
 
-        # Step 6: Bind mounts & install GRUB UEFI + enable services
-        on_progress(5, 90, f"Installing GNU GRUB ({grub_target}) and enabling services...")
+        # Step 6: Bind mounts & install GRUB UEFI (+ removable fallback) + Plymouth + services
+        on_progress(5, 90, f"GNU GRUB({grub_target}), 부팅 스플래시 및 서비스를 설정하는 중...")
         binds = ["/dev", "/dev/pts", "/proc", "/sys", "/sys/firmware/efi/efivars"]
         mounted_binds: List[str] = []
         try:
@@ -276,7 +308,10 @@ def install_os(
                 "systemd-machine-id-setup\n"
                 "if [ -x /usr/sbin/dpkg-reconfigure ]; then "
                 "DEBIAN_FRONTEND=noninteractive dpkg-reconfigure -f noninteractive openssh-server || true; fi\n"
+                "if command -v plymouth-set-default-theme >/dev/null 2>&1; then "
+                "plymouth-set-default-theme -R satronix || true; fi\n"
                 f"grub-install --target={grub_target} --efi-directory=/boot/efi --bootloader-id=satronix --recheck\n"
+                f"grub-install --target={grub_target} --efi-directory=/boot/efi --removable --recheck\n"
                 "update-grub\n"
                 "systemctl enable systemd-networkd.service satronix-agent.service satronix-api.service || true\n"
             )
@@ -289,19 +324,19 @@ def install_os(
         run_cmd(["umount", "-lf", os.path.join(TARGET_ROOT, "boot", "efi")], check=False)
         run_cmd(["umount", "-lf", TARGET_ROOT], check=False)
 
-    on_progress(steps_total, 100, "SatronixOS installation complete.")
+    on_progress(steps_total, 100, "SatronixOS 설치가 완료되었습니다.")
 
 
-# ---------------- Subiquity-style Curses UI ---------------- #
+# ---------------- Subiquity-style Korean Curses UI ---------------- #
 
-STEP_LABELS = ["1. Select Disk", "2. Options & Confirm", "3. Install"]
+STEP_LABELS = ["1. 디스크 선택", "2. 설정 및 확인", "3. 설치 진행"]
 INSTALL_PHASES = [
-    "Unmount active partitions",
-    "Partition disk (GPT UEFI)",
-    "Format EFI & root filesystems",
-    "Copy SatronixOS root image",
-    "Configure network & hostname",
-    "Install GNU GRUB bootloader",
+    "기존 파티션 마운트 해제",
+    "GPT UEFI 파티션 분할",
+    "EFI 및 루트 파일 시스템 포맷",
+    "SatronixOS 시스템 이미지 복사",
+    "네트워크·호스트명 및 부팅 화면 설정",
+    "GNU GRUB·스플래시 및 서비스 활성화",
 ]
 
 
@@ -309,7 +344,7 @@ def safe_addstr(win: "curses.window", y: int, x: int, text: str, attr: int = 0) 
     h, w = win.getmaxyx()
     if y < 0 or y >= h or x >= w:
         return
-    clipped = text[: max(0, w - x - 1)]
+    clipped = clip_disp(text, max(0, w - x - 1))
     if clipped:
         try:
             win.addstr(y, x, clipped, attr)
@@ -322,21 +357,17 @@ def draw_chrome(stdscr: "curses.window", active_step: int, footer_hint: str) -> 
     h, w = stdscr.getmaxyx()
     stdscr.bkgd(" ", curses.color_pair(1))
 
-    # Header bar
-    safe_addstr(stdscr, 0, 0, " " * (w - 1), curses.color_pair(2) | curses.A_BOLD)
-    safe_addstr(stdscr, 0, 2, "SatronixOS Developer 0.1.0-dev Installer", curses.color_pair(2) | curses.A_BOLD)
+    safe_addstr(stdscr, 0, 0, " " * max(1, w - 1), curses.color_pair(2) | curses.A_BOLD)
+    safe_addstr(stdscr, 0, 2, "SatronixOS Developer 0.1.0-dev 설치 프로그램", curses.color_pair(2) | curses.A_BOLD)
 
-    # Step breadcrumb on right/row 1
     crumbs = []
     for idx, label in enumerate(STEP_LABELS):
         prefix = "[*]" if idx == active_step else "[+]" if idx < active_step else "[ ]"
         crumbs.append(f"{prefix} {label}")
-    crumb_line = "   ".join(crumbs)
-    safe_addstr(stdscr, 2, 3, crumb_line, curses.color_pair(3) | curses.A_BOLD)
+    safe_addstr(stdscr, 2, 3, "   ".join(crumbs), curses.color_pair(3) | curses.A_BOLD)
     safe_addstr(stdscr, 3, 2, "-" * max(10, w - 4), curses.color_pair(4))
 
-    # Footer bar
-    safe_addstr(stdscr, h - 1, 0, " " * (w - 1), curses.color_pair(2))
+    safe_addstr(stdscr, h - 1, 0, " " * max(1, w - 1), curses.color_pair(2))
     safe_addstr(stdscr, h - 1, 2, footer_hint, curses.color_pair(2))
 
     return 4, 3, max(8, h - 6), max(20, w - 6)
@@ -357,34 +388,35 @@ def draw_box(stdscr: "curses.window", y: int, x: int, height: int, width: int, t
 def screen_select_disk(stdscr: "curses.window", disks: List[DiskInfo], selected: int) -> Tuple[str, int]:
     while True:
         top, left, bh, bw = draw_chrome(
-            stdscr, 0, "Up/Down: Choose Disk   Enter: Continue   R: Rescan   Q: Shell"
+            stdscr, 0, "위/아래: 디스크 선택   Enter: 다음 단계   R: 새로고침   Q: 복구 셸"
         )
         safe_addstr(
             stdscr,
             top,
             left,
-            "Choose a storage disk where SatronixOS (Debian 13 UEFI) will be installed.",
+            "SatronixOS(Debian 13 UEFI)를 설치할 대상 디스크를 선택하세요.",
             curses.color_pair(1),
         )
         box_y = top + 2
         box_h = min(max(7, len(disks) + 4), bh - 3)
-        draw_box(stdscr, box_y, left, box_h, bw, "Available Target Disks")
+        draw_box(stdscr, box_y, left, box_h, bw, "설치 가능한 디스크 목록")
 
         if not disks:
-            safe_addstr(stdscr, box_y + 2, left + 2, "No writable target disks found. Press R to rescan or Q for shell.", curses.color_pair(5) | curses.A_BOLD)
-        else:
             safe_addstr(
                 stdscr,
-                box_y + 1,
-                left + 3,
-                f"{'DEVICE':<15} {'SIZE':<10} {'BUS':<8} {'MODEL':<24} {'STATE'}",
-                curses.color_pair(4) | curses.A_BOLD,
+                box_y + 2,
+                left + 2,
+                "설치할 수 있는 디스크가 없습니다. R 키로 다시 검색하거나 Q 키로 셸을 여세요.",
+                curses.color_pair(5) | curses.A_BOLD,
             )
+        else:
+            hdr = f"{pad_disp('장치 경로', 14)} {pad_disp('용량', 10)} {pad_disp('방식', 8)} {pad_disp('모델', 22)} {'상태'}"
+            safe_addstr(stdscr, box_y + 1, left + 3, hdr, curses.color_pair(4) | curses.A_BOLD)
             for idx, d in enumerate(disks[: box_h - 3]):
                 row_y = box_y + 2 + idx
-                line = f"{d.device:<15} {d.size_label:<10} {d.transport:<8} {d.model[:22]:<24} {d.note}"
+                line = f"{pad_disp(d.device, 14)} {pad_disp(d.size_label, 10)} {pad_disp(d.transport, 8)} {pad_disp(d.model, 22)} {d.note}"
                 if idx == selected:
-                    safe_addstr(stdscr, row_y, left + 2, f"> {line:<{max(10, bw - 6)}}", curses.color_pair(2) | curses.A_BOLD)
+                    safe_addstr(stdscr, row_y, left + 2, pad_disp(f"> {line}", max(10, bw - 4)), curses.color_pair(2) | curses.A_BOLD)
                 else:
                     safe_addstr(stdscr, row_y, left + 2, f"  {line}", curses.color_pair(1))
 
@@ -392,7 +424,7 @@ def screen_select_disk(stdscr: "curses.window", disks: List[DiskInfo], selected:
             stdscr,
             box_y + box_h + 1,
             left,
-            "Note: Live installer USB media is automatically hidden for safety.",
+            "안내: 설치용 라이브 미디어는 실수로 포맷되지 않도록 목록에서 자동 제외됩니다.",
             curses.color_pair(4),
         )
         stdscr.refresh()
@@ -414,17 +446,17 @@ def edit_hostname_modal(stdscr: "curses.window", current: str) -> str:
     err = ""
     while True:
         h, w = stdscr.getmaxyx()
-        bw = min(60, w - 6)
+        bw = min(62, w - 6)
         bh = 9
         by = max(2, (h - bh) // 2)
         bx = max(2, (w - bw) // 2)
-        draw_box(stdscr, by, bx, bh, bw, "Edit System Hostname")
-        safe_addstr(stdscr, by + 2, bx + 3, "Lowercase letters, digits, hyphens (for .local):", curses.color_pair(1))
-        safe_addstr(stdscr, by + 4, bx + 3, f"> {value}_".ljust(bw - 6), curses.color_pair(2) | curses.A_BOLD)
+        draw_box(stdscr, by, bx, bh, bw, "호스트명 변경")
+        safe_addstr(stdscr, by + 2, bx + 3, "영문 소문자, 숫자, 하이픈(-)만 입력 (.local 주소에 사용):", curses.color_pair(1))
+        safe_addstr(stdscr, by + 4, bx + 3, pad_disp(f"> {value}_", bw - 6), curses.color_pair(2) | curses.A_BOLD)
         if err:
             safe_addstr(stdscr, by + 6, bx + 3, err, curses.color_pair(5) | curses.A_BOLD)
         else:
-            safe_addstr(stdscr, by + 6, bx + 3, "Enter: Save   Esc: Cancel", curses.color_pair(4))
+            safe_addstr(stdscr, by + 6, bx + 3, "Enter: 저장   Esc: 취소", curses.color_pair(4))
         stdscr.refresh()
         ch = stdscr.getch()
         if ch == 27:
@@ -433,7 +465,7 @@ def edit_hostname_modal(stdscr: "curses.window", current: str) -> str:
             cand = value.strip()
             if valid_hostname(cand):
                 return cand
-            err = "Invalid hostname (e.g. satronix, nas-01)."
+            err = "올바른 호스트명을 입력하세요 (예: satronix, nas-01)."
         elif ch in (curses.KEY_BACKSPACE, 127, 8):
             value = value[:-1]
             err = ""
@@ -443,20 +475,20 @@ def edit_hostname_modal(stdscr: "curses.window", current: str) -> str:
 
 
 def confirm_erase_modal(stdscr: "curses.window", disk: DiskInfo) -> bool:
-    choice = 0  # 0 = Cancel, 1 = Continue
+    choice = 0  # 0 = 취소, 1 = 초기화 후 설치
     while True:
         h, w = stdscr.getmaxyx()
-        bw = min(64, w - 4)
+        bw = min(66, w - 4)
         bh = 10
         by = max(2, (h - bh) // 2)
         bx = max(2, (w - bw) // 2)
-        draw_box(stdscr, by, bx, bh, bw, "Confirm Destructive Action")
-        safe_addstr(stdscr, by + 2, bx + 3, f"Target: {disk.device} ({disk.size_label}, {disk.model[:24]})", curses.color_pair(3) | curses.A_BOLD)
-        safe_addstr(stdscr, by + 4, bx + 3, "All existing data and partitions on this disk will be erased.", curses.color_pair(5) | curses.A_BOLD)
+        draw_box(stdscr, by, bx, bh, bw, "디스크 초기화 확인")
+        safe_addstr(stdscr, by + 2, bx + 3, f"설치 대상: {disk.device} ({disk.size_label} · {disk.model[:22]})", curses.color_pair(3) | curses.A_BOLD)
+        safe_addstr(stdscr, by + 4, bx + 3, "선택한 디스크의 모든 기존 데이터와 파티션이 영구 삭제됩니다.", curses.color_pair(5) | curses.A_BOLD)
         c_attr = (curses.color_pair(2) | curses.A_BOLD) if choice == 0 else curses.color_pair(1)
         y_attr = (curses.color_pair(5) | curses.A_REVERSE | curses.A_BOLD) if choice == 1 else curses.color_pair(1)
-        safe_addstr(stdscr, by + 7, bx + 6, "[ Cancel ]", c_attr)
-        safe_addstr(stdscr, by + 7, bx + 24, "[ Continue & Format ]", y_attr)
+        safe_addstr(stdscr, by + 7, bx + 6, "[ 취소 ]", c_attr)
+        safe_addstr(stdscr, by + 7, bx + 24, "[ 초기화 후 설치 ]", y_attr)
         stdscr.refresh()
         ch = stdscr.getch()
         if ch in (27, ord("n"), ord("N")):
@@ -468,30 +500,29 @@ def confirm_erase_modal(stdscr: "curses.window", disk: DiskInfo) -> bool:
 
 
 def screen_options(stdscr: "curses.window", disk: DiskInfo, rootfs: str, hostname: str) -> Tuple[str, str, str]:
-    focus = 3  # Start focused on [ Install SatronixOS ] so pressing Enter proceeds smoothly!
-    # 0=Filesystem, 1=Hostname, 2=Back, 3=Install
+    focus = 3  # 기본 포커스를 [ 설치 시작 ]에 두어 확인 후 바로 Enter 가능
     while True:
         top, left, bh, bw = draw_chrome(
-            stdscr, 1, "Up/Down: Navigate   Enter/Space: Change or Select   Esc: Back"
+            stdscr, 1, "위/아래: 항목 이동   Enter/Space: 변경 또는 실행   Esc: 이전"
         )
-        safe_addstr(stdscr, top, left, "Review installation configuration before writing to disk:", curses.color_pair(1))
+        safe_addstr(stdscr, top, left, "디스크에 기록하기 전 설치 구성을 확인하세요:", curses.color_pair(1))
         box_y = top + 2
-        draw_box(stdscr, box_y, left, 11, bw, "Installation Summary")
+        draw_box(stdscr, box_y, left, 11, bw, "설치 설정 요약")
 
-        safe_addstr(stdscr, box_y + 2, left + 3, f"Target Disk   : {disk.device} ({disk.size_label} · {disk.model[:28]})", curses.color_pair(1))
-        safe_addstr(stdscr, box_y + 3, left + 3, "Partitioning  : GPT UEFI (512 MB EFI + Root)", curses.color_pair(4))
-        safe_addstr(stdscr, box_y + 4, left + 3, "Network       : Automatic DHCP + mDNS (.local)", curses.color_pair(4))
+        safe_addstr(stdscr, box_y + 2, left + 3, f"대상 디스크   : {disk.device} ({disk.size_label} · {disk.model[:24]})", curses.color_pair(1))
+        safe_addstr(stdscr, box_y + 3, left + 3, "파티션 구조   : GPT UEFI (512 MB EFI + 루트 영역)", curses.color_pair(4))
+        safe_addstr(stdscr, box_y + 4, left + 3, "네트워크      : 자동 DHCP + mDNS (.local 접속)", curses.color_pair(4))
 
-        fs_label = f"Root Filesys  : < {rootfs} >   (press Enter/Space to toggle ext4/btrfs)"
-        host_label = f"Hostname      : {hostname}   (press Enter to edit)"
+        fs_label = f"파일 시스템   : < {rootfs} >   (Enter/Space로 ext4 ↔ btrfs 전환)"
+        host_label = f"호스트명      : {hostname}   (Enter를 눌러 변경)"
         safe_addstr(stdscr, box_y + 6, left + 3, fs_label, (curses.color_pair(2) | curses.A_BOLD) if focus == 0 else curses.color_pair(1))
         safe_addstr(stdscr, box_y + 7, left + 3, host_label, (curses.color_pair(2) | curses.A_BOLD) if focus == 1 else curses.color_pair(1))
 
         back_attr = (curses.color_pair(2) | curses.A_BOLD) if focus == 2 else curses.color_pair(1)
         inst_attr = (curses.color_pair(2) | curses.A_BOLD) if focus == 3 else curses.color_pair(3) | curses.A_BOLD
         btn_y = box_y + 9
-        safe_addstr(stdscr, btn_y, left + 3, "[ Back ]", back_attr)
-        safe_addstr(stdscr, btn_y, left + 16, "[ Install SatronixOS ]", inst_attr)
+        safe_addstr(stdscr, btn_y, left + 3, "[ 이전으로 ]", back_attr)
+        safe_addstr(stdscr, btn_y, left + 20, "[ SatronixOS 설치 시작 ]", inst_attr)
 
         stdscr.refresh()
         ch = stdscr.getch()
@@ -521,9 +552,9 @@ def screen_options(stdscr: "curses.window", disk: DiskInfo, rootfs: str, hostnam
 
 def screen_install(stdscr: "curses.window", disk: DiskInfo, rootfs: str, hostname: str) -> str:
     def render_progress(step_idx: int, pct: int, message: str) -> None:
-        top, left, bh, bw = draw_chrome(stdscr, 2, "Installing SatronixOS — please do not power off...")
+        top, left, bh, bw = draw_chrome(stdscr, 2, "SatronixOS 설치 중 — 전원을 끄지 마세요...")
         box_y = top + 1
-        draw_box(stdscr, box_y, left, max(12, bh - 2), bw, f"Installing to {disk.device} ({rootfs})")
+        draw_box(stdscr, box_y, left, max(12, bh - 2), bw, f"{disk.device} ({rootfs}) 설치 진행")
 
         bar_w = max(20, bw - 14)
         filled = int(bar_w * max(0, min(100, pct)) / 100)
@@ -541,10 +572,10 @@ def screen_install(stdscr: "curses.window", disk: DiskInfo, rootfs: str, hostnam
         install_os(disk, rootfs, hostname, render_progress)
     except Exception as exc:
         while True:
-            top, left, bh, bw = draw_chrome(stdscr, 2, "Installation Failed — Enter: Retry   Q: Exit to Shell")
-            draw_box(stdscr, top + 1, left, 10, bw, "Installation Error")
-            safe_addstr(stdscr, top + 3, left + 3, str(exc)[: bw - 6], curses.color_pair(5) | curses.A_BOLD)
-            safe_addstr(stdscr, top + 6, left + 3, "Press Enter to return to options or Q to open a recovery shell.", curses.color_pair(1))
+            top, left, bh, bw = draw_chrome(stdscr, 2, "설치 오류 발생 — Enter: 다시 시도   Q: 복구 셸")
+            draw_box(stdscr, top + 1, left, 10, bw, "설치 오류")
+            safe_addstr(stdscr, top + 3, left + 3, str(exc), curses.color_pair(5) | curses.A_BOLD)
+            safe_addstr(stdscr, top + 6, left + 3, "Enter를 누르면 설정 화면으로 돌아가며, Q를 누르면 셸로 나갑니다.", curses.color_pair(1))
             stdscr.refresh()
             ch = stdscr.getch()
             if ch in (ord("q"), ord("Q")):
@@ -552,17 +583,17 @@ def screen_install(stdscr: "curses.window", disk: DiskInfo, rootfs: str, hostnam
             if ch in (10, 13, curses.KEY_ENTER):
                 return "retry"
 
-    focus = 0  # 0 = Reboot Now, 1 = Exit to Shell
+    focus = 0  # 0 = 지금 재부팅, 1 = 셸로 나가기
     while True:
-        top, left, bh, bw = draw_chrome(stdscr, 2, "Complete!   Left/Right: Choose   Enter: Confirm")
-        draw_box(stdscr, top + 1, left, 12, bw, "SatronixOS Installation Complete")
-        safe_addstr(stdscr, top + 3, left + 3, "SatronixOS Developer 0.1.0-dev has been installed successfully.", curses.color_pair(3) | curses.A_BOLD)
-        safe_addstr(stdscr, top + 5, left + 3, "1. Remove/eject the ISO medium when rebooting (if booted from CD/USB).", curses.color_pair(1))
-        safe_addstr(stdscr, top + 6, left + 3, f"2. Open http://{hostname}.local:8080 (login: admin / admin).", curses.color_pair(1))
+        top, left, bh, bw = draw_chrome(stdscr, 2, "설치 완료!   왼쪽/오른쪽: 선택   Enter: 실행")
+        draw_box(stdscr, top + 1, left, 12, bw, "SatronixOS 설치 완료")
+        safe_addstr(stdscr, top + 3, left + 3, "SatronixOS Developer 0.1.0-dev 설치가 완료되었습니다.", curses.color_pair(3) | curses.A_BOLD)
+        safe_addstr(stdscr, top + 5, left + 3, "1. 설치 USB/CD를 제거하거나 디스크 우선 부팅 상태에서 재부팅하세요.", curses.color_pair(1))
+        safe_addstr(stdscr, top + 6, left + 3, f"2. 재부팅 후 http://{hostname}.local:8080 (admin / admin) 로 접속하세요.", curses.color_pair(1))
         r_attr = (curses.color_pair(2) | curses.A_BOLD) if focus == 0 else curses.color_pair(1)
         s_attr = (curses.color_pair(2) | curses.A_BOLD) if focus == 1 else curses.color_pair(1)
-        safe_addstr(stdscr, top + 9, left + 3, "[ Reboot Now ]", r_attr)
-        safe_addstr(stdscr, top + 9, left + 22, "[ Exit to Shell ]", s_attr)
+        safe_addstr(stdscr, top + 9, left + 3, "[ 지금 재부팅 ]", r_attr)
+        safe_addstr(stdscr, top + 9, left + 24, "[ 복구 셸로 나가기 ]", s_attr)
         stdscr.refresh()
         ch = stdscr.getch()
         if ch in (curses.KEY_LEFT, curses.KEY_RIGHT, 9):
@@ -609,13 +640,13 @@ def run_tui(stdscr: "curses.window") -> str:
 
 def main() -> int:
     if os.geteuid() != 0:
-        sys.stderr.write("satronix-installer must be run as root.\n")
+        sys.stderr.write("satronix-installer는 root 권한으로 실행해야 합니다.\n")
         return 1
     if not os.path.exists(SQUASHFS_PATH):
-        sys.stderr.write(f"Live root filesystem image not found: {SQUASHFS_PATH}\n")
+        sys.stderr.write(f"라이브 시스템 이미지를 찾을 수 없습니다: {SQUASHFS_PATH}\n")
         return 1
     if not os.path.isdir("/sys/firmware/efi"):
-        sys.stderr.write("UEFI firmware mode is required (legacy BIOS is unsupported).\n")
+        sys.stderr.write("UEFI 부팅 모드만 지원됩니다.\n")
         return 1
 
     action = curses.wrapper(run_tui)

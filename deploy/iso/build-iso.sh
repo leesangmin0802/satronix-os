@@ -64,6 +64,7 @@ mkdir -p \
     config/includes.chroot/usr/local/sbin \
     config/includes.chroot/etc/systemd/system/multi-user.target.wants \
     config/includes.chroot/usr/share/satronix-os \
+    config/includes.chroot/usr/share/plymouth/themes/satronix \
     config/includes.binary/boot/grub \
     config/includes.binary/opt/satronix-apt \
     config/hooks/live
@@ -85,6 +86,10 @@ dosfstools
 e2fsprogs
 btrfs-progs
 python3
+fbterm
+fonts-nanum
+plymouth
+plymouth-themes
 whiptail
 PKGS
 
@@ -97,9 +102,25 @@ if [ ! -f "$ROOT_DIR/deploy/iso/assets/grub-background.png" ]; then
     echo "Missing GRUB background image: $ROOT_DIR/deploy/iso/assets/grub-background.png" >&2
     exit 1
 fi
+if [ ! -f "$ROOT_DIR/deploy/iso/assets/boot-splash.png" ]; then
+    echo "Missing boot splash image: $ROOT_DIR/deploy/iso/assets/boot-splash.png" >&2
+    exit 1
+fi
 install -m 0644 "$ROOT_DIR/deploy/iso/assets/grub-background.png" config/includes.chroot/usr/share/satronix-os/grub-background.png
 install -m 0644 "$ROOT_DIR/deploy/iso/assets/grub-background.png" config/includes.binary/boot/grub/grub-background.png
+install -m 0644 "$ROOT_DIR/deploy/iso/assets/boot-splash.png" config/includes.chroot/usr/share/plymouth/themes/satronix/boot-splash.png
+install -m 0644 "$ROOT_DIR/deploy/iso/plymouth/satronix.plymouth" config/includes.chroot/usr/share/plymouth/themes/satronix/satronix.plymouth
+install -m 0644 "$ROOT_DIR/deploy/iso/plymouth/satronix.script" config/includes.chroot/usr/share/plymouth/themes/satronix/satronix.script
 sed -e "s|@VERSION@|${VERSION}|g" "$ROOT_DIR/deploy/iso/grub/grub.cfg" > config/includes.binary/boot/grub/grub.cfg.in
+
+cat > config/hooks/live/010-plymouth.hook.chroot <<'HOOK'
+#!/bin/sh
+set -eu
+if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    plymouth-set-default-theme -R satronix || true
+fi
+HOOK
+chmod 0755 config/hooks/live/010-plymouth.hook.chroot
 
 cat > config/hooks/live/010-satronix-grub.hook.binary <<'HOOK'
 #!/bin/sh

@@ -72,27 +72,38 @@ func TestDebControlAndMaintainerScripts(t *testing.T) {
 
 func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 	root := repoRoot(t)
-	pngPath := filepath.Join(root, "deploy", "iso", "assets", "grub-background.png")
-	data, err := os.ReadFile(pngPath)
-	if err != nil {
-		t.Fatal(err)
+	for _, img := range []string{"grub-background.png", "boot-splash.png"} {
+		pngPath := filepath.Join(root, "deploy", "iso", "assets", img)
+		data, err := os.ReadFile(pngPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) < 29 || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) || string(data[12:16]) != "IHDR" {
+			t.Fatalf("invalid PNG header in %s", pngPath)
+		}
+		width := binary.BigEndian.Uint32(data[16:20])
+		height := binary.BigEndian.Uint32(data[20:24])
+		bitDepth := data[24]
+		interlace := data[28]
+		if width < 640 || height < 480 || bitDepth != 8 || interlace != 0 {
+			t.Fatalf("%s PNG must be >=640x480 8-bit non-interlaced, got %dx%d depth=%d interlace=%d", img, width, height, bitDepth, interlace)
+		}
 	}
-	if len(data) < 29 || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) || string(data[12:16]) != "IHDR" {
-		t.Fatalf("invalid PNG header in %s", pngPath)
+
+	plymouthCfg, err := os.ReadFile(filepath.Join(root, "deploy", "iso", "plymouth", "satronix.plymouth"))
+	if err != nil || !strings.Contains(string(plymouthCfg), "ModuleName=script") {
+		t.Fatalf("invalid plymouth theme config: %v", err)
 	}
-	width := binary.BigEndian.Uint32(data[16:20])
-	height := binary.BigEndian.Uint32(data[20:24])
-	bitDepth := data[24]
-	interlace := data[28]
-	if width < 640 || height < 480 || bitDepth != 8 || interlace != 0 {
-		t.Fatalf("GRUB PNG must be >=640x480 8-bit non-interlaced, got %dx%d depth=%d interlace=%d", width, height, bitDepth, interlace)
+	plymouthScript, err := os.ReadFile(filepath.Join(root, "deploy", "iso", "plymouth", "satronix.script"))
+	if err != nil || !strings.Contains(string(plymouthScript), "boot-splash.png") {
+		t.Fatalf("invalid plymouth script: %v", err)
 	}
 
 	grubCfg, err := os.ReadFile(filepath.Join(root, "deploy", "iso", "grub", "grub.cfg"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"background_image /boot/grub/grub-background.png", "satronix.autoinstall=1", "SatronixOS Developer @VERSION@ Installer"} {
+	for _, want := range []string{"background_image /boot/grub/grub-background.png", "satronix.autoinstall=1", "SatronixOS Developer @VERSION@ 설치", "quiet splash"} {
 		if !strings.Contains(string(grubCfg), want) {
 			t.Fatalf("grub.cfg missing %q", want)
 		}
@@ -104,7 +115,7 @@ func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	tui := string(tuiBytes)
-	for _, want := range []string{`x86_64`, `arm64-efi`, `live_disk`, `confirm_erase_modal`, `10-satronix-dhcp.yaml`, `grub-background.png`, `satronix-agent.service`, `satronix-api.service`} {
+	for _, want := range []string{`x86_64`, `arm64-efi`, `live_disk`, `confirm_erase_modal`, `10-satronix-dhcp.yaml`, `grub-background.png`, `--removable`, `plymouth-set-default-theme`, `satronix-agent.service`, `satronix-api.service`} {
 		if !strings.Contains(tui, want) {
 			t.Fatalf("TUI installer missing guard/feature %q", want)
 		}
@@ -121,6 +132,8 @@ assert mod.partition_path("/dev/nvme0n1", 2) == "/dev/nvme0n1p2"
 assert mod.grub_efi_target("x86_64") == "x86_64-efi"
 assert mod.grub_efi_target("aarch64") == "arm64-efi"
 assert mod.valid_hostname("satronix") and not mod.valid_hostname("../bad")
+assert mod.disp_width("한글ab") == 6
+assert mod.disp_width(mod.pad_disp("테스트", 10)) == 10
 disks = mod.parse_lsblk_disks('{"blockdevices":[{"name":"sda","type":"disk","size":480000000,"ro":false},{"name":"vda","type":"disk","size":34359738368,"ro":false,"tran":"virtio","model":"DiskA","children":[{"name":"vda1"}]},{"name":"loop0","type":"loop","size":100000}]}', live_disk="/dev/sda")
 assert len(disks) == 1 and disks[0].device == "/dev/vda" and disks[0].partitions == 1
 `

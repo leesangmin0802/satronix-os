@@ -334,7 +334,7 @@ def install_os(
                 f"grub-install --target={grub_target} --efi-directory=/boot/efi --bootloader-id=satronix --recheck\n"
                 f"grub-install --target={grub_target} --efi-directory=/boot/efi --removable --recheck\n"
                 "update-grub\n"
-                "systemctl enable systemd-networkd.service satronix-agent.service satronix-api.service || true\n"
+                "systemctl enable systemd-networkd.service systemd-timesyncd.service satronix-agent.service satronix-api.service || true\n"
             )
             run_cmd(["chroot", TARGET_ROOT, "/bin/sh", "-eu", "-c", chroot_script])
             run_cmd(["sync"], check=False)

@@ -330,6 +330,27 @@ export function SetupWizard({
     return () => { cancelled = true; };
   }, [stableExpire]);
 
+  async function readWizardError(res: Response): Promise<string> {
+    try {
+      const body = (await res.json()) as { code?: string };
+      switch (body.code) {
+        case "invalid_timezone":
+          return ko.timeErrInvalidTimezone;
+        case "invalid_ntp_server":
+          return ko.timeErrInvalidNtp;
+        case "time_config_changed":
+          return ko.timeErrConflict;
+        case "time_apply_failed":
+        case "time_unavailable":
+          return ko.timeErrFailed;
+        default:
+          return body.code ? `${ko.wizardErrFailed} (${body.code})` : ko.wizardErrFailed;
+      }
+    } catch {
+      return ko.wizardErrFailed;
+    }
+  }
+
   async function applyHostname() {
     setBusy(true);
     setError("");
@@ -348,7 +369,7 @@ export function SetupWizard({
         return;
       }
       if (!res.ok) {
-        setError(ko.wizardErrFailed);
+        setError(await readWizardError(res));
         return;
       }
       setStep(3);
@@ -377,7 +398,7 @@ export function SetupWizard({
         return;
       }
       if (!res.ok) {
-        setError(ko.wizardErrFailed);
+        setError(await readWizardError(res));
         return;
       }
       setStep(4);
@@ -406,7 +427,7 @@ export function SetupWizard({
         return;
       }
       if (!res.ok) {
-        setError(ko.wizardErrFailed);
+        setError(await readWizardError(res));
         return;
       }
       onComplete((await res.json()) as SessionInfo);

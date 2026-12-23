@@ -76,6 +76,8 @@ live-boot
 live-config
 live-config-systemd
 systemd-sysv
+systemd-timesyncd
+tzdata
 $GRUB_PKG
 $GRUB_BIN_PKG
 efibootmgr

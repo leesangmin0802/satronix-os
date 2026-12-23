@@ -6,7 +6,7 @@ Priority: optional
 Maintainer: SatronixOS Maintainers <maintainers@satronix.local>
 Homepage: https://github.com/leesangmin0802/satronix-os
 Installed-Size: @INSTALLED_SIZE@
-Depends: systemd, util-linux, udev, btrfs-progs, mdadm, curl, iproute2, samba, samba-vfs-modules, smbclient, restic, smartmontools, netplan.io, avahi-daemon, libnss-mdns, nftables, lynis, debsecan, unattended-upgrades, openssh-server, ca-certificates, acl, passwd
+Depends: systemd, systemd-timesyncd, tzdata, util-linux, udev, btrfs-progs, mdadm, curl, iproute2, samba, samba-vfs-modules, smbclient, restic, smartmontools, netplan.io, avahi-daemon, libnss-mdns, nftables, lynis, debsecan, unattended-upgrades, openssh-server, ca-certificates, acl, passwd
 Recommends: docker.io, docker-cli, docker-compose
 Description: Lightweight Debian 13 server management console and privileged agent
  SatronixOS provides a browser-based server administration interface and a

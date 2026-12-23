@@ -92,6 +92,24 @@ func TestDebControlAndMaintainerScripts(t *testing.T) {
 		t.Fatalf("profile boot check missing 10-satronix --art banner")
 	}
 
+	control, err := os.ReadFile(filepath.Join(root, "deploy", "deb", "control.in"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"systemd-timesyncd", "tzdata"} {
+		if !strings.Contains(string(control), want) {
+			t.Fatalf("control.in missing dependency %q", want)
+		}
+	}
+
+	buildISO, err := os.ReadFile(filepath.Join(root, "deploy", "iso", "build-iso.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(buildISO), "systemd-timesyncd") {
+		t.Fatalf("build-iso.sh missing systemd-timesyncd package")
+	}
+
 	tuiPath := filepath.Join(root, "deploy", "iso", "satronix-installer-tui.py")
 	if out, err := exec.Command("python3", "-m", "py_compile", tuiPath).CombinedOutput(); err != nil {
 		t.Fatalf("python syntax error in %s: %v\n%s", tuiPath, err, string(out))
@@ -161,6 +179,24 @@ func TestGRUBAssetsAndInstallerSafety(t *testing.T) {
 	}
 	if !strings.Contains(string(profileChk), "10-satronix --art") {
 		t.Fatalf("profile boot check missing 10-satronix --art banner")
+	}
+
+	control, err := os.ReadFile(filepath.Join(root, "deploy", "deb", "control.in"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"systemd-timesyncd", "tzdata"} {
+		if !strings.Contains(string(control), want) {
+			t.Fatalf("control.in missing dependency %q", want)
+		}
+	}
+
+	buildISO, err := os.ReadFile(filepath.Join(root, "deploy", "iso", "build-iso.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(buildISO), "systemd-timesyncd") {
+		t.Fatalf("build-iso.sh missing systemd-timesyncd package")
 	}
 
 	tuiPath := filepath.Join(root, "deploy", "iso", "satronix-installer-tui.py")

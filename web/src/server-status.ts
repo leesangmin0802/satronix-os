@@ -32,6 +32,7 @@ export type ServerStatus = {
   uptimeSeconds: number | null;
   ipAddresses: string[];
   cpu: { cores: number; usagePercent: number | null };
+  loadAverage?: { one: number; five: number; fifteen: number };
   memory: {
     totalBytes: number;
     usedBytes: number;
@@ -42,6 +43,7 @@ export type ServerStatus = {
     swapUsedBytes?: number;
   } | null;
   network: { receiveBytesPerSecond: number | null; transmitBytesPerSecond: number | null } | null;
+  diskIO?: { readBytesPerSecond: number | null; writeBytesPerSecond: number | null };
   details?: SystemDetails;
 };
 

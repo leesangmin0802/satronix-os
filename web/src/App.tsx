@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CommandPalette } from "./command-palette";
 import { Dashboard } from "./dashboard";
+import { ToastProvider } from "./toast";
 import { Sidebar, packageContainersFromHash, pageFromHash, type Page } from "./navigation";
 import { SystemInformation } from "./system-information";
 import { SettingsPage } from "./settings-pages";
@@ -77,6 +78,7 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
   function toggleSidebar() { if (!pointerInside) setManualExpanded((expanded) => !expanded); }
 
   return (
+    <ToastProvider>
     <div className={`layout${sidebarExpanded ? " sidebar-expanded" : ""}`}>
       {narrow && <button className="sidebar-backdrop" tabIndex={-1} aria-label={ko.collapseSidebar} aria-hidden={!sidebarExpanded} onClick={closeSidebar} />}
       <Sidebar page={page} expanded={sidebarExpanded} brandButton={brandButton} onToggle={toggleSidebar} onExpand={() => setManualExpanded(true)} onHoverChange={changeHover}
@@ -90,5 +92,6 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
       </main>
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
+    </ToastProvider>
   );
 }

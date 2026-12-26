@@ -20,9 +20,22 @@ type Snapshot struct {
 	UptimeSeconds   *uint64       `json:"uptimeSeconds"`
 	IPAddresses     []string      `json:"ipAddresses"`
 	CPU             CPU           `json:"cpu"`
+	LoadAverage     *LoadAverage  `json:"loadAverage,omitempty"`
 	Memory          *Memory       `json:"memory"`
 	Network         *Network      `json:"network"`
+	DiskIO          *DiskIO       `json:"diskIO,omitempty"`
 	Details         SystemDetails `json:"details"`
+}
+
+type LoadAverage struct {
+	One     float64 `json:"one"`
+	Five    float64 `json:"five"`
+	Fifteen float64 `json:"fifteen"`
+}
+
+type DiskIO struct {
+	ReadBytesPerSecond  *float64 `json:"readBytesPerSecond"`
+	WriteBytesPerSecond *float64 `json:"writeBytesPerSecond"`
 }
 
 type CPU struct {
@@ -55,15 +68,22 @@ type networkCounters struct {
 	transmitted uint64
 }
 
+type diskIOCounters struct {
+	readBytes  uint64
+	writeBytes uint64
+}
+
 // Sampler retains the previous counters to calculate usage and rates. All
 // samples are collected under one lock so simultaneous requests stay consistent.
 type Sampler struct {
-	root      fs.FS
-	now       func() time.Time
-	mu        sync.Mutex
-	lastCPU   *cpuCounters
-	lastNet   *networkCounters
-	lastNetAt time.Time
+	root       fs.FS
+	now        func() time.Time
+	mu         sync.Mutex
+	lastCPU    *cpuCounters
+	lastNet    *networkCounters
+	lastNetAt  time.Time
+	lastDisk   *diskIOCounters
+	lastDiskAt time.Time
 }
 
 func NewSampler(root fs.FS) *Sampler {
@@ -91,8 +111,10 @@ func (s *Sampler) Snapshot() Snapshot {
 		UptimeSeconds:   parseUptime(s.read("proc/uptime")),
 		IPAddresses:     ipAddresses(details.Network.Interfaces),
 		CPU:             s.cpu(),
+		LoadAverage:     parseLoadAverage(s.read("proc/loadavg")),
 		Memory:          parseMemory(s.read("proc/meminfo")),
 		Network:         s.network(),
+		DiskIO:          s.diskIO(),
 		Details:         details,
 	}
 }
@@ -247,6 +269,86 @@ func (s *Sampler) network() *Network {
 		transmitted := float64(current.transmitted-previous.transmitted) / elapsed
 		result.ReceiveBytesPerSecond = &received
 		result.TransmitBytesPerSecond = &transmitted
+	}
+	return result
+}
+
+func parseLoadAverage(data string) *LoadAverage {
+	fields := strings.Fields(data)
+	if len(fields) < 3 {
+		return nil
+	}
+	one, err1 := strconv.ParseFloat(fields[0], 64)
+	five, err2 := strconv.ParseFloat(fields[1], 64)
+	fifteen, err3 := strconv.ParseFloat(fields[2], 64)
+	if err1 != nil || err2 != nil || err3 != nil ||
+		math.IsNaN(one) || math.IsInf(one, 0) || one < 0 ||
+		math.IsNaN(five) || math.IsInf(five, 0) || five < 0 ||
+		math.IsNaN(fifteen) || math.IsInf(fifteen, 0) || fifteen < 0 {
+		return nil
+	}
+	return &LoadAverage{One: one, Five: five, Fifteen: fifteen}
+}
+
+func isWholeDiskName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, skip := range []string{"loop", "ram", "sr", "fd", "dm-", "md", "zram"} {
+		if strings.HasPrefix(name, skip) {
+			return false
+		}
+	}
+	if strings.HasPrefix(name, "nvme") || strings.HasPrefix(name, "mmcblk") {
+		return !strings.Contains(name, "p") || (strings.HasPrefix(name, "nvme") && strings.Count(name, "p") == 0)
+	}
+	// Classic sd*/vd*/xvd*/hd*: whole disk ends with a letter, partitions end with digits.
+	last := name[len(name)-1]
+	return last < '0' || last > '9'
+}
+
+func parseDiskStats(data string) *diskIOCounters {
+	var counters diskIOCounters
+	found := false
+	for _, line := range strings.Split(data, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 10 {
+			continue
+		}
+		if !isWholeDiskName(fields[2]) {
+			continue
+		}
+		readSectors, err1 := strconv.ParseUint(fields[5], 10, 64)
+		writeSectors, err2 := strconv.ParseUint(fields[9], 10, 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		counters.readBytes += readSectors * 512
+		counters.writeBytes += writeSectors * 512
+		found = true
+	}
+	if !found {
+		return nil
+	}
+	return &counters
+}
+
+func (s *Sampler) diskIO() *DiskIO {
+	current := parseDiskStats(s.read("proc/diskstats"))
+	previous := s.lastDisk
+	now := s.now()
+	elapsed := now.Sub(s.lastDiskAt).Seconds()
+	s.lastDisk = current
+	s.lastDiskAt = now
+	if current == nil {
+		return nil
+	}
+	result := &DiskIO{}
+	if previous != nil && elapsed > 0 && current.readBytes >= previous.readBytes && current.writeBytes >= previous.writeBytes {
+		readRate := float64(current.readBytes-previous.readBytes) / elapsed
+		writeRate := float64(current.writeBytes-previous.writeBytes) / elapsed
+		result.ReadBytesPerSecond = &readRate
+		result.WriteBytesPerSecond = &writeRate
 	}
 	return result
 }

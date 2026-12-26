@@ -40,6 +40,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
 import { ContainersDialog } from "./docker";
 import { PageSkeleton, StatusKpiStrip } from "./ui-helpers";
+import { useToast } from "./toast";
 import { packageContainersFromHash } from "./navigation";
 import {
   AvailableUpdatesDialog,
@@ -355,6 +356,7 @@ export function PackageManager({
   onDismissRefreshFeedback?: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "updatable" | "latest">("all");
   const installedApps: {
     id: string;
     name: string;
@@ -380,15 +382,25 @@ export function PackageManager({
       keywords: "",
       packages: otherPackages,
     });
-  const filtered = installedApps.filter((item) =>
-    matches(
-      query,
-      item.name,
-      item.description,
-      item.keywords,
-      ...item.packages.flatMap(({ name, version }) => [name, version]),
-    ),
-  );
+  const filtered = installedApps
+    .map((item) => ({
+      ...item,
+      packages: item.packages.filter((pkg) => {
+        if (statusFilter === "latest") return isPackageLatest(pkg);
+        if (statusFilter === "updatable") return !isPackageLatest(pkg);
+        return true;
+      }),
+    }))
+    .filter((item) => item.packages.length > 0)
+    .filter((item) =>
+      matches(
+        query,
+        item.name,
+        item.description,
+        item.keywords,
+        ...item.packages.flatMap(({ name, version }) => [name, version]),
+      ),
+    );
   const latestCount = inventory.packages.filter((item) => isPackageLatest(item)).length;
   const updatableCount = Math.max(0, inventory.packages.length - latestCount);
   const toolbar = (
@@ -433,13 +445,37 @@ export function PackageManager({
         />
       )}
       <section aria-label={ko.installedPackages}>
-        <div className="package-list-heading">
-          <h2>{ko.installedPackages}</h2>
+        <div className="package-list-heading-row">
+          <div className="package-list-heading">
+            <h2>{ko.installedPackages}</h2>
+            {inventory.state === "ready" && (
+              <span>
+                {inventory.packages.length}
+                {ko.packageCount}
+              </span>
+            )}
+          </div>
           {inventory.state === "ready" && (
-            <span>
-              {inventory.packages.length}
-              {ko.packageCount}
-            </span>
+            <div className="package-filter-pills" role="group" aria-label={ko.installedPackages}>
+              {(
+                [
+                  { id: "all", label: ko.packageFilterAll, count: inventory.packages.length },
+                  { id: "updatable", label: ko.packageFilterUpdatable, count: updatableCount },
+                  { id: "latest", label: ko.packageFilterLatest, count: latestCount },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={`package-filter-pill${statusFilter === chip.id ? " active" : ""}`}
+                  aria-pressed={statusFilter === chip.id}
+                  onClick={() => setStatusFilter(chip.id)}
+                >
+                  <span>{chip.label}</span>
+                  <strong>{chip.count}</strong>
+                </button>
+              ))}
+            </div>
           )}
         </div>
         {inventory.state === "pending" ? (
@@ -528,10 +564,19 @@ export function PackagesPage({
   showContainers?: boolean;
 }) {
   const manager = usePackageControl();
+  const toast = useToast();
   const [containersOpen, setContainersOpen] = useState(showContainers);
   useEffect(() => {
     setContainersOpen(showContainers);
   }, [showContainers]);
+  useEffect(() => {
+    if (!manager.refreshFeedback) return;
+    if (manager.refreshFeedback.variant === "success") {
+      toast.success(manager.refreshFeedback.message);
+    } else {
+      toast.info(manager.refreshFeedback.message);
+    }
+  }, [manager.refreshFeedback, toast]);
   function handleContainersOpenChange(open: boolean) {
     setContainersOpen(open);
     if (!open && typeof window !== "undefined" && packageContainersFromHash(window.location.hash)) {

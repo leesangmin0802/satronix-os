@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Cpu, MemoryStick, ArrowDownToLine, ArrowUpFromLine, HardDrive, Bell, CircleAlert, Server, Network, Search, Thermometer, Clock, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Cpu, MemoryStick, ArrowDownToLine, ArrowUpFromLine, HardDrive, Bell, CircleAlert, Server, Network, Search, Thermometer, Clock, Gauge, type LucideIcon } from "lucide-react";
 import { Progress } from "./components/ui/progress";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -17,6 +17,7 @@ import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
 import { ThemeToggle } from "./theme";
 import { CopyButton } from "./ui-helpers";
 import { ProcessMonitorPanel, type ProcessSnapshot } from "./processes";
+import { PowerDialog, ServiceControlDialog } from "./system-controls";
 
 export type SystemAlertItem = {
   id: string;
@@ -61,29 +62,32 @@ const protocolLabels: Record<string, string> = {
   sftp: ko.dashboardProtocolSftp,
 };
 
-function useDashboardOverview(enabled: boolean): DashboardOverview | null {
+function useDashboardOverview(enabled: boolean): { overview: DashboardOverview | null; reload: () => void } {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/system/overview", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+      if (!res.ok) return;
+      const data = (await res.json()) as DashboardOverview;
+      if (data?.services) setOverview(data);
+    } catch {
+      // Ignore transient background fetch error on dashboard overview.
+    }
+  }, []);
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
-    async function load() {
-      try {
-        const res = await fetch("/api/system/overview", { cache: "no-store", signal: AbortSignal.timeout(4000) });
-        if (!res.ok) return;
-        const data = (await res.json()) as DashboardOverview;
-        if (!stopped && data?.services) setOverview(data);
-      } catch {
-        // Ignore transient background fetch error on dashboard overview.
-      }
+    async function run() {
+      if (!stopped) await load();
     }
-    void load();
-    const timer = setInterval(() => void load(), 5000);
+    void run();
+    const timer = setInterval(() => void run(), 5000);
     return () => {
       stopped = true;
       clearInterval(timer);
     };
-  }, [enabled]);
-  return overview;
+  }, [enabled, load]);
+  return { overview, reload: () => void load() };
 }
 
 function Metric({ title, value, unit, icon: Icon, detail, percent }: {
@@ -128,7 +132,7 @@ export function Dashboard({
   onOpenCommandPalette?: () => void;
   onSessionExpired?: () => void;
 }) {
-  const fetchedOverview = useDashboardOverview(initialOverview === undefined);
+  const { overview: fetchedOverview, reload: reloadOverview } = useDashboardOverview(initialOverview === undefined);
   const overview = initialOverview !== undefined ? initialOverview : fetchedOverview;
   const cpu = status?.cpu;
   const memory = status?.memory;
@@ -175,11 +179,25 @@ export function Dashboard({
     (overview?.security?.rebootRequired ? 1 : 0) +
     (overview?.security && overview.security.securityPendingCount > 0 ? 1 : 0) +
     (overview?.security && overview.security.fixableCveCount > 0 ? 1 : 0);
+  const swapDetail =
+    memory && memory.swapTotalBytes != null && memory.swapTotalBytes > 0
+      ? `${ko.dashboardSwapLabel} ${formatCapacity(memory.swapUsedBytes ?? 0, "MB")} / ${formatCapacity(memory.swapTotalBytes, "MB")} MB`
+      : null;
   const memDetail = memory
-    ? memory.cachedBytes != null
-      ? `/ ${formatCapacity(memory.totalBytes, "MB")} MB · 캐시 ${formatCapacity(memory.cachedBytes, "MB")} MB`
-      : `/ ${formatCapacity(memory.totalBytes, "MB")} MB`
+    ? [
+        `/ ${formatCapacity(memory.totalBytes, "MB")} MB`,
+        memory.cachedBytes != null ? `캐시 ${formatCapacity(memory.cachedBytes, "MB")} MB` : null,
+        swapDetail,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : undefined;
+  const loadAvg = status?.loadAverage;
+  const diskIO = status?.diskIO;
+  const diskIOSummary =
+    diskIO && diskIO.readBytesPerSecond != null && diskIO.writeBytesPerSecond != null
+      ? `R ${formatNetworkRate(diskIO.readBytesPerSecond)} / W ${formatNetworkRate(diskIO.writeBytesPerSecond)} KB/s`
+      : null;
 
   return (
     <>
@@ -196,6 +214,7 @@ export function Dashboard({
             </Button>
           )}
           <ThemeToggle compact />
+          <PowerDialog onSessionExpired={onSessionExpired} />
           {onLogout && <LogoutButton size="sm" onLogout={onLogout} />}
         </div>
       </div>
@@ -218,6 +237,13 @@ export function Dashboard({
             <span className="summary-label"><Thermometer size={12} aria-hidden="true" />{ko.summaryCpuTemp}</span>
             <strong className="summary-value">{cpuTemp != null ? `${formatNumber(cpuTemp)} °C` : "—"}</strong>
             <span className="summary-sub">{smartReports.length > 0 ? `${ko.dashboardSmartOk} ${smartHealthyCount}${smartWarnCount > 0 ? ` · ${ko.dashboardSmartWarn} ${smartWarnCount}` : ""}` : `${status.cpu.cores}${ko.cpuCores}`}</span>
+          </div>
+          <div className="summary-cell">
+            <span className="summary-label"><Gauge size={12} aria-hidden="true" />{ko.summaryLoadAvg}</span>
+            <strong className="summary-value">
+              {loadAvg ? `${loadAvg.one.toFixed(2)} · ${loadAvg.five.toFixed(2)} · ${loadAvg.fifteen.toFixed(2)}` : "—"}
+            </strong>
+            <span className="summary-sub">{diskIOSummary ? `${ko.summaryDiskIO} ${diskIOSummary}` : `${ko.summaryDiskIO} —`}</span>
           </div>
           <div className="summary-cell summary-cell-action">
             <a className="summary-detail-link" href="#/system/info">{ko.summaryDetailsLink} →</a>
@@ -298,7 +324,7 @@ export function Dashboard({
             </div>
           </div>
         </CardPanel></Card>
-        <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Server size={18} />{ko.services}</CardTitle></CardHeader><CardPanel>
+        <Card className="dashboard-panel"><CardHeader className="flex-row items-center justify-between gap-2"><CardTitle render={<h2 />}><Server size={18} />{ko.services}</CardTitle><ServiceControlDialog onChanged={reloadOverview} onSessionExpired={onSessionExpired} /></CardHeader><CardPanel>
           <ul className="service-list service-grid-2">{serviceRows.map(({ name, active, href }) => (
             <li key={name}>
               <a href={href} className="service-row-link">

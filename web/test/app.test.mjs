@@ -850,3 +850,40 @@ test("sub-page context navigation preserves all peer routes across storage, file
     assert.ok(pkgMarkup.includes(label), label);
   }
 });
+
+test("phase 2 adds power control, service control, load average, swap, disk IO, and package filter pills", () => {
+  const richStatus = {
+    ...status,
+    loadAverage: { one: 0.42, five: 0.35, fifteen: 0.28 },
+    memory: {
+      ...status.memory,
+      swapTotalBytes: 512_000_000,
+      swapUsedBytes: 64_000_000,
+    },
+    diskIO: { readBytesPerSecond: 12_500, writeBytesPerSecond: 4_000 },
+  };
+  const dashMarkup = renderToStaticMarkup(createElement(dashboard.Dashboard, {
+    insecure: false,
+    connection: "connected",
+    status: richStatus,
+    storage,
+    onLogout: async () => {},
+  }));
+  for (const text of ["전원", "서비스 제어", "부하 평균", "0.42 · 0.35 · 0.28", "디스크 I/O", "R 12.5 / W 4 KB/s", "스왑 64 / 512 MB"]) {
+    assert.ok(dashMarkup.includes(text), `missing on dashboard: ${text}`);
+  }
+
+  const pkgMarkup = renderToStaticMarkup(createElement(packages.PackageManager, {
+    inventory: {
+      state: "ready",
+      packages: [
+        { name: "docker.io", version: "26.1.0", candidate: "26.1.0", application: "docker" },
+        { name: "nginx", version: "1.26.0", candidate: "1.26.3", application: "web-server" },
+      ],
+    },
+    onRetry: () => {},
+  }));
+  for (const text of ["전체", "업데이트 가능", "최신", "package-filter-pills"]) {
+    assert.ok(pkgMarkup.includes(text), `missing on packages: ${text}`);
+  }
+});

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -24,6 +26,12 @@ type systemService interface {
 
 type externalUnmountService interface {
 	UnmountExternalDevice(context.Context, systemadmin.UnmountDeviceRequest) (systemadmin.ExternalDevicesSnapshot, error)
+}
+
+type systemPowerAndServiceControl interface {
+	SystemPower(context.Context, systemadmin.PowerRequest) error
+	SystemServices(context.Context) (systemadmin.ManagedServicesSnapshot, error)
+	ControlSystemService(context.Context, string, systemadmin.ServiceActionRequest) (systemadmin.ManagedServicesSnapshot, error)
 }
 
 func registerSystem(mux *http.ServeMux, authentication *auth.Service, service systemService) {
@@ -144,6 +152,70 @@ func registerSystem(mux *http.ServeMux, authentication *auth.Service, service sy
 			return
 		}
 		snap, err := service.SystemLogs(r.Context(), q)
+		systemadmin.Reply(w, http.StatusOK, snap, err)
+	})
+	ctrl, _ := service.(systemPowerAndServiceControl)
+	mux.HandleFunc("POST /api/system/power", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Action          string `json:"action"`
+			CurrentPassword string `json:"currentPassword"`
+		}
+		if !auth.ReadJSONRequest(w, r, &req) {
+			return
+		}
+		powerReq := systemadmin.PowerRequest{Action: req.Action}
+		if err := powerReq.Validate(); err != nil {
+			systemadmin.Reply(w, 0, nil, err)
+			return
+		}
+		if err := authentication.VerifyAdminPassword(auth.TokenFromRequest(r), req.CurrentPassword); err != nil {
+			var locked auth.LockedError
+			if errors.As(err, &locked) {
+				w.Header().Set("Retry-After", strconv.Itoa(locked.RetryAfter))
+				systemadmin.Reply(w, 0, nil, storage.Failed("login_locked"))
+				return
+			}
+			systemadmin.Reply(w, 0, nil, storage.Failed("power_password_invalid"))
+			return
+		}
+		if ctrl == nil {
+			systemadmin.Reply(w, 0, nil, storage.Failed("system_unavailable"))
+			return
+		}
+		if err := ctrl.SystemPower(r.Context(), powerReq); err != nil {
+			systemadmin.Reply(w, 0, nil, err)
+			return
+		}
+		log.Printf("system: power action=%q executed ip=%q", powerReq.Action, auth.NormalizeClientIP(r.RemoteAddr))
+		systemadmin.Reply(w, http.StatusAccepted, map[string]any{"accepted": true, "action": powerReq.Action}, nil)
+	})
+	mux.HandleFunc("GET /api/system/services", func(w http.ResponseWriter, r *http.Request) {
+		if ctrl == nil {
+			systemadmin.Reply(w, 0, nil, storage.Failed("system_unavailable"))
+			return
+		}
+		snap, err := ctrl.SystemServices(r.Context())
+		systemadmin.Reply(w, http.StatusOK, snap, err)
+	})
+	mux.HandleFunc("POST /api/system/services/{unit}", func(w http.ResponseWriter, r *http.Request) {
+		unit := r.PathValue("unit")
+		if _, ok := systemadmin.FindManagedService(unit); !ok {
+			systemadmin.Reply(w, 0, nil, storage.Failed("service_not_allowed"))
+			return
+		}
+		var req systemadmin.ServiceActionRequest
+		if !auth.ReadJSONRequest(w, r, &req) {
+			return
+		}
+		if err := req.Validate(); err != nil {
+			systemadmin.Reply(w, 0, nil, err)
+			return
+		}
+		if ctrl == nil {
+			systemadmin.Reply(w, 0, nil, storage.Failed("system_unavailable"))
+			return
+		}
+		snap, err := ctrl.ControlSystemService(r.Context(), unit, req)
 		systemadmin.Reply(w, http.StatusOK, snap, err)
 	})
 }

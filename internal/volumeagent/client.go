@@ -427,6 +427,20 @@ func (c *Client) SystemLogs(ctx context.Context, q systemadmin.LogQuery) (system
 	err := c.request(ctx, http.MethodGet, path, nil, &snap)
 	return snap, err
 }
+func (c *Client) SystemPower(ctx context.Context, req systemadmin.PowerRequest) error {
+	var ack map[string]any
+	return c.request(ctx, http.MethodPost, "/system/power", req, &ack)
+}
+func (c *Client) SystemServices(ctx context.Context) (systemadmin.ManagedServicesSnapshot, error) {
+	var snap systemadmin.ManagedServicesSnapshot
+	err := c.request(ctx, http.MethodGet, "/system/services", nil, &snap)
+	return snap, err
+}
+func (c *Client) ControlSystemService(ctx context.Context, unit string, req systemadmin.ServiceActionRequest) (systemadmin.ManagedServicesSnapshot, error) {
+	var snap systemadmin.ManagedServicesSnapshot
+	err := c.request(ctx, http.MethodPost, "/system/services/"+url.PathEscape(unit), req, &snap)
+	return snap, err
+}
 
 func (c *Client) TLS(ctx context.Context) (tlsadmin.Snapshot, error) {
 	var snap tlsadmin.Snapshot

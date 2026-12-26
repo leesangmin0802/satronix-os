@@ -5,6 +5,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { SectionNav } from "./section-nav";
 import {
   Archive,
   Download,
@@ -975,6 +976,7 @@ export function BackupPage() {
           {ko.refreshStorage}
         </Button>
       </div>
+      <SectionNav page="data-backup" />
       {error && (
         <Alert variant="error" className="mb-4">
           <AlertTitle>{error}</AlertTitle>

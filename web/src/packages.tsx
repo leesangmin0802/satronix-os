@@ -7,6 +7,7 @@ import {
 } from "./components/ui/empty";
 import { Input } from "./components/ui/input";
 import { useEffect, useState, type ChangeEvent } from "react";
+import { PackageSectionNav } from "./section-nav";
 import {
   Dialog,
   DialogTrigger,
@@ -411,6 +412,7 @@ export function PackageManager({
         </div>
         {toolbar}
       </div>
+      <PackageSectionNav active="packages" />
       {refreshFeedback && (
         <Alert variant={refreshFeedback.variant} className="mb-4 flex items-center justify-between gap-3">
           <AlertTitle>{refreshFeedback.message}</AlertTitle>

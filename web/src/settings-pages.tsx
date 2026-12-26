@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SectionNav } from "./section-nav";
 import { FileManagerPage } from "./file-manager";
 import { BackupPage } from "./backup";
 import { SharingPage } from "./sharing";
@@ -84,6 +85,7 @@ export function SettingsPage({
           <p>{descriptions[page]}</p>
         </div>
       </div>
+      <SectionNav page={page} />
       <div className={`info-stack${narrowClass}`}>{content}</div>
     </>
   );

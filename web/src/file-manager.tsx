@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { SectionNav } from "./section-nav";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -1355,6 +1356,7 @@ export function FileManagerPage({
           </Badge>
         )}
       </div>
+      {!fileUser && <SectionNav page="file-manager" />}
       {error && (
         <Alert variant="error" className="mb-4">
           <AlertTitle>{error}</AlertTitle>

@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { Cpu, MemoryStick, ArrowDownToLine, ArrowUpFromLine, HardDrive, Bell, CircleAlert, Server, Network, type LucideIcon } from "lucide-react";
+import { Cpu, MemoryStick, ArrowDownToLine, ArrowUpFromLine, HardDrive, Bell, CircleAlert, Server, Network, Search, Thermometer, Clock, type LucideIcon } from "lucide-react";
 import { Progress } from "./components/ui/progress";
 import { Badge } from "./components/ui/badge";
+import { Button } from "./components/ui/button";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
-import { formatCapacity } from "./capacity";
+import { formatCapacity, formatStorageCapacity } from "./capacity";
 import { LogoutButton, type AdminActions } from "./auth";
 import { LiveChart } from "./live-chart";
 import { ko } from "./messages";
-import { connectionLabels, formatNetworkRate, formatNumber } from "./status-format";
+import { connectionLabels, formatNetworkRate, formatNumber, formatUptime } from "./status-format";
 import type { ConnectionState, ServerStatus, StatusSample } from "./server-status";
 import type { StorageView } from "./storage";
 import { SmartAlerts, type SmartView } from "./smart";
@@ -112,6 +113,7 @@ export function Dashboard({
   overview: initialOverview,
   processes: initialProcesses,
   onLogout,
+  onOpenCommandPalette,
   onSessionExpired,
 }: {
   insecure: boolean;
@@ -123,6 +125,7 @@ export function Dashboard({
   overview?: DashboardOverview | null;
   processes?: ProcessSnapshot | null;
   onLogout?: AdminActions["onLogout"];
+  onOpenCommandPalette?: () => void;
   onSessionExpired?: () => void;
 }) {
   const fetchedOverview = useDashboardOverview(initialOverview === undefined);
@@ -137,7 +140,13 @@ export function Dashboard({
   const dataDrives = inventory?.drives.filter((drive) => drive.role === "data") ?? [];
   const rawCapacity = inventory?.systemIdentified && dataDrives.every((drive) => drive.sizeBytes != null) && (dataDrives.length > 0 || !inventory.drives.some((drive) => drive.role === "unknown"))
     ? dataDrives.reduce((total, drive) => total + (drive.sizeBytes ?? 0), 0) : null;
-  const dataVolumeCount = inventory?.volumes.filter((volume) => volume.role === "data").length ?? 0;
+  const dataVolumes = inventory?.volumes.filter((volume) => volume.role === "data") ?? [];
+  const dataVolumeCount = dataVolumes.length;
+  const smartReports = smart?.snapshot?.reports ?? [];
+  const smartHealthyCount = smartReports.filter((r) => r.state === "healthy").length;
+  const smartWarnCount = smartReports.filter((r) => r.state === "warning" || r.state === "failing").length;
+  const cpuTemp = status?.details?.hardware?.cpuTemperatureC;
+  const productVersion = status?.details?.productVersion;
 
   const serviceRows = [
     { name: ko.smb, active: overview?.services.smb, href: "#/files/services" },
@@ -179,10 +188,42 @@ export function Dashboard({
         <div className="dashboard-status">
           {lastSample && <span className="last-sample">{ko.lastUpdated} {timeFormatter.format(lastSample.timestamp)}</span>}
           <Badge variant={connection === "connected" ? "success" : "secondary"} size="lg"><span className="status-dot" />{connectionLabels[connection]}</Badge>
+          {onOpenCommandPalette && (
+            <Button type="button" variant="outline" size="sm" className="cmd-trigger-btn" onClick={onOpenCommandPalette}>
+              <Search size={14} aria-hidden="true" />
+              <span>{ko.cmdButton}</span>
+              <kbd className="cmd-kbd">⌘K</kbd>
+            </Button>
+          )}
           <ThemeToggle compact />
           {onLogout && <LogoutButton size="sm" onLogout={onLogout} />}
         </div>
       </div>
+      {status && (
+        <section className="system-summary-strip" aria-label={ko.systemInfo}>
+          <div className="summary-cell">
+            <span className="summary-label">{ko.summarySystem}</span>
+            <strong className="summary-value">
+              {status.hostname}
+              {productVersion && <Badge variant="outline" className="summary-version">{productVersion}</Badge>}
+            </strong>
+            <span className="summary-sub">{status.operatingSystem} · {status.architecture}</span>
+          </div>
+          <div className="summary-cell">
+            <span className="summary-label"><Clock size={12} aria-hidden="true" />{ko.summaryUptime}</span>
+            <strong className="summary-value">{formatUptime(status.uptimeSeconds)}</strong>
+            <span className="summary-sub">{status.details?.hardware?.cpuModel || `${status.cpu.cores}${ko.cpuCores}`}</span>
+          </div>
+          <div className="summary-cell">
+            <span className="summary-label"><Thermometer size={12} aria-hidden="true" />{ko.summaryCpuTemp}</span>
+            <strong className="summary-value">{cpuTemp != null ? `${formatNumber(cpuTemp)} °C` : "—"}</strong>
+            <span className="summary-sub">{smartReports.length > 0 ? `${ko.dashboardSmartOk} ${smartHealthyCount}${smartWarnCount > 0 ? ` · ${ko.dashboardSmartWarn} ${smartWarnCount}` : ""}` : `${status.cpu.cores}${ko.cpuCores}`}</span>
+          </div>
+          <div className="summary-cell summary-cell-action">
+            <a className="summary-detail-link" href="#/system/info">{ko.summaryDetailsLink} →</a>
+          </div>
+        </section>
+      )}
       {insecure && <Alert variant="warning" className="mb-5"><CircleAlert size={17} aria-hidden="true"/><AlertTitle>{ko.httpTitle}</AlertTitle><AlertDescription>{ko.httpWarning}</AlertDescription></Alert>}
       {overview?.security?.rebootRequired && (
         <Alert variant="warning" className="mb-5">
@@ -219,15 +260,52 @@ export function Dashboard({
       </section>
       <div className="dashboard-bottom">
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><HardDrive size={18} />{ko.storage}</CardTitle></CardHeader><CardPanel>
-          <p className="metric-detail">{ko.dataDiskCapacity}</p><div className="metric-value">{formatCapacity(rawCapacity, "GB")}<span>GB</span></div>
+          <div className="storage-panel-top">
+            <div>
+              <p className="metric-detail">{ko.dataDiskCapacity}</p>
+              <div className="metric-value">{formatCapacity(rawCapacity, "GB")}<span>GB</span></div>
+            </div>
+            {smartReports.length > 0 && (
+              <div className="storage-smart-pills">
+                <Badge variant="success">{ko.dashboardSmartOk} {smartHealthyCount}</Badge>
+                {smartWarnCount > 0 && <Badge variant="warning">{ko.dashboardSmartWarn} {smartWarnCount}</Badge>}
+              </div>
+            )}
+          </div>
           <p className="empty-copy">{inventory ? `${ko.mountedDataVolumes} ${dataVolumeCount}${ko.itemCount}` : storage?.state === "unavailable" ? ko.storageUnavailable : ko.storageLoading}</p>
-          <a className="storage-dashboard-link" href="#/storage/disks">{ko.manageStorage}</a>
+          {dataVolumes.length > 0 && (
+            <ul className="volume-mini-list">
+              {dataVolumes.slice(0, 4).map((vol) => {
+                const pct = vol.sizeBytes && vol.usedBytes != null && vol.sizeBytes > 0 ? Math.max(0, Math.min(100, (100 * vol.usedBytes) / vol.sizeBytes)) : null;
+                return (
+                  <li key={vol.device} className="volume-mini-item">
+                    <div className="volume-mini-head">
+                      <span><strong>{vol.label || vol.device}</strong> <code>{vol.filesystem || "—"}</code></span>
+                      <span className="volume-mini-cap">{vol.usedBytes != null ? `${formatStorageCapacity(vol.usedBytes)} / ` : ""}{formatStorageCapacity(vol.sizeBytes)}</span>
+                    </div>
+                    {pct != null && <Progress className="volume-mini-bar" value={pct} aria-label={vol.label || vol.device} />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="storage-shortcut-row">
+            <a className="storage-dashboard-link" href="#/storage/disks">{ko.manageStorage}</a>
+            <div className="storage-shortcut-chips">
+              <a href="#/storage/disks">{ko.dashboardShortcutDisks}</a>
+              <a href="#/storage/volumes">{ko.dashboardShortcutVolumes}</a>
+              <a href="#/storage/raid">{ko.dashboardShortcutRaid}</a>
+            </div>
+          </div>
         </CardPanel></Card>
         <Card className="dashboard-panel"><CardHeader><CardTitle render={<h2 />}><Server size={18} />{ko.services}</CardTitle></CardHeader><CardPanel>
-          <ul className="service-list">{serviceRows.map(({ name, active, href }) => (
+          <ul className="service-list service-grid-2">{serviceRows.map(({ name, active, href }) => (
             <li key={name}>
               <a href={href} className="service-row-link">
-                <span>{name}</span>
+                <span className="service-row-name">
+                  <i className={`service-status-dot${active ? " on" : ""}`} aria-hidden="true" />
+                  <span>{name}</span>
+                </span>
                 <Badge variant={active ? "success" : "outline"}>{active == null ? ko.pendingData : active ? ko.active : ko.inactive}</Badge>
               </a>
             </li>
@@ -295,7 +373,7 @@ export function Dashboard({
             {alerts.length > 0 ? (
               <ul className="dashboard-alert-list">
                 {alerts.map((item) => (
-                  <li className="dashboard-alert-item" key={item.id}>
+                  <li className={`dashboard-alert-item alert-severity-${item.severity === "error" ? "error" : item.severity === "warning" ? "warning" : "info"}`} key={item.id}>
                     <div className="dashboard-alert-head">
                       <Badge variant={item.severity === "error" ? "error" : item.severity === "warning" ? "warning" : "info"}>
                         {item.severity === "error" ? ko.alertSeverityError : item.severity === "warning" ? ko.alertSeverityWarning : ko.alertSeverityInfo}

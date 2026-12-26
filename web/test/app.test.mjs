@@ -27,6 +27,7 @@ let systemAdmin;
 let logCenter;
 let dockerComponents;
 let sharingComponents;
+let commandPalette;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -52,6 +53,7 @@ before(async () => {
   logCenter = await server.ssrLoadModule("/src/logs.tsx");
   dockerComponents = await server.ssrLoadModule("/src/docker.tsx");
   sharingComponents = await server.ssrLoadModule("/src/sharing.tsx");
+  commandPalette = await server.ssrLoadModule("/src/command-palette.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -792,5 +794,59 @@ test("initial setup wizard renders 4 steps and hostname, time, and storage flows
   }));
   for (const text of ["/dev/vdb", "DataPool", "20 GB", "초기 설정 완료"]) {
     assert.ok(step4WithVol.includes(text), text);
+  }
+});
+
+test("additive UI upgrade adds system summary strip, volume usage bars, and global command palette without removing features", () => {
+  const richStorage = {
+    ...storage,
+    inventory: {
+      ...storage.inventory,
+      volumes: [
+        ...storage.inventory.volumes,
+        { device: "/dev/vdb", label: "DataPool", filesystem: "btrfs", mountPoints: ["/srv/satronix/volumes/data"], role: "data", sizeBytes: 20_000_000_000, usedBytes: 500_000_000, availableBytes: 19_500_000_000 },
+      ],
+    },
+  };
+  const dashMarkup = renderToStaticMarkup(createElement(dashboard.Dashboard, {
+    insecure: false,
+    connection: "connected",
+    status,
+    storage: richStorage,
+    onOpenCommandPalette: () => {},
+    onLogout: async () => {},
+  }));
+  for (const text of ["빠른 이동", "⌘K", "satronix-test", "0.2.0-dev", "1시간 1분", "시스템 정보 보기", "DataPool", "500 MB / 20 GB", "디스크", "볼륨", "RAID", "service-grid-2"]) {
+    assert.ok(dashMarkup.includes(text), text);
+  }
+
+  const paletteMarkup = renderToStaticMarkup(createElement(commandPalette.CommandPaletteView, { open: true, query: "" }));
+  for (const { label } of Object.values(navigation.pages)) {
+    assert.ok(paletteMarkup.includes(label), label);
+  }
+  assert.ok(paletteMarkup.includes("Docker 컨테이너 관리 열기"));
+  assert.ok(paletteMarkup.includes("라이트 / 다크 테마 전환"));
+
+  const filteredPalette = renderToStaticMarkup(createElement(commandPalette.CommandPaletteView, { open: true, query: "docker" }));
+  assert.ok(filteredPalette.includes("Docker 컨테이너 관리 열기"));
+  assert.ok(!filteredPalette.includes("시스템 초기화"));
+});
+
+test("sub-page context navigation preserves all peer routes across storage, files, packages, and security", () => {
+  const disksMarkup = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage }));
+  for (const key of ["disks", "volumes", "raid", "external-devices"]) {
+    assert.ok(disksMarkup.includes(navigation.pages[key].label), key);
+  }
+  const netMarkup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "network", status, connection: "connected", admin, storage }));
+  for (const key of ["network", "security", "terminal", "logs"]) {
+    assert.ok(netMarkup.includes(navigation.pages[key].label), key);
+  }
+  const shareMarkup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "shares", status, connection: "connected", admin, storage }));
+  for (const key of ["shares", "file-services", "users", "file-manager"]) {
+    assert.ok(shareMarkup.includes(navigation.pages[key].label), key);
+  }
+  const pkgMarkup = renderToStaticMarkup(createElement(packages.PackagesPage));
+  for (const label of ["패키지", "컨테이너"]) {
+    assert.ok(pkgMarkup.includes(label), label);
   }
 });

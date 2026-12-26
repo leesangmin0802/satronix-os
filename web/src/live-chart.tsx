@@ -93,7 +93,7 @@ export function LiveChart({ title, unit, series, timestamps, maximum }: {
               return <g key={`${index}-${part}`}>
                 {segment.length > 1 && <path d={`${line} L${last.x},${top + plotHeight} L${first.x},${top + plotHeight} Z`} fill={`url(#${id}-${index})`} />}
                 <path d={line} stroke={item.color} strokeWidth="2.2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" fill="none" />
-                <circle cx={last.x} cy={last.y} r="3.5" fill={item.color} stroke="white" strokeWidth="1.5" />
+                <circle cx={last.x} cy={last.y} r="3.5" fill={item.color} stroke="var(--card)" strokeWidth="1.5" />
               </g>;
             }))}
           </svg>

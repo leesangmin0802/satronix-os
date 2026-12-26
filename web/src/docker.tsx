@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type FormEvent,
 } from "react";
+import { PackageSectionNav } from "./section-nav";
 import {
   ArrowLeft,
   Box,
@@ -1237,13 +1238,16 @@ export function DockerPage({
           {actions}
         </div>
       ) : (
-        <div className="page-heading">
-          <div>
-            <h1>{ko.containersTitle}</h1>
-            <p>{ko.containersDescription}</p>
+        <>
+          <div className="page-heading">
+            <div>
+              <h1>{ko.containersTitle}</h1>
+              <p>{ko.containersDescription}</p>
+            </div>
+            {actions}
           </div>
-          {actions}
-        </div>
+          <PackageSectionNav active="containers" />
+        </>
       )}
       <DockerWorkspace
         snapshot={snapshot}

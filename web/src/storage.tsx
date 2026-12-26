@@ -1,4 +1,5 @@
 import { Progress } from "./components/ui/progress";
+import { SectionNav } from "./section-nav";
 import { Alert, AlertTitle, AlertDescription } from "./components/ui/alert";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -427,6 +428,7 @@ export function StoragePage({ page, storage, smart }: { page: StoragePageName; s
   const inventory = storage.inventory;
   return <>
     <div className="page-heading"><div><h1>{title}</h1><p>{description}</p></div><RefreshStorage storage={storage} /></div>
+    <SectionNav page={page} />
     <div className="info-stack">
       <InventoryNotice storage={storage} />
       {inventory && page === "disks" && <>

@@ -1,4 +1,5 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
+import { SectionNav } from "./section-nav";
 import { useEffect, useState, type ReactNode } from "react";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { Button } from "./components/ui/button";
@@ -139,6 +140,7 @@ export function EmptyTable({ columns, message = ko.featurePending }: { columns: 
 export function SystemInformation({ status, connection, storage, smart }: { status: ServerStatus | null; connection: ConnectionState; storage: StorageView; smart?: SmartView }) {
   return <>
     <div className="page-heading"><div><h1>{ko.systemInfo}</h1><p>{ko.serverInfoDescription}</p></div></div>
+    <SectionNav page="system-info" />
     <Tabs defaultValue="general" className="system-tabs">
       <div className="tabs-scroll"><TabsList variant="underline" size="lg" aria-label={ko.systemInfo}>
         <TabsTab value="general">{ko.general}</TabsTab><TabsTab value="network">{ko.network}</TabsTab><TabsTab value="storage">{ko.storage}</TabsTab>

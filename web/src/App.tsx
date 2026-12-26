@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CommandPalette } from "./command-palette";
 import { Dashboard } from "./dashboard";
 import { Sidebar, packageContainersFromHash, pageFromHash, type Page } from "./navigation";
 import { SystemInformation } from "./system-information";
@@ -30,6 +31,7 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, () => false);
   const [pointerInside, setPointerInside] = useState(false);
   const [manualExpanded, setManualExpanded] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const { connection, status, samples } = useServerStatus(onSessionExpired);
   const storagePage = page === "dashboard" || page === "system-info" || page === "disks" || page === "volumes" || page === "raid" ? page : null;
   const storage = useStorageInventory(storagePage, onSessionExpired);
@@ -43,6 +45,23 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
     setManualExpanded(false);
     window.requestAnimationFrame(() => brandButton.current?.focus({ preventScroll: true }));
   }
+
+  useEffect(() => {
+    function onShortcut(event: KeyboardEvent) {
+      if (event.key === "Escape" && commandOpen) {
+        setCommandOpen(false);
+        return;
+      }
+      const isCmdK = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+      const isCtrlSlash = event.ctrlKey && event.key === "/";
+      if (isCmdK || isCtrlSlash) {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+      }
+    }
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [commandOpen]);
 
   useEffect(() => {
     if (!sidebarExpanded) return;
@@ -64,11 +83,12 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
         onNavigate={() => { if (narrow && manualExpanded && !pointerInside) closeSidebar(); }} />
       <main className="workspace" inert={narrow && sidebarExpanded}>
         <div className="content" key={page}>
-          {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} storage={storage} smart={smart} onLogout={admin.onLogout} onSessionExpired={onSessionExpired} /> :
+          {page === "dashboard" ? <Dashboard insecure={insecure} connection={connection} status={status} samples={samples} storage={storage} smart={smart} onLogout={admin.onLogout} onOpenCommandPalette={() => setCommandOpen(true)} onSessionExpired={onSessionExpired} /> :
             page === "system-info" ? <SystemInformation status={status} connection={connection} storage={storage} smart={smart} /> :
               <SettingsPage page={page} showContainers={showContainers} status={status} connection={connection} admin={admin} storage={storage} smart={smart} onSessionExpired={onSessionExpired} />}
         </div>
       </main>
+      <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   );
 }

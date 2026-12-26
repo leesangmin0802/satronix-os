@@ -2,7 +2,7 @@
 set -eu
 
 ARCH="${1:-}"
-VERSION="${2:-0.1.0-dev}"
+VERSION="${2:-0.2.0-dev}"
 if [ -z "$ARCH" ]; then
     ARCH=$(go env GOARCH)
 fi

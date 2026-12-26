@@ -62,7 +62,7 @@ const status = {
   cpu: { cores: 2, usagePercent: 15.2 }, memory: { totalBytes: 4_000_000_000, usedBytes: 1_200_000_000 },
   network: { receiveBytesPerSecond: 1250, transmitBytesPerSecond: 0 },
   details: {
-    productVersion: "0.1.0-dev",
+    productVersion: "0.2.0-dev",
     hardware: { cpuModel: "Test processor", cpuClockMHz: 2400, physicalCores: 2, logicalThreads: 2, cpuTemperatureC: null, pcieSlots: [] },
     time: { systemTime: "2026-12-21T05:30:00Z", timezone: "Asia/Seoul", ntpServers: ["time.example"] },
     network: { dnsServers: ["192.168.64.1"], defaultGateway: "192.168.64.1", interfaces: [{ name: "enp0s1", up: true, macAddress: "02:00:00:00:00:01", addresses: [{ address: "192.168.64.2", subnetMask: "255.255.255.0" }], state: "up", speedMbps: 1000 }] },
@@ -190,7 +190,7 @@ test("live dashboard displays memory in MB, storage in GB, measured charts, live
 
 test("system information renders measured hardware and time with the cleaned tabs", () => {
   const markup = renderToStaticMarkup(createElement(information.SystemInformation, { status, connection: "connected", storage }));
-  for (const field of ["satronix-test", "0.1.0-dev", "Debian GNU/Linux 13", "arm64", "Test processor", "2,400 MHz", "4,000 MB", "time.example", "Asia/Seoul", "1시간 1분", "일반", "네트워크", "저장소", "핑 테스트"]) assert.ok(markup.includes(field), field);
+  for (const field of ["satronix-test", "0.2.0-dev", "Debian GNU/Linux 13", "arm64", "Test processor", "2,400 MHz", "4,000 MB", "time.example", "Asia/Seoul", "1시간 1분", "일반", "네트워크", "저장소", "핑 테스트"]) assert.ok(markup.includes(field), field);
   assert.doesNotMatch(markup, /신호음 제어|WINS 서버/);
   const network = renderToStaticMarkup(createElement(information.NetworkInformation, { status }));
   for (const field of ["192.168.64.2", "192.168.64.1", "enp0s1", "02:00:00:00:00:01", "255.255.255.0", "1000 Mbps"]) assert.ok(network.includes(field), field);

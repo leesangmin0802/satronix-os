@@ -379,7 +379,7 @@ def draw_chrome(stdscr: "curses.window", active_step: int, footer_hint: str) -> 
     stdscr.bkgd(" ", curses.color_pair(1))
 
     safe_addstr(stdscr, 0, 0, " " * max(1, w - 1), curses.color_pair(2) | curses.A_BOLD)
-    safe_addstr(stdscr, 0, 2, "SatronixOS Developer 0.1.0-dev 설치 프로그램", curses.color_pair(2) | curses.A_BOLD)
+    safe_addstr(stdscr, 0, 2, "SatronixOS Developer 0.2.0-dev 설치 프로그램", curses.color_pair(2) | curses.A_BOLD)
 
     crumbs = []
     for idx, label in enumerate(STEP_LABELS):
@@ -608,7 +608,7 @@ def screen_install(stdscr: "curses.window", disk: DiskInfo, rootfs: str, hostnam
     while True:
         top, left, bh, bw = draw_chrome(stdscr, 2, "설치 완료!   왼쪽/오른쪽: 선택   Enter: 실행")
         draw_box(stdscr, top + 1, left, 12, bw, "SatronixOS 설치 완료")
-        safe_addstr(stdscr, top + 3, left + 3, "SatronixOS Developer 0.1.0-dev 설치가 완료되었습니다.", curses.color_pair(3) | curses.A_BOLD)
+        safe_addstr(stdscr, top + 3, left + 3, "SatronixOS Developer 0.2.0-dev 설치가 완료되었습니다.", curses.color_pair(3) | curses.A_BOLD)
         safe_addstr(stdscr, top + 5, left + 3, "1. 설치 USB/CD를 제거하거나 디스크 우선 부팅 상태에서 재부팅하세요.", curses.color_pair(1))
         safe_addstr(stdscr, top + 6, left + 3, f"2. 재부팅 후 http://{hostname}.local:8080 (admin / admin) 로 접속하세요.", curses.color_pair(1))
         r_attr = (curses.color_pair(2) | curses.A_BOLD) if focus == 0 else curses.color_pair(1)

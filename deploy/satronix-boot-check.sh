@@ -76,9 +76,9 @@ fi
 
 printf '\n%b' "$C_CYAN"
 if [ "$LANG_MODE" = "ko" ]; then
-    printf '  SatronixOS Developer 0.1.0-dev 하드웨어 · 소프트웨어 부팅 점검\n'
+    printf '  SatronixOS Developer 0.2.0-dev 하드웨어 · 소프트웨어 부팅 점검\n'
 else
-    printf '  SatronixOS Developer 0.1.0-dev Hardware & Software Boot Check\n'
+    printf '  SatronixOS Developer 0.2.0-dev Hardware & Software Boot Check\n'
 fi
 printf '%b  ----------------------------------------------------------------------%b\n' "$C_DIM" "$C_RESET"
 

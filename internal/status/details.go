@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var productVersion = "0.1.0-dev"
+var productVersion = "0.2.0-dev"
 
 type SystemDetails struct {
 	ProductVersion string       `json:"productVersion"`

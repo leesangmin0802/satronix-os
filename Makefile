@@ -1,7 +1,7 @@
 GO ?= go
 NPM ?= npm
 ARCH ?= $(shell $(GO) env GOARCH)
-VERSION ?= 0.1.0-dev
+VERSION ?= 0.2.0-dev
 LDFLAGS ?= -X github.com/leesangmin0802/satronix-os/internal/status.productVersion=$(VERSION)
 
 .PHONY: build test build-api build-web test-api test-web package deb apt-repo iso clean

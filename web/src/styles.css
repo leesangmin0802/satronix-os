@@ -241,11 +241,17 @@ button:not(:disabled) { cursor: pointer; }
 .dashboard-panel h2 svg { color: var(--muted-foreground); flex-shrink: 0; }
 .dashboard-panel [data-slot="card-header"], .info-card [data-slot="card-header"] { padding: 18px 20px 12px; }
 .dashboard-panel [data-slot="card-panel"], .info-card [data-slot="card-panel"] { padding: 0 20px 18px; }
-.service-list.service-grid-2 { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.service-list.service-grid-2 li { padding: 0; border-bottom: 0; }
-.service-list.service-grid-2 .service-row-link { padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-md); background: color-mix(in srgb, var(--muted) 42%, transparent); }
+.service-list { margin: 0; padding: 0; list-style: none; }
+.service-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; min-width: 0; }
+.service-list li:last-child { border-bottom: 0; }
+.service-row-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 4px 6px; border-radius: var(--radius-sm); color: inherit; transition: background-color 140ms ease, border-color 140ms ease; }
+.service-row-link:hover { background: var(--accent); }
+.service-list.service-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.service-list.service-grid-2 li { display: block; padding: 0; border-bottom: 0; }
+.service-list.service-grid-2 .service-row-link { min-height: 44px; padding: 10px 13px; border: 1px solid var(--border); border-radius: var(--radius-md); background: color-mix(in srgb, var(--muted) 42%, transparent); }
 .service-list.service-grid-2 .service-row-link:hover { background: var(--accent); border-color: var(--input); }
-.service-row-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 560; }
+.service-row-name { display: inline-flex; align-items: center; gap: 9px; min-width: 0; font-weight: 560; }
+.service-row-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .service-status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--muted-foreground); opacity: 0.45; }
 .service-status-dot.on { background: var(--success); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent); }
 @media (max-width: 600px) { .service-list.service-grid-2 { grid-template-columns: minmax(0, 1fr); } }

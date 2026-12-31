@@ -3,7 +3,7 @@
 ![Version](https://img.shields.io/badge/version-0.1_dev-blue)
 ![Base](https://img.shields.io/badge/base-Debian_13-a81d33)
 ![Arch](https://img.shields.io/badge/arch-amd64_%7C_arm64_(UEFI)-4b5563)
-![License](https://img.shields.io/badge/license-Apache_2.0-green)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 SatronixOS는 Debian 13 기반의 오픈소스 NAS 운영체제입니다. 저장소·파일 공유·백업·보안 기능을 하나의 웹 관리 화면으로 통합했으며, 패키지와 컨테이너로 손쉽게 확장할 수 있습니다. 가정 및 소규모 사무실 환경은 물론 범용 서버 환경까지 고려해, 전문 지식 없이도 간편하게 설치하고 관리할 수 있습니다.
 
@@ -46,7 +46,7 @@ SatronixOS는 Debian 13 기반의 오픈소스 NAS 운영체제입니다. 저장
 
 ## 라이선스
 
-SatronixOS는 [Apache License 2.0](LICENSE)으로 배포됩니다. 서드파티 의존성 고지는 [백엔드](deploy/licenses/backend-dependencies.txt) 및 [웹 UI](web/public/licenses/dependencies.txt)에서 확인할 수 있습니다.
+SatronixOS는 [GNU General Public License v3.0](LICENSE)으로 배포됩니다. 서드파티 의존성 고지는 [백엔드](deploy/licenses/backend-dependencies.txt) 및 [웹 UI](web/public/licenses/dependencies.txt)에서 확인할 수 있습니다.
 
 개발 및 소스 빌드 문서는 [docs/development.md](docs/development.md)를 참고하세요.
 

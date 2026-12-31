@@ -59,6 +59,8 @@ type Manager struct {
 	auditRev     int
 	updatesBusy  bool
 	updatesAct   string
+	updatesPct   int
+	updatesStage string
 	updatesRev   int
 }
 
@@ -342,6 +344,8 @@ func (m *Manager) UpdatesSnapshot(ctx context.Context) UpdatesSnapshot {
 		LastUnattendedLog:    unattendedLog,
 		Busy:                 m.updatesBusy,
 		BusyAction:           m.updatesAct,
+		ProgressPercent:      m.updatesPct,
+		ProgressStage:        m.updatesStage,
 		LastError:            m.updatesState.LastError,
 		ConfigConflict:       conflict,
 		ConfigIssue:          issue,
@@ -386,6 +390,16 @@ func (m *Manager) SetUpdatesPolicy(ctx context.Context, req UpdatesPolicy) (Upda
 	return m.UpdatesSnapshot(ctx), nil
 }
 
+func (m *Manager) setUpdatesProgress(pct int, stage string) {
+	m.mu.Lock()
+	if m.updatesBusy {
+		m.updatesPct = pct
+		m.updatesStage = stage
+		m.updatesRev++
+	}
+	m.mu.Unlock()
+}
+
 func (m *Manager) CheckUpdates(ctx context.Context) (UpdatesSnapshot, error) {
 	m.mu.Lock()
 	if m.updatesBusy {
@@ -394,6 +408,8 @@ func (m *Manager) CheckUpdates(ctx context.Context) (UpdatesSnapshot, error) {
 	}
 	m.updatesBusy = true
 	m.updatesAct = "check"
+	m.updatesPct = 18
+	m.updatesStage = "apt_update"
 	m.updatesState.LastError = ""
 	m.updatesRev++
 	m.mu.Unlock()
@@ -414,6 +430,7 @@ func (m *Manager) executeCheckUpdates() {
 		log.Printf("apt-get update failed: %v", err)
 		errCode = "apt_update_failed"
 	} else {
+		m.setUpdatesProgress(72, "simulate")
 		raw, simErr := m.backend.SimulateUpgrade(ctx)
 		if simErr != nil {
 			log.Printf("apt-get -s dist-upgrade failed: %v", simErr)
@@ -428,6 +445,8 @@ func (m *Manager) executeCheckUpdates() {
 	defer m.mu.Unlock()
 	m.updatesBusy = false
 	m.updatesAct = ""
+	m.updatesPct = 0
+	m.updatesStage = ""
 	m.updatesState.LastCheckAt = &now
 	m.updatesState.LastError = errCode
 	if pkgs != nil {
@@ -454,6 +473,8 @@ func (m *Manager) ApplySecurityUpdates(ctx context.Context) (UpdatesSnapshot, er
 	}
 	m.updatesBusy = true
 	m.updatesAct = "apply"
+	m.updatesPct = 14
+	m.updatesStage = "apt_update"
 	m.updatesState.LastError = ""
 	m.updatesRev++
 	m.mu.Unlock()
@@ -471,11 +492,15 @@ func (m *Manager) executeApplySecurityUpdates() {
 	var errCode string
 	var pkgs []UpdatePackage
 	_ = m.backend.RunAPTUpdate(ctx)
+	m.setUpdatesProgress(48, "installing")
 	if err := m.backend.ApplySecurityUpdates(ctx); err != nil {
 		log.Printf("unattended-upgrade failed: %v", err)
 		errCode = "security_updates_apply_failed"
-	} else if raw, simErr := m.backend.SimulateUpgrade(ctx); simErr == nil {
-		pkgs = ParseAPTUpgradeSimulation(raw)
+	} else {
+		m.setUpdatesProgress(86, "verifying")
+		if raw, simErr := m.backend.SimulateUpgrade(ctx); simErr == nil {
+			pkgs = ParseAPTUpgradeSimulation(raw)
+		}
 	}
 
 	now := time.Now().UTC()
@@ -483,6 +508,8 @@ func (m *Manager) executeApplySecurityUpdates() {
 	defer m.mu.Unlock()
 	m.updatesBusy = false
 	m.updatesAct = ""
+	m.updatesPct = 0
+	m.updatesStage = ""
 	m.updatesState.LastError = errCode
 	if errCode == "" {
 		m.updatesState.LastAppliedAt = &now

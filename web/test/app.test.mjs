@@ -31,6 +31,7 @@ let commandPalette;
 let consoleShell;
 let themeModule;
 let webTerminal;
+let powerScreen;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -60,6 +61,7 @@ before(async () => {
   consoleShell = await server.ssrLoadModule("/src/console-shell.tsx");
   themeModule = await server.ssrLoadModule("/src/theme.tsx");
   webTerminal = await server.ssrLoadModule("/src/web-terminal.tsx");
+  powerScreen = await server.ssrLoadModule("/src/power-screen.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -690,6 +692,52 @@ test("security audit, system updates, and dashboard reboot/security alerts rende
   for (const text of ["시스템 재부팅이 필요합니다", "linux-image-6.12", "지금 재부팅", "외부 보안 업데이트 설정 변경 감지", "libssl3t64", "보안 업데이트 지금 설치", "자동 업데이트 설정 적용"]) {
     assert.ok(updatesMarkup.includes(text), text);
   }
+
+  const busyUpdatesMarkup = renderToStaticMarkup(createElement(updatesComponents.SystemUpdatesView, {
+    snapshot: {
+      available: true,
+      osName: "Debian GNU/Linux 13 (trixie)",
+      osVersion: "13",
+      codename: "trixie",
+      architecture: "arm64",
+      unattendedInstalled: true,
+      policy: { autoEnabled: true, cleanupUnused: true, autoReboot: false, rebootTime: "03:00" },
+      pendingCount: 1,
+      securityPendingCount: 1,
+      packages: [{ name: "libssl3t64", currentVersion: "3.5.0-1", candidateVersion: "3.5.0-2", security: true }],
+      rebootRequired: false,
+      rebootPackages: [],
+      configConflict: false,
+      busy: true,
+      busyAction: "apply",
+      progressPercent: 48,
+      progressStage: "installing",
+      revision: 4,
+    },
+  }));
+  for (const text of ["sx-update-progress-track", "48%", "보안 업데이트 다운로드 및 설치", "패키지 저장소 동기화", "설치 결과 및 재부팅 여부 확인"]) {
+    assert.ok(busyUpdatesMarkup.includes(text), `missing update progress bar token: ${text}`);
+  }
+
+  const rebootScreenMarkup = renderToStaticMarkup(createElement(powerScreen.PowerTransitionView, {
+    action: "reboot",
+    phase: "rebooting",
+    hostname: "satronix-test",
+    elapsedSeconds: 14,
+    progressPercent: 64,
+  }));
+  for (const text of ["sx-power-screen", "시스템 재부팅 중...", "satronix-test", "00:14", "64%", "서비스 및 볼륨 안전 정리", "시스템 커널 재시작 및 부팅", "웹 관리 콘솔 자동 재연결"]) {
+    assert.ok(rebootScreenMarkup.includes(text), `missing reboot screen token: ${text}`);
+  }
+
+  const shutdownScreenMarkup = renderToStaticMarkup(createElement(powerScreen.PowerTransitionView, {
+    action: "shutdown",
+    phase: "halted",
+    hostname: "satronix-test",
+    elapsedSeconds: 10,
+    progressPercent: 100,
+  }));
+  assert.ok(shutdownScreenMarkup.includes("시스템이 안전하게 종료되었습니다"), "missing shutdown screen title");
 
   const dash = renderToStaticMarkup(createElement(dashboard.Dashboard, {
     insecure: false,

@@ -339,6 +339,7 @@ export function ConsoleTopbar({
         onOpenChange={(open) => setPowerModal((prev) => ({ ...prev, open }))}
         initialAction={powerModal.action}
         hideTrigger
+        hostname={hostname}
         onSessionExpired={onSessionExpired}
       />
     </>

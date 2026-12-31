@@ -189,11 +189,31 @@ export function SecurityAuditView({
         </Alert>
       )}
 
-      {snapshot.running && (
-        <Alert variant="info">
-          <RefreshCw size={16} />
-          <AlertTitle>{ko.auditRunningBanner}</AlertTitle>
-        </Alert>
+      {(snapshot.running || busy) && (
+        <div data-slot="card" className="info-card sx-update-progress-card" role="status" aria-live="polite">
+          <div data-slot="card-panel" className="sx-update-progress-body">
+            <div className="sx-update-progress-head">
+              <div className="sx-update-progress-title">
+                <span className="sx-update-spinner-badge" aria-hidden="true">
+                  <RefreshCw size={16} className="sx-spin-icon" />
+                </span>
+                <div>
+                  <strong>{ko.auditRunningBanner}</strong>
+                  <p>
+                    {snapshot.runningTarget === "lynis"
+                      ? "Lynis 시스템 보안 감사를 실행하는 중..."
+                      : snapshot.runningTarget === "debsecan"
+                        ? "debsecan 취약 패키지 점검을 실행하는 중..."
+                        : "Lynis 보안 감사 및 debsecan CVE 취약점 점검을 실행하는 중..."}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="sx-update-progress-track is-indeterminate" role="progressbar" aria-label={ko.auditRunningBanner}>
+              <div className="sx-update-progress-fill" />
+            </div>
+          </div>
+        </div>
       )}
 
       <InfoCard title={ko.auditSummaryTitle}>

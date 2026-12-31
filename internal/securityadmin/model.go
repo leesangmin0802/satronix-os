@@ -140,9 +140,11 @@ type UpdatesSnapshot struct {
 	LastCheckAt         *time.Time      `json:"lastCheckAt,omitempty"`
 	LastAppliedAt       *time.Time      `json:"lastAppliedAt,omitempty"`
 	LastUnattendedLog   string          `json:"lastUnattendedLog,omitempty"`
-	Busy                bool            `json:"busy"`
-	BusyAction          string          `json:"busyAction,omitempty"`
-	LastError           string          `json:"lastError,omitempty"`
+	Busy                 bool            `json:"busy"`
+	BusyAction           string          `json:"busyAction,omitempty"`
+	ProgressPercent      int             `json:"progressPercent,omitempty"`
+	ProgressStage        string          `json:"progressStage,omitempty"`
+	LastError            string          `json:"lastError,omitempty"`
 	ConfigConflict      bool            `json:"configConflict"`
 	ConfigIssue         string          `json:"configIssue,omitempty"`
 	ConfigDiff          string          `json:"configDiff,omitempty"`

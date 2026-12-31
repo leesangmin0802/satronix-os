@@ -7,6 +7,7 @@ import { Spinner } from "./components/ui/spinner";
 import { Button } from "./components/ui/button";
 import { Card, CardPanel } from "./components/ui/card";
 import { ko } from "./messages";
+import { PowerTransitionOverlay, isPowerTransitionActive } from "./power-screen";
 
 const signedOut: SessionInfo = { authenticated: false, mustChangePassword: false };
 
@@ -14,7 +15,10 @@ export function AuthRoot() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const expireSession = useCallback(() => setSession(signedOut), []);
+  const expireSession = useCallback(() => {
+    if (isPowerTransitionActive()) return;
+    setSession(signedOut);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
@@ -84,12 +88,24 @@ export function AuthRoot() {
     catch (error) { if (error instanceof AuthError && error.code === "authentication_required") setSession(signedOut); else throw error; }
   }
 
-  if (session == null) return <AuthLayout><Card className="auth-card"><CardPanel className="auth-status" role="status">{failed ? <><p>{ko.authUnavailable}</p><Button variant="outline" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>{ko.retry}</Button></> : <><Spinner className="size-8" aria-hidden="true"/><span className="auth-loading-bar" aria-hidden="true" /><p>{ko.authChecking}</p></>}</CardPanel></Card></AuthLayout>;
-  if (!session.authenticated) return <LoginScreen onLogin={login} />;
-  if (session.mustChangePassword) return <FirstPasswordScreen onPasswordChange={changePassword} onLogout={logout} />;
-  if (session.fileUser) return <main className="content"><div className="file-user-heading"><span>{session.username}</span><LogoutButton onLogout={logout} /></div><FileManagerPage fileUser /></main>;
-  if (session.setupCompleted === false) {
-    return <SetupWizard onComplete={(next) => { window.location.hash = "#/dashboard"; setSession(next); }} onLogout={logout} onSessionExpired={expireSession} />;
+  let view;
+  if (session == null) {
+    view = <AuthLayout><Card className="auth-card"><CardPanel className="auth-status" role="status">{failed ? <><p>{ko.authUnavailable}</p><Button variant="outline" onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>{ko.retry}</Button></> : <><Spinner className="size-8" aria-hidden="true"/><span className="auth-loading-bar" aria-hidden="true" /><p>{ko.authChecking}</p></>}</CardPanel></Card></AuthLayout>;
+  } else if (!session.authenticated) {
+    view = <LoginScreen onLogin={login} />;
+  } else if (session.mustChangePassword) {
+    view = <FirstPasswordScreen onPasswordChange={changePassword} onLogout={logout} />;
+  } else if (session.fileUser) {
+    view = <main className="content"><div className="file-user-heading"><span>{session.username}</span><LogoutButton onLogout={logout} /></div><FileManagerPage fileUser /></main>;
+  } else if (session.setupCompleted === false) {
+    view = <SetupWizard onComplete={(next) => { window.location.hash = "#/dashboard"; setSession(next); }} onLogout={logout} onSessionExpired={expireSession} />;
+  } else {
+    view = <App admin={{ session, onPasswordChange: changePassword, onLogout: logout, onProfileUpdate: updateProfile }} onSessionExpired={expireSession} />;
   }
-  return <App admin={{ session, onPasswordChange: changePassword, onLogout: logout, onProfileUpdate: updateProfile }} onSessionExpired={expireSession} />;
+  return (
+    <>
+      {view}
+      <PowerTransitionOverlay />
+    </>
+  );
 }

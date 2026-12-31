@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Download, Power, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Download, Power, RefreshCw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { Card, CardPanel } from "./components/ui/card";
 import {
   Dialog,
   DialogClose,
@@ -18,6 +19,7 @@ import { Input } from "./components/ui/input";
 import { Switch } from "./components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { ko } from "./messages";
+import { triggerPowerTransition } from "./power-screen";
 import { InfoCard, InfoRows } from "./system-information";
 import { PageSkeleton, StatusKpiStrip } from "./ui-helpers";
 
@@ -54,6 +56,8 @@ export type UpdatesSnapshot = {
   lastUnattendedLog?: string;
   busy: boolean;
   busyAction?: string;
+  progressPercent?: number;
+  progressStage?: string;
   lastError?: string;
   configConflict: boolean;
   configIssue?: string;
@@ -120,11 +124,125 @@ export function useSystemUpdates(onSessionExpired: () => void) {
   return { snapshot, setSnapshot, loading, failed, refresh };
 }
 
+function UpdatesProgressCard({
+  action,
+  progressPercent,
+  progressStage,
+}: {
+  action: "apply" | "check";
+  progressPercent?: number;
+  progressStage?: string;
+}) {
+  const isApply = action === "apply";
+  const stage = progressStage || "apt_update";
+  const basePct =
+    progressPercent && progressPercent > 0
+      ? progressPercent
+      : isApply
+        ? stage === "verifying"
+          ? 86
+          : stage === "installing"
+            ? 48
+            : 14
+        : stage === "simulate"
+          ? 72
+          : 18;
+
+  const ceiling = isApply
+    ? stage === "verifying"
+      ? 96
+      : stage === "installing"
+        ? 82
+        : 43
+    : stage === "simulate"
+      ? 94
+      : 66;
+
+  const [displayPct, setDisplayPct] = useState(basePct);
+
+  useEffect(() => {
+    setDisplayPct((prev) => Math.max(prev, basePct));
+  }, [basePct]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setDisplayPct((prev) => {
+        const floor = Math.max(prev, basePct);
+        if (floor >= ceiling) return floor;
+        return Math.min(ceiling, floor + 1);
+      });
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [basePct, ceiling]);
+
+  const stages = isApply
+    ? [
+        { id: "apt_update", label: "패키지 저장소 동기화" },
+        { id: "installing", label: "보안 업데이트 다운로드 및 설치" },
+        { id: "verifying", label: "설치 결과 및 재부팅 여부 확인" },
+      ]
+    : [
+        { id: "apt_update", label: "패키지 저장소 동기화" },
+        { id: "simulate", label: "설치 가능한 보안 업데이트 분석" },
+      ];
+
+  const activeIdx = Math.max(
+    0,
+    stages.findIndex((s) => s.id === stage),
+  );
+  const currentStageText = stages[activeIdx]?.label ?? stages[0].label;
+
+  return (
+    <Card className="info-card sx-update-progress-card" role="status" aria-live="polite">
+      <CardPanel className="sx-update-progress-body">
+        <div className="sx-update-progress-head">
+          <div className="sx-update-progress-title">
+            <span className="sx-update-spinner-badge" aria-hidden="true">
+              <RefreshCw size={16} className="sx-spin-icon" />
+            </span>
+            <div>
+              <strong>{isApply ? ko.updatesBusyApply : ko.updatesBusyCheck}</strong>
+              <p>{currentStageText}...</p>
+            </div>
+          </div>
+          <span className="sx-update-pct">{displayPct}%</span>
+        </div>
+
+        <div
+          className="sx-update-progress-track"
+          role="progressbar"
+          aria-label={isApply ? "보안 업데이트 설치 진행률" : "업데이트 확인 진행률"}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={displayPct}
+        >
+          <div className="sx-update-progress-fill" style={{ width: `${displayPct}%` }} />
+        </div>
+
+        <ol className="sx-update-stages">
+          {stages.map((item, idx) => {
+            const state = idx < activeIdx ? "done" : idx === activeIdx ? "active" : "pending";
+            return (
+              <li key={item.id} className={`sx-update-stage is-${state}`}>
+                <span className="sx-update-stage-dot" aria-hidden="true">
+                  {state === "done" ? <Check size={11} strokeWidth={2.6} /> : idx + 1}
+                </span>
+                <span>{item.label}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </CardPanel>
+    </Card>
+  );
+}
+
 export function SystemUpdatesView({
   snapshot,
   loading = false,
   failed = false,
   busy = false,
+  activeOperation = null,
   actionError = "",
   notice = "",
   onRetry,
@@ -137,6 +255,7 @@ export function SystemUpdatesView({
   loading?: boolean;
   failed?: boolean;
   busy?: boolean;
+  activeOperation?: "apply" | "check" | null;
   actionError?: string;
   notice?: string;
   onRetry?: () => void;
@@ -211,11 +330,16 @@ export function SystemUpdatesView({
         </Alert>
       )}
 
-      {snapshot.busy && (
-        <Alert variant="info">
-          <RefreshCw size={16} />
-          <AlertTitle>{snapshot.busyAction === "apply" ? ko.updatesBusyApply : ko.updatesBusyCheck}</AlertTitle>
-        </Alert>
+      {(snapshot.busy || activeOperation !== null) && (
+        <UpdatesProgressCard
+          action={
+            (snapshot.busyAction === "apply" || activeOperation === "apply")
+              ? "apply"
+              : "check"
+          }
+          progressPercent={snapshot.progressPercent}
+          progressStage={snapshot.progressStage}
+        />
       )}
 
       {snapshot.rebootRequired && (
@@ -428,6 +552,7 @@ export function SystemUpdatesView({
 export function SystemUpdatesPage({ onSessionExpired }: { onSessionExpired?: () => void }) {
   const { snapshot, setSnapshot, loading, failed, refresh } = useSystemUpdates(onSessionExpired ?? (() => {}));
   const [busy, setBusy] = useState(false);
+  const [activeOperation, setActiveOperation] = useState<"apply" | "check" | null>(null);
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -436,8 +561,10 @@ export function SystemUpdatesPage({ onSessionExpired }: { onSessionExpired?: () 
     method: "POST" | "PUT",
     body: unknown,
     successNotice?: string,
+    opKind: "apply" | "check" | null = null,
   ): Promise<boolean> {
     setBusy(true);
+    if (opKind) setActiveOperation(opKind);
     setActionError("");
     setNotice("");
     try {
@@ -460,7 +587,9 @@ export function SystemUpdatesPage({ onSessionExpired }: { onSessionExpired?: () 
         return false;
       }
       const next = (await res.json()) as UpdatesSnapshot;
-      if (url !== "/api/system/reboot") {
+      if (url === "/api/system/reboot") {
+        triggerPowerTransition("reboot");
+      } else {
         setSnapshot(next);
       }
       if (successNotice) setNotice(successNotice);
@@ -470,6 +599,7 @@ export function SystemUpdatesPage({ onSessionExpired }: { onSessionExpired?: () 
       return false;
     } finally {
       setBusy(false);
+      setActiveOperation(null);
     }
   }
 
@@ -479,6 +609,7 @@ export function SystemUpdatesPage({ onSessionExpired }: { onSessionExpired?: () 
       loading={loading}
       failed={failed}
       busy={busy}
+      activeOperation={activeOperation}
       actionError={actionError}
       notice={notice}
       onRetry={() => void refresh()}
@@ -486,10 +617,10 @@ export function SystemUpdatesPage({ onSessionExpired }: { onSessionExpired?: () 
         runRequest("/api/system/updates/policy", "PUT", policy, ko.updatesPolicySaved)
       }
       onCheckUpdates={async () => {
-        await runRequest("/api/system/updates/check", "POST", {});
+        await runRequest("/api/system/updates/check", "POST", {}, undefined, "check");
       }}
       onApplyUpdates={() =>
-        runRequest("/api/system/updates/apply", "POST", {})
+        runRequest("/api/system/updates/apply", "POST", {}, undefined, "apply")
       }
       onReboot={() =>
         runRequest("/api/system/reboot", "POST", {}, ko.updatesRebootTriggered)

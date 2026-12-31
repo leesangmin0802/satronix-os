@@ -15,6 +15,7 @@ import {
 import { Input } from "./components/ui/input";
 import { Tabs, TabsList, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
+import { triggerPowerTransition } from "./power-screen";
 import { useToast } from "./toast";
 
 export type PowerAction = "reboot" | "shutdown";
@@ -45,12 +46,14 @@ export function PowerDialog({
   onOpenChange,
   initialAction = "reboot",
   hideTrigger = false,
+  hostname,
   onSessionExpired,
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   initialAction?: PowerAction;
   hideTrigger?: boolean;
+  hostname?: string;
   onSessionExpired?: () => void;
 }) {
   const toast = useToast();
@@ -105,7 +108,8 @@ export function PowerDialog({
       }
       setDone(action);
       setPassword("");
-      toast.info(action === "reboot" ? ko.powerRebootingNotice : ko.powerShuttingDownNotice);
+      handleOpenChange(false);
+      triggerPowerTransition(action, hostname);
     } catch {
       setError(ko.powerRequestFailed);
       toast.error(ko.powerRequestFailed);

@@ -20,6 +20,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { formatCapacity } from "./capacity";
 import { ko } from "./messages";
 import { InfoCard, InfoRows } from "./system-information";
+import { CopyButton } from "./ui-helpers";
+import { useToast } from "./toast";
+import { WebTerminalCard } from "./web-terminal";
 
 export type ConnectedClient = {
   ip: string;
@@ -93,6 +96,7 @@ async function readErrorCode(response: Response): Promise<string> {
 
 export function SSHView({
   status,
+  serverIp,
   loading = false,
   failed = false,
   busy = false,
@@ -101,6 +105,7 @@ export function SSHView({
   onSave,
 }: {
   status: SSHStatus | null;
+  serverIp?: string;
   loading?: boolean;
   failed?: boolean;
   busy?: boolean;
@@ -191,6 +196,15 @@ export function SSHView({
             {ko.sshPort} {status.port}/tcp
           </Badge>
         </div>
+        {status.active && (
+          <div className="sx-ssh-cmd-box">
+            <span className="sx-ssh-cmd-label">터미널 접속 명령 예시</span>
+            <div className="inline-copy-value">
+              <code>{`ssh${status.port !== 22 ? ` -p ${status.port}` : ""} 계정명@${serverIp || "<서버IP>"}`}</code>
+              <CopyButton value={`ssh${status.port !== 22 ? ` -p ${status.port}` : ""} user@${serverIp || "satronix.local"}`} />
+            </div>
+          </div>
+        )}
         <form className="network-form" onSubmit={validateSubmit}>
           <label className="network-switch-row">
             <Switch checked={enabled} onCheckedChange={setEnabled} disabled={blocked} />
@@ -277,7 +291,14 @@ export function SSHView({
   );
 }
 
-export function SSHManagementPage({ onSessionExpired }: { onSessionExpired?: () => void }) {
+export function SSHManagementPage({
+  serverIp,
+  onSessionExpired,
+}: {
+  serverIp?: string;
+  onSessionExpired?: () => void;
+}) {
+  const toast = useToast();
   const [status, setStatus] = useState<SSHStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -327,6 +348,7 @@ export function SSHManagementPage({ onSessionExpired }: { onSessionExpired?: () 
         return false;
       }
       setStatus((await response.json()) as SSHStatus);
+      toast.success(payload.enabled ? `SSH 서비스 설정을 적용했습니다 (${payload.port}/tcp).` : "SSH 서비스를 비활성화했습니다.");
       return true;
     } catch {
       setError(ko.sshErrFailed);
@@ -336,7 +358,12 @@ export function SSHManagementPage({ onSessionExpired }: { onSessionExpired?: () 
     }
   }
 
-  return <SSHView status={status} loading={loading} failed={failed} busy={busy} error={error} onRetry={() => void refresh()} onSave={save} />;
+  return (
+    <div className="info-stack">
+      <WebTerminalCard onSessionExpired={onSessionExpired} />
+      <SSHView status={status} serverIp={serverIp} loading={loading} failed={failed} busy={busy} error={error} onRetry={() => void refresh()} onSave={save} />
+    </div>
+  );
 }
 
 export function TimeRegionView({

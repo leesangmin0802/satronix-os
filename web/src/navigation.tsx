@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Package, FolderOpen, Network, Settings, Archive,
   Folder, FolderTree, Files, Users, Shield, Terminal, Info, Clock,
-  HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, ChevronDown, ScrollText,
+  HardDrive, Database, Layers, Server, Usb, Download, Save, RotateCcw, ChevronRight, ScrollText,
   type LucideIcon,
 } from "lucide-react";
 import { useState, useEffect, type RefObject } from "react";
@@ -32,8 +32,8 @@ export const pages = {
 } as const;
 export type Page = keyof typeof pages;
 
-type MenuGroup = { id: string; label: string; icon: LucideIcon; children: Page[] };
-const menuGroups: MenuGroup[] = [
+export type MenuGroup = { id: string; label: string; icon: LucideIcon; children: Page[] };
+export const menuGroups: MenuGroup[] = [
   { id: "storage", label: ko.storage, icon: Server, children: ["disks", "volumes", "raid", "external-devices"] },
   { id: "files", label: ko.fileSharing, icon: FolderOpen, children: ["shares", "file-services", "users"] },
   { id: "connectivity", label: ko.connectivity, icon: Network, children: ["network", "security", "terminal"] },
@@ -56,17 +56,27 @@ export function packageContainersFromHash(hash: string): boolean {
   return hash === "#/docker" || hash === "#/packages/docker" || hash === "#/packages/containers";
 }
 
-function groupForPage(page: Page) {
+export function groupForPage(page: Page) {
   return menuGroups.find((group) => group.children.includes(page))?.id ?? null;
+}
+
+export function groupLabelForPage(page: Page): string | null {
+  return menuGroups.find((group) => group.children.includes(page))?.label ?? null;
 }
 
 function MenuLink({ page, current, onNavigate, subitem = false }: {
   page: Page; current: Page; onNavigate: () => void; subitem?: boolean;
 }) {
   const { icon: Icon, label, path } = pages[page];
+  const isActive = page === current;
   return (
-    <a className={`nav-item${subitem ? " nav-subitem" : ""}`} href={path} aria-current={page === current ? "page" : undefined} onClick={onNavigate}>
-      <span className="nav-icon"><Icon size={subitem ? 17 : 20} strokeWidth={1.8} aria-hidden="true" /></span>
+    <a
+      className={`nav-item${subitem ? " nav-subitem" : ""}${isActive ? " highlighted" : ""}`}
+      href={path}
+      aria-current={isActive ? "page" : undefined}
+      onClick={onNavigate}
+    >
+      <span className="nav-icon"><Icon size={subitem ? 15 : 18} strokeWidth={1.85} aria-hidden="true" /></span>
       <span className="nav-label">{label}</span>
     </a>
   );
@@ -78,51 +88,81 @@ export function Sidebar({ page, expanded, brandButton, onToggle, onExpand, onHov
   brandButton: RefObject<HTMLButtonElement | null>;
   onToggle: () => void;
   onExpand: () => void;
-  onHoverChange: (inside: boolean) => void;
+  onHoverChange?: (inside: boolean) => void;
   onNavigate: () => void;
 }) {
   const [openGroup, setOpenGroup] = useState<string | null>(() => groupForPage(page));
   const activeGroup = groupForPage(page);
-  useEffect(() => { setOpenGroup(groupForPage(page)); }, [page]);
+  useEffect(() => {
+    const next = groupForPage(page);
+    if (next) setOpenGroup(next);
+  }, [page]);
 
   return (
-    <aside id="sidebar" className={`sidebar${expanded ? "" : " compact"}`} aria-label={ko.navigation}
-      onPointerEnter={(event) => { if (event.pointerType === "mouse") onHoverChange(true); }}
-      onPointerLeave={(event) => { if (event.pointerType === "mouse") onHoverChange(false); }}>
+    <aside
+      id="sidebar"
+      className={`sidebar${expanded ? "" : " compact"}`}
+      aria-label={ko.navigation}
+      onPointerEnter={onHoverChange ? (event) => { if (event.pointerType === "mouse") onHoverChange(true); } : undefined}
+      onPointerLeave={onHoverChange ? (event) => { if (event.pointerType === "mouse") onHoverChange(false); } : undefined}
+    >
       <div className="sidebar-brand">
-        <button className="brand" type="button" ref={brandButton} onClick={onToggle} aria-controls="sidebar" aria-expanded={expanded} aria-label={expanded ? ko.collapseSidebar : ko.expandSidebar}>
+        <button
+          className="brand"
+          type="button"
+          ref={brandButton}
+          onClick={onToggle}
+          aria-controls="sidebar"
+          aria-expanded={expanded}
+          aria-label={expanded ? ko.collapseSidebar : ko.expandSidebar}
+        >
           <img className="brand-image" src={brandLogoUrl} alt={ko.product} />
+          <span className="sx-brand-title" aria-hidden="true">
+            <strong>SatronixOS</strong>
+          </span>
         </button>
       </div>
-      <nav className="sidebar-navigation" aria-label={ko.navigation}>
-        <ul className="menu-list">
-          <li><MenuLink page="dashboard" current={page} onNavigate={onNavigate} /></li>
-          <li><MenuLink page="packages" current={page} onNavigate={onNavigate} /></li>
-          <li><MenuLink page="file-manager" current={page} onNavigate={onNavigate} /></li>
-          {menuGroups.map((group) => {
-            const showChildren = expanded && openGroup === group.id;
-            return (
-              <li className="menu-group" key={group.id}>
-                <button type="button" className="nav-item nav-group" data-active={activeGroup === group.id || undefined}
-                  aria-expanded={showChildren} aria-controls={`nav-${group.id}`}
-                  onClick={() => {
-                    if (!expanded) { onExpand(); setOpenGroup(group.id); }
-                    else setOpenGroup(showChildren ? null : group.id);
-                  }}>
-                  <span className="nav-icon"><group.icon size={20} strokeWidth={1.8} aria-hidden="true" /></span>
-                  <span className="nav-label">{group.label}</span>
-                  <ChevronDown className="group-chevron" size={15} aria-hidden="true" />
-                </button>
-                <div className={`nav-children${showChildren ? " open" : ""}`} id={`nav-${group.id}`} inert={!showChildren} aria-hidden={!showChildren}>
-                  <ul className="nav-children-list">
-                    {group.children.map((child) => <li key={child}><MenuLink page={child} current={page} onNavigate={onNavigate} subitem /></li>)}
-                  </ul>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
+      <div className="sx-sidenav-scroller">
+        <nav className="sidebar-navigation" aria-label={ko.navigation}>
+          <ul className="menu-list">
+            <li className="sidebar-list-item"><MenuLink page="dashboard" current={page} onNavigate={onNavigate} /></li>
+            <li className="sidebar-list-item"><MenuLink page="packages" current={page} onNavigate={onNavigate} /></li>
+            <li className="sidebar-list-item"><MenuLink page="file-manager" current={page} onNavigate={onNavigate} /></li>
+            <li className="sx-nav-divider" aria-hidden="true" />
+            {menuGroups.map((group) => {
+              const showChildren = expanded && openGroup === group.id;
+              const isGroupActive = activeGroup === group.id;
+              return (
+                <li className="menu-group sidebar-list-item" key={group.id}>
+                  <button
+                    type="button"
+                    className={`nav-item nav-group${isGroupActive ? " highlighted" : ""}`}
+                    data-active={isGroupActive || undefined}
+                    aria-expanded={showChildren}
+                    aria-controls={`nav-${group.id}`}
+                    onClick={() => {
+                      if (!expanded) { onExpand(); setOpenGroup(group.id); }
+                      else setOpenGroup(showChildren ? null : group.id);
+                    }}
+                  >
+                    <span className="nav-icon"><group.icon size={18} strokeWidth={1.85} aria-hidden="true" /></span>
+                    <span className="nav-label">{group.label}</span>
+                    <ChevronRight className={`group-chevron${showChildren ? " rotated" : ""}`} size={14} aria-hidden="true" />
+                  </button>
+                  <div className={`nav-children${showChildren ? " open" : ""}`} id={`nav-${group.id}`} inert={!showChildren} aria-hidden={!showChildren}>
+                    <ul className="nav-children-list">
+                      {group.children.map((child) => <li key={child}><MenuLink page={child} current={page} onNavigate={onNavigate} subitem /></li>)}
+                    </ul>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+        <div className="sx-sidenav-meta" aria-hidden={!expanded}>
+          <small>SatronixOS 0.2.0-dev · GPL-3.0</small>
+        </div>
+      </div>
     </aside>
   );
 }

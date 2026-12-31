@@ -35,7 +35,6 @@ const descriptions: Record<Exclude<SettingsPageName, "packages" | "file-manager"
 
 const narrowPages = new Set<SettingsPageName>([
   "region",
-  "terminal",
   "settings-backup",
   "system-reset",
 ]);
@@ -68,7 +67,7 @@ export function SettingsPage({
     case "shares": case "file-services": case "users": content = <SharingPage page={page} admin={admin} />; break;
     case "network": content = <NetworkPage status={status} onSessionExpired={onSessionExpired} />; break;
     case "security": content = <SecurityPage onSessionExpired={onSessionExpired} />; break;
-    case "terminal": content = <SSHManagementPage onSessionExpired={onSessionExpired} />; break;
+    case "terminal": content = <SSHManagementPage serverIp={status?.ipAddresses?.[0]} onSessionExpired={onSessionExpired} />; break;
     case "logs": content = <LogCenterPage onSessionExpired={onSessionExpired} />; break;
     case "region": content = <TimeRegionPage onSessionExpired={onSessionExpired} />; break;
     case "external-devices": content = <ExternalDevicesPage onSessionExpired={onSessionExpired} />; break;

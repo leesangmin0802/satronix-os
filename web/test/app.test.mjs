@@ -28,6 +28,9 @@ let logCenter;
 let dockerComponents;
 let sharingComponents;
 let commandPalette;
+let consoleShell;
+let themeModule;
+let webTerminal;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -54,6 +57,9 @@ before(async () => {
   dockerComponents = await server.ssrLoadModule("/src/docker.tsx");
   sharingComponents = await server.ssrLoadModule("/src/sharing.tsx");
   commandPalette = await server.ssrLoadModule("/src/command-palette.tsx");
+  consoleShell = await server.ssrLoadModule("/src/console-shell.tsx");
+  themeModule = await server.ssrLoadModule("/src/theme.tsx");
+  webTerminal = await server.ssrLoadModule("/src/web-terminal.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -89,14 +95,18 @@ const storage = {
   },
 };
 
-test("compact navigation retains its logo and all new menu groups", () => {
+test("SatronixOS console navigation retains clean brand header, topbar, alerts drawer, and all 20 menu routes", () => {
   const markup = renderToStaticMarkup(createElement(app.App, { admin, onSessionExpired: () => {} }));
-  const sidebar = markup.match(/<aside[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
-  assert.match(sidebar, /class="sidebar compact"/);
+  const sidebar = markup.match(/<aside[^>]*id="sidebar"[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
+  assert.match(sidebar, /class="sidebar"/);
   assert.match(sidebar, /class="sidebar-brand"[\s\S]*?<button[^>]*class="brand"[\s\S]*?<img[^>]*class="brand-image"/);
-  assert.doesNotMatch(sidebar, /menu-toggle|sidebar-tooltip|sidebar-footer|title=|brand-wordmark/);
-  assert.doesNotMatch(markup, /class="topbar"|class="breadcrumbs"/);
-  assert.match(markup, /aria-expanded="false"/);
+  assert.match(sidebar, /<strong>SatronixOS<\/strong>/);
+  assert.match(sidebar, /SatronixOS 0\.2\.0-dev · GPL-3\.0/);
+  assert.doesNotMatch(sidebar, /SCALE/);
+  assert.match(markup, /class="sx-topbar"/);
+  assert.match(markup, /id="sidenavToggle"/);
+  assert.match(markup, /class="sx-alert-drawer"/);
+  assert.doesNotMatch(markup, /서버 연결됨|SCALE/);
   for (const label of ["대시보드", "패키지", "파일 관리자", "저장소", "디스크 관리", "볼륨 관리", "RAID 관리", "외장 장치", "파일 공유", "네트워크 및 보안", "백업 및 복원", "시스템", "시스템 정보", "로그 센터", "시스템 초기화"]) assert.ok(sidebar.includes(label), label);
   assert.ok(!sidebar.includes(">Docker<"), "Docker should be removed from sidebar");
   assert.ok(!sidebar.includes(">관리자 계정<"), "Admin account tab should move to Users");
@@ -166,8 +176,7 @@ test("live dashboard displays memory in MB, storage in GB, measured charts, live
   const markup = renderToStaticMarkup(createElement(dashboard.Dashboard, {
     insecure: false, connection: "connected", status: statusWithCache, samples, storage, overview, processes, onLogout: async () => {},
   }));
-  assert.match(markup, /서버 연결됨/);
-  assert.match(markup, /로그아웃/);
+  assert.doesNotMatch(markup, /서버 연결됨|빠른 이동|위젯 구성|로그아웃/);
   assert.match(markup, /15.2<span>%<\/span>/);
   assert.match(markup, /1,200<span>MB<\/span>/);
   assert.match(markup, /캐시 900 MB/);
@@ -816,9 +825,41 @@ test("additive UI upgrade adds system summary strip, volume usage bars, and glob
     onOpenCommandPalette: () => {},
     onLogout: async () => {},
   }));
-  for (const text of ["빠른 이동", "⌘K", "satronix-test", "0.2.0-dev", "1시간 1분", "시스템 정보 보기", "DataPool", "500 MB / 20 GB", "디스크", "볼륨", "RAID", "service-grid-2"]) {
+  for (const text of ["satronix-test", "0.2.0-dev", "1시간 1분", "시스템 정보 보기", "DataPool", "500 MB / 20 GB", "디스크", "볼륨", "RAID", "service-grid-2"]) {
     assert.ok(dashMarkup.includes(text), text);
   }
+  assert.doesNotMatch(dashMarkup, /빠른 이동|위젯 구성|서버 연결됨/);
+
+  const topbarMarkup = renderToStaticMarkup(createElement(consoleShell.ConsoleTopbar, {
+    page: "dashboard",
+    sidebarExpanded: true,
+    onToggleSidebar: () => {},
+    onOpenSearch: () => {},
+    hostname: "satronix-test",
+    connection: "connected",
+    alertsOpen: false,
+    onToggleAlerts: () => {},
+    admin,
+    onSessionExpired: () => {},
+  }));
+  for (const text of ["메뉴 · 기능 검색", "⌘K", "satronix-test", "#/connectivity/terminal", "프로필 및 전원 메뉴", "admin"]) {
+    assert.ok(topbarMarkup.includes(text), `missing in topbar: ${text}`);
+  }
+  assert.doesNotMatch(topbarMarkup, /서버 연결됨|서비스 제어|>전원</);
+
+  const offlineTopbar = renderToStaticMarkup(createElement(consoleShell.ConsoleTopbar, {
+    page: "dashboard",
+    sidebarExpanded: true,
+    onToggleSidebar: () => {},
+    onOpenSearch: () => {},
+    hostname: "satronix-test",
+    connection: "unavailable",
+    alertsOpen: false,
+    onToggleAlerts: () => {},
+    admin,
+    onSessionExpired: () => {},
+  }));
+  assert.match(offlineTopbar, /연결 끊김/);
 
   const paletteMarkup = renderToStaticMarkup(createElement(commandPalette.CommandPaletteView, { open: true, query: "" }));
   for (const { label } of Object.values(navigation.pages)) {
@@ -838,9 +879,18 @@ test("sub-page context navigation preserves all peer routes across storage, file
     assert.ok(disksMarkup.includes(navigation.pages[key].label), key);
   }
   const netMarkup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "network", status, connection: "connected", admin, storage }));
-  for (const key of ["network", "security", "terminal", "logs"]) {
+  for (const key of ["network", "security", "terminal"]) {
     assert.ok(netMarkup.includes(navigation.pages[key].label), key);
   }
+  const termPageMarkup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "terminal", status, connection: "connected", admin, storage }));
+  for (const text of ["SSH 접근 관리", "웹 터미널 (브라우저 셸)", "관리자 인증 후 터미널 열기"]) {
+    assert.ok(termPageMarkup.includes(text), `missing on terminal page: ${text}`);
+  }
+  const sshViewMarkup = renderToStaticMarkup(createElement(systemAdmin.SSHView, {
+    status: { available: true, installed: true, enabled: true, active: true, port: 2022, sessions: [], conflict: false },
+    serverIp: "192.168.64.2",
+  }));
+  assert.ok(sshViewMarkup.includes("ssh -p 2022 계정명@192.168.64.2"), "missing copyable ssh command");
   const shareMarkup = renderToStaticMarkup(createElement(settings.SettingsPage, { page: "shares", status, connection: "connected", admin, storage }));
   for (const key of ["shares", "file-services", "users", "file-manager"]) {
     assert.ok(shareMarkup.includes(navigation.pages[key].label), key);
@@ -869,9 +919,10 @@ test("phase 2 adds power control, service control, load average, swap, disk IO, 
     storage,
     onLogout: async () => {},
   }));
-  for (const text of ["전원", "서비스 제어", "부하 평균", "0.42 · 0.35 · 0.28", "디스크 I/O", "R 12.5 / W 4 KB/s", "스왑 64 / 512 MB"]) {
+  for (const text of ["서비스 제어", "부하 평균", "0.42 · 0.35 · 0.28", "디스크 I/O", "R 12.5 / W 4 KB/s", "스왑 64 / 512 MB"]) {
     assert.ok(dashMarkup.includes(text), `missing on dashboard: ${text}`);
   }
+  assert.doesNotMatch(dashMarkup, /power-trigger-btn/);
 
   const pkgMarkup = renderToStaticMarkup(createElement(packages.PackageManager, {
     inventory: {
@@ -885,5 +936,50 @@ test("phase 2 adds power control, service control, load average, swap, disk IO, 
   }));
   for (const text of ["전체", "업데이트 가능", "최신", "package-filter-pills"]) {
     assert.ok(pkgMarkup.includes(text), `missing on packages: ${text}`);
+  }
+});
+
+test("0.2 console provides 6 native themes, widget grid, radial gauges, alerts drawer, breadcrumbs, web terminal, and pool topology", () => {
+  assert.deepEqual(
+    themeModule.SATRONIX_THEMES.map((t) => t.id),
+    ["dark", "light", "midnight", "nord", "amethyst", "paper"],
+  );
+
+  const dashMarkup = renderToStaticMarkup(createElement(dashboard.Dashboard, {
+    insecure: false,
+    connection: "connected",
+    status,
+    storage,
+    onLogout: async () => {},
+  }));
+  for (const text of ["sx-widget-grid", "sx-sysinfo-widget", "sx-gauge", "정상 가동", "정상", "업데이트 확인"]) {
+    assert.ok(dashMarkup.includes(text), `missing console dashboard token: ${text}`);
+  }
+  assert.doesNotMatch(dashMarkup, /ACTIVE|ONLINE|LINK UP|위젯 구성|빠른 이동|서버 연결됨/);
+
+  const crumbMarkup = renderToStaticMarkup(createElement(consoleShell.ConsoleBreadcrumb, { page: "disks" }));
+  assert.ok(crumbMarkup.includes("저장소") && crumbMarkup.includes("디스크 관리"));
+  assert.equal(renderToStaticMarkup(createElement(consoleShell.ConsoleBreadcrumb, { page: "dashboard" })), "");
+
+  const termCardMarkup = renderToStaticMarkup(createElement(webTerminal.WebTerminalCard, {}));
+  assert.ok(termCardMarkup.includes("웹 터미널 (브라우저 셸)") && termCardMarkup.includes("터미널 연결"));
+
+  const drawerMarkup = renderToStaticMarkup(createElement(consoleShell.ConsoleAlertsDrawer, {
+    open: true,
+    onClose: () => {},
+    connection: "connected",
+    overview: {
+      services: { smb: true, sftp: false, webFiles: true, docker: true, backup: false, firewall: true, https: false, mdns: true, ssh: true },
+      clients: [],
+      alerts: [{ id: "a1", severity: "warning", category: "storage", title: "테스트 볼륨 경고" }],
+    },
+  }));
+  for (const text of ["sx-alert-drawer open", "전체", "해제됨", "테스트 볼륨 경고", "모든 알림 해제"]) {
+    assert.ok(drawerMarkup.includes(text), `missing in alerts drawer: ${text}`);
+  }
+
+  const poolMarkup = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage }));
+  for (const text of ["sx-pool-topology-grid", "데이터 볼륨 용량", "스토리지 · RAID 토폴로지", "디스크 · SMART 건강도"]) {
+    assert.ok(poolMarkup.includes(text), `missing in storage topology: ${text}`);
   }
 });

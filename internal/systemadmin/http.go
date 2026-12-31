@@ -150,5 +150,11 @@ func Handler(manager *Manager) http.Handler {
 		snap, err := manager.ControlManagedService(r.Context(), r.PathValue("unit"), req)
 		Reply(w, http.StatusOK, snap, err)
 	})
+	mux.HandleFunc("GET /system/terminal/ws", func(w http.ResponseWriter, r *http.Request) {
+		if unavailable(w) {
+			return
+		}
+		manager.ServeTerminalHTTP(w, r)
+	})
 	return mux
 }

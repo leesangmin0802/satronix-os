@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/leesangmin0802/satronix-os/internal/backupadmin"
 	"github.com/leesangmin0802/satronix-os/internal/configadmin"
 	"github.com/leesangmin0802/satronix-os/internal/dockeradmin"
@@ -440,6 +441,13 @@ func (c *Client) ControlSystemService(ctx context.Context, unit string, req syst
 	var snap systemadmin.ManagedServicesSnapshot
 	err := c.request(ctx, http.MethodPost, "/system/services/"+url.PathEscape(unit), req, &snap)
 	return snap, err
+}
+func (c *Client) DialSystemTerminal(ctx context.Context) (*websocket.Conn, error) {
+	streamClient := &http.Client{Transport: c.http.Transport}
+	conn, _, err := websocket.Dial(ctx, "ws://satronix-agent/system/terminal/ws", &websocket.DialOptions{
+		HTTPClient: streamClient,
+	})
+	return conn, err
 }
 
 func (c *Client) TLS(ctx context.Context) (tlsadmin.Snapshot, error) {

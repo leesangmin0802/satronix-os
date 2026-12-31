@@ -16,8 +16,8 @@ type SectionGroup = {
 const groups: SectionGroup[] = [
   { ariaLabel: ko.storage, items: ["disks", "volumes", "raid", "external-devices"] },
   { ariaLabel: ko.fileSharing, items: ["shares", "file-services", "users", "file-manager"] },
-  { ariaLabel: ko.connectivity, items: ["network", "security", "terminal", "logs"] },
-  { ariaLabel: ko.system, items: ["system-info", "region", "updates", "data-backup", "settings-backup", "system-reset"] },
+  { ariaLabel: ko.connectivity, items: ["network", "security", "terminal"] },
+  { ariaLabel: ko.system, items: ["system-info", "logs", "region", "updates", "data-backup", "settings-backup", "system-reset"] },
 ];
 
 export function SectionNavTabs({

@@ -5,7 +5,7 @@ import { Button } from "./components/ui/button";
 import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { brandLogoUrl } from "./brand";
 import { ko } from "./messages";
-import { ThemeToggle } from "./theme";
+import { ThemePresetMenu, ThemeToggle } from "./theme";
 
 export type SessionInfo = {
   authenticated: boolean;
@@ -98,6 +98,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   const insecure = typeof window === "undefined" || window.location.protocol === "http:";
   return <main className="auth-layout">
     <div className="auth-topbar">
+      <ThemePresetMenu />
       <ThemeToggle compact />
     </div>
     <div className="auth-shell">

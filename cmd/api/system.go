@@ -218,4 +218,5 @@ func registerSystem(mux *http.ServeMux, authentication *auth.Service, service sy
 		snap, err := ctrl.ControlSystemService(r.Context(), unit, req)
 		systemadmin.Reply(w, http.StatusOK, snap, err)
 	})
+	registerTerminal(mux, authentication, service)
 }

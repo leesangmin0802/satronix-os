@@ -17,7 +17,7 @@ import { Tabs, TabsList, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
 import { useToast } from "./toast";
 
-type PowerAction = "reboot" | "shutdown";
+export type PowerAction = "reboot" | "shutdown";
 
 export type ManagedServiceStatus = {
   unit: string;
@@ -41,25 +41,43 @@ const powerErrorText: Record<string, string> = {
 };
 
 export function PowerDialog({
+  open: controlledOpen,
+  onOpenChange,
+  initialAction = "reboot",
+  hideTrigger = false,
   onSessionExpired,
 }: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  initialAction?: PowerAction;
+  hideTrigger?: boolean;
   onSessionExpired?: () => void;
 }) {
   const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [action, setAction] = useState<PowerAction>("reboot");
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const [action, setAction] = useState<PowerAction>(initialAction);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState<PowerAction | null>(null);
 
+  useEffect(() => {
+    if (open) {
+      setAction(initialAction);
+      setPassword("");
+      setError("");
+      setDone(null);
+    }
+  }, [open, initialAction]);
+
   function handleOpenChange(next: boolean) {
-    setOpen(next);
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
     if (!next) {
       setPassword("");
       setError("");
       setDone(null);
-      setAction("reboot");
     }
   }
 
@@ -71,7 +89,7 @@ export function PowerDialog({
     try {
       const res = await fetch("/api/system/power", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Satronix-Request": "1" },
         body: JSON.stringify({ action, currentPassword: password }),
       });
       if (res.status === 401) {
@@ -98,10 +116,12 @@ export function PowerDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger render={<Button type="button" variant="outline" size="sm" className="power-trigger-btn" />}>
-        <Power size={14} aria-hidden="true" />
-        <span>{ko.powerMenu}</span>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger render={<Button type="button" variant="outline" size="sm" className="power-trigger-btn" />}>
+          <Power size={14} aria-hidden="true" />
+          <span>{ko.powerMenu}</span>
+        </DialogTrigger>
+      )}
       <DialogPopup className="max-w-md" showCloseButton={false}>
         <DialogHeader className="flex-row items-start justify-between gap-3">
           <div>
@@ -199,7 +219,7 @@ export function ServiceControlDialog({
     try {
       const res = await fetch(`/api/system/services/${encodeURIComponent(unit)}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Satronix-Request": "1" },
         body: JSON.stringify({ action }),
       });
       if (res.status === 401) {

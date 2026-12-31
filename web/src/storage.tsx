@@ -426,9 +426,58 @@ const pageText = {
 export function StoragePage({ page, storage, smart }: { page: StoragePageName; storage: StorageView; smart?: SmartView }) {
   const { title, description } = pageText[page];
   const inventory = storage.inventory;
+  const dataVolumes = inventory?.volumes.filter((v) => v.role === "data") ?? [];
+  const totalPoolBytes = dataVolumes.reduce((s, v) => s + (v.sizeBytes ?? 0), 0);
+  const usedPoolBytes = dataVolumes.reduce((s, v) => s + (v.usedBytes ?? 0), 0);
+  const poolPct = totalPoolBytes > 0 ? Math.min(100, Math.round((100 * usedPoolBytes) / totalPoolBytes)) : 0;
+  const degradedCount = (inventory?.arrays ?? []).filter((a) => a.degraded != null && a.degraded > 0).length;
+  const smartReports = smart?.snapshot?.reports ?? [];
+  const smartAttCount = smartReports.filter((r) => r.state === "warning" || r.state === "failing").length;
+
   return <>
     <div className="page-heading"><div><h1>{title}</h1><p>{description}</p></div><RefreshStorage storage={storage} /></div>
     <SectionNav page={page} />
+    {inventory && (
+      <section className="sx-pool-topology-grid" aria-label="스토리지 상태 요약">
+        <Card className="info-card sx-pool-card">
+          <CardHeader className="sx-widget-card-header">
+            <CardTitle render={<h2 />}>데이터 볼륨 용량</CardTitle>
+            <span className="sx-status-pill state-primary">{poolPct}% 사용</span>
+          </CardHeader>
+          <CardPanel className="grid gap-2">
+            <div className="sx-pool-capacity-line">
+              <strong>{autoSize(usedPoolBytes)}</strong>
+              <span>/ {autoSize(totalPoolBytes)} ({dataVolumes.length}개 데이터 볼륨)</span>
+            </div>
+            <Progress value={poolPct} aria-label="데이터 볼륨 사용률" />
+          </CardPanel>
+        </Card>
+        <Card className="info-card sx-pool-card">
+          <CardHeader className="sx-widget-card-header">
+            <CardTitle render={<h2 />}>스토리지 · RAID 토폴로지</CardTitle>
+            <span className={`sx-status-pill ${degradedCount === 0 ? "state-green" : "state-red"}`}>
+              {degradedCount === 0 ? "정상" : "저하됨"}
+            </span>
+          </CardHeader>
+          <CardPanel className="sx-kv-list sx-kv-compact">
+            <div className="sx-kv-item"><dt>관리 배열</dt><dd>{inventory.arrays.length}{ko.itemCount}</dd></div>
+            <div className="sx-kv-item"><dt>마운트 볼륨</dt><dd>{inventory.volumes.length}{ko.itemCount}</dd></div>
+          </CardPanel>
+        </Card>
+        <Card className="info-card sx-pool-card">
+          <CardHeader className="sx-widget-card-header">
+            <CardTitle render={<h2 />}>디스크 · SMART 건강도</CardTitle>
+            <span className={`sx-status-pill ${smartAttCount === 0 ? "state-green" : "state-orange"}`}>
+              {smartAttCount === 0 ? "양호" : `주의 ${smartAttCount}`}
+            </span>
+          </CardHeader>
+          <CardPanel className="sx-kv-list sx-kv-compact">
+            <div className="sx-kv-item"><dt>전체 물리 디스크</dt><dd>{inventory.drives.length} {ko.driveCount}</dd></div>
+            <div className="sx-kv-item"><dt>데이터 디스크</dt><dd>{inventory.drives.filter((d) => d.role === "data").length}{ko.itemCount}</dd></div>
+          </CardPanel>
+        </Card>
+      </section>
+    )}
     <div className="info-stack">
       <InventoryNotice storage={storage} />
       {inventory && page === "disks" && <>

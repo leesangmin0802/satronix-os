@@ -776,7 +776,11 @@ export function NetworkView({
                       <div className="firewall-rule-form">
                         <label className="network-input-group">
                           <span>{ko.trafficInterface}</span>
-                          <Select value={qosIface} onValueChange={(v) => v && setQosIface(v)}>
+                          <Select
+                            items={snapshot.interfaces.map((iface) => ({ value: iface.name, label: iface.name }))}
+                            value={qosIface}
+                            onValueChange={(v) => v && setQosIface(v)}
+                          >
                             <SelectTrigger>
                               <SelectValue />
                             </SelectTrigger>
@@ -791,7 +795,15 @@ export function NetworkView({
                         </label>
                         <label className="network-input-group">
                           <span>{ko.trafficProtocol}</span>
-                          <Select value={qosProto} onValueChange={(v) => setQosProto(v as "all" | "tcp" | "udp")}>
+                          <Select
+                            items={[
+                              { value: "tcp", label: "TCP" },
+                              { value: "udp", label: "UDP" },
+                              { value: "all", label: "전체 (ALL)" },
+                            ]}
+                            value={qosProto}
+                            onValueChange={(v) => setQosProto(v as "all" | "tcp" | "udp")}
+                          >
                             <SelectTrigger>
                               <SelectValue />
                             </SelectTrigger>
@@ -821,7 +833,15 @@ export function NetworkView({
                         </div>
                         <label className="network-input-group">
                           <span>{ko.trafficPriority}</span>
-                          <Select value={qosPrio} onValueChange={(v) => setQosPrio(v as "high" | "normal" | "low")}>
+                          <Select
+                            items={[
+                              { value: "high", label: ko.trafficPriorityHigh },
+                              { value: "normal", label: ko.trafficPriorityNormal },
+                              { value: "low", label: ko.trafficPriorityLow },
+                            ]}
+                            value={qosPrio}
+                            onValueChange={(v) => setQosPrio(v as "high" | "normal" | "low")}
+                          >
                             <SelectTrigger>
                               <SelectValue />
                             </SelectTrigger>

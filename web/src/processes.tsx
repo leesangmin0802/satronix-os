@@ -225,7 +225,16 @@ function ProcessMonitorDialogBody({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          <Select value={sort} onValueChange={(v) => v && setSort(v as ProcessSort)}>
+          <Select
+            items={[
+              { value: "memory", label: ko.processSortMemory },
+              { value: "cpu", label: ko.processSortCpu },
+              { value: "pid", label: ko.processSortPid },
+              { value: "name", label: ko.processSortName },
+            ]}
+            value={sort}
+            onValueChange={(v) => v && setSort(v as ProcessSort)}
+          >
             <SelectTrigger className="min-w-0 w-full">
               <SelectValue />
             </SelectTrigger>
@@ -314,8 +323,8 @@ export function ProcessMonitorPanel({
   const snapshot = isControlled ? initialSnapshot : fetched;
 
   return (
-    <Card className="dashboard-panel dashboard-process-panel">
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
+    <Card className="sx-widget-card dashboard-panel dashboard-process-panel">
+      <CardHeader className="sx-widget-card-header flex-wrap">
         <CardTitle render={<h2 />}>
           <Activity size={18} />
           {ko.processesTitle}
@@ -326,7 +335,15 @@ export function ProcessMonitorPanel({
           )}
         </CardTitle>
         <div className="toolbar-actions">
-          <Select value={sort} onValueChange={(v) => v && setSort(v as ProcessSort)}>
+          <Select
+            items={[
+              { value: "memory", label: ko.processSortMemory },
+              { value: "cpu", label: ko.processSortCpu },
+              { value: "pid", label: ko.processSortPid },
+            ]}
+            value={sort}
+            onValueChange={(v) => v && setSort(v as ProcessSort)}
+          >
             <SelectTrigger className="min-w-0 w-[124px]" size="sm">
               <SelectValue />
             </SelectTrigger>

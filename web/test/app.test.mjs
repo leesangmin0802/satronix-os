@@ -758,9 +758,10 @@ test("settings backup, restore validation, and explicit system reset views rende
       observedAt: "2026-12-23T00:00:00Z",
     },
   }));
-  for (const text of ["전체 시스템", "조회된 로그", "ssh.service", "Accepted publickey for root", "전체 복사", "로그 저장 (.log)"]) {
+  for (const text of ["전체 시스템", "전체", "200줄", "정보", "조회된 로그", "ssh.service", "Accepted publickey for root", "전체 복사", "로그 저장 (.log)"]) {
     assert.ok(logMarkup.includes(text), text);
   }
+  assert.doesNotMatch(logMarkup, />all<\/span>/);
   assert.doesNotMatch(logMarkup, /copy-inline-btn/);
   assert.match(logMarkup, /min-w-0 w-full/);
 });

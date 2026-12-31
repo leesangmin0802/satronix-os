@@ -33,11 +33,7 @@ const descriptions: Record<Exclude<SettingsPageName, "packages" | "file-manager"
   "system-reset": ko.resetDescription,
 };
 
-const narrowPages = new Set<SettingsPageName>([
-  "region",
-  "settings-backup",
-  "system-reset",
-]);
+const narrowPages = new Set<SettingsPageName>();
 
 export function SettingsPage({
   page,

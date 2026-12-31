@@ -444,7 +444,7 @@ export function StoragePage({ page, storage, smart }: { page: StoragePageName; s
             <CardTitle render={<h2 />}>데이터 볼륨 용량</CardTitle>
             <span className="sx-status-pill state-primary">{poolPct}% 사용</span>
           </CardHeader>
-          <CardPanel className="grid gap-2">
+          <CardPanel className="sx-pool-card-body">
             <div className="sx-pool-capacity-line">
               <strong>{autoSize(usedPoolBytes)}</strong>
               <span>/ {autoSize(totalPoolBytes)} ({dataVolumes.length}개 데이터 볼륨)</span>
@@ -459,9 +459,11 @@ export function StoragePage({ page, storage, smart }: { page: StoragePageName; s
               {degradedCount === 0 ? "정상" : "저하됨"}
             </span>
           </CardHeader>
-          <CardPanel className="sx-kv-list sx-kv-compact">
-            <div className="sx-kv-item"><dt>관리 배열</dt><dd>{inventory.arrays.length}{ko.itemCount}</dd></div>
-            <div className="sx-kv-item"><dt>마운트 볼륨</dt><dd>{inventory.volumes.length}{ko.itemCount}</dd></div>
+          <CardPanel className="sx-pool-card-body">
+            <dl className="sx-kv-list sx-kv-compact">
+              <div className="sx-kv-item"><dt>관리 배열</dt><dd>{inventory.arrays.length}{ko.itemCount}</dd></div>
+              <div className="sx-kv-item"><dt>마운트 볼륨</dt><dd>{inventory.volumes.length}{ko.itemCount}</dd></div>
+            </dl>
           </CardPanel>
         </Card>
         <Card className="info-card sx-pool-card">
@@ -471,9 +473,11 @@ export function StoragePage({ page, storage, smart }: { page: StoragePageName; s
               {smartAttCount === 0 ? "양호" : `주의 ${smartAttCount}`}
             </span>
           </CardHeader>
-          <CardPanel className="sx-kv-list sx-kv-compact">
-            <div className="sx-kv-item"><dt>전체 물리 디스크</dt><dd>{inventory.drives.length} {ko.driveCount}</dd></div>
-            <div className="sx-kv-item"><dt>데이터 디스크</dt><dd>{inventory.drives.filter((d) => d.role === "data").length}{ko.itemCount}</dd></div>
+          <CardPanel className="sx-pool-card-body">
+            <dl className="sx-kv-list sx-kv-compact">
+              <div className="sx-kv-item"><dt>전체 물리 디스크</dt><dd>{inventory.drives.length}{ko.driveCount}</dd></div>
+              <div className="sx-kv-item"><dt>데이터 디스크</dt><dd>{inventory.drives.filter((d) => d.role === "data").length}{ko.itemCount}</dd></div>
+            </dl>
           </CardPanel>
         </Card>
       </section>
@@ -482,7 +486,7 @@ export function StoragePage({ page, storage, smart }: { page: StoragePageName; s
       <InventoryNotice storage={storage} />
       {inventory && page === "disks" && <>
         <div className="storage-summary">
-          <span><strong>{inventory.drives.length}</strong> {ko.driveCount}</span>
+          <span><strong>{inventory.drives.length}</strong>{ko.driveCount}</span>
           <span><RoleBadge role="system" /> <strong>{inventory.drives.filter((drive) => drive.role === "system").length}</strong></span>
           <span><RoleBadge role="data" /> <strong>{inventory.drives.filter((drive) => drive.role === "data").length}</strong></span>
           {inventory.drives.some((drive) => drive.role === "unknown") && <span><RoleBadge role="unknown" /> <strong>{inventory.drives.filter((drive) => drive.role === "unknown").length}</strong></span>}

@@ -54,6 +54,17 @@ const levelBadgeVariant: Record<string, "error" | "warning" | "outline"> = {
   warning: "warning",
 };
 
+const levelBadgeLabel: Record<string, string> = {
+  emerg: "긴급",
+  alert: "경보",
+  crit: "치명",
+  err: "오류",
+  warning: "경고",
+  notice: "알림",
+  info: "정보",
+  debug: "디버그",
+};
+
 function formatLogTime(ts: string): string {
   if (!ts) return "-";
   const date = new Date(ts);
@@ -104,6 +115,18 @@ export function LogCenterView({
   }
 
   const sources = snapshot?.sources?.length ? snapshot.sources : defaultSources;
+  const sourceItems = sources.map((opt) => ({ value: opt.id, label: opt.label }));
+  const levelItems = [
+    { value: "all", label: ko.logLevelAll },
+    { value: "err", label: ko.logLevelErr },
+    { value: "warning", label: ko.logLevelWarning },
+    { value: "info", label: ko.logLevelInfo },
+  ];
+  const limitItems = [
+    { value: "100", label: "100줄" },
+    { value: "200", label: "200줄" },
+    { value: "500", label: "500줄" },
+  ];
   const entries = snapshot?.entries ?? [];
   const errCount = entries.filter((e) => e.priority <= 3).length;
   const warnCount = entries.filter((e) => e.priority === 4).length;
@@ -140,15 +163,15 @@ export function LogCenterView({
       />
 
       <Card className="info-card">
-        <CardPanel className="grid gap-4 pt-5">
+        <CardPanel className="grid gap-4">
           <div className="log-toolbar">
             <label className="log-field">
               <span>{ko.logSource}</span>
-              <Select value={source} onValueChange={(v) => v && onChangeSource?.(v)}>
+              <Select items={sourceItems} value={source} onValueChange={(v) => v && onChangeSource?.(v)}>
                 <SelectTrigger className="min-w-0 w-full"><SelectValue /></SelectTrigger>
                 <SelectPopup>
-                  {sources.map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id}>{opt.label}</SelectItem>
+                  {sourceItems.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
@@ -156,25 +179,24 @@ export function LogCenterView({
 
             <label className="log-field">
               <span>{ko.logLevel}</span>
-              <Select value={level} onValueChange={(v) => v && onChangeLevel?.(v)}>
+              <Select items={levelItems} value={level} onValueChange={(v) => v && onChangeLevel?.(v)}>
                 <SelectTrigger className="min-w-0 w-full"><SelectValue /></SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value="all">{ko.logLevelAll}</SelectItem>
-                  <SelectItem value="err">{ko.logLevelErr}</SelectItem>
-                  <SelectItem value="warning">{ko.logLevelWarning}</SelectItem>
-                  <SelectItem value="info">{ko.logLevelInfo}</SelectItem>
+                  {levelItems.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                  ))}
                 </SelectPopup>
               </Select>
             </label>
 
             <label className="log-field">
               <span>{ko.logLimit}</span>
-              <Select value={String(limit)} onValueChange={(v) => v && onChangeLimit?.(Number(v))}>
+              <Select items={limitItems} value={String(limit)} onValueChange={(v) => v && onChangeLimit?.(Number(v))}>
                 <SelectTrigger className="min-w-0 w-full"><SelectValue /></SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value="100">100</SelectItem>
-                  <SelectItem value="200">200</SelectItem>
-                  <SelectItem value="500">500</SelectItem>
+                  {limitItems.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                  ))}
                 </SelectPopup>
               </Select>
             </label>
@@ -216,7 +238,9 @@ export function LogCenterView({
               {entries.map((entry, idx) => (
                 <div className="log-entry" key={`${entry.timestamp}-${idx}`}>
                   <span className="log-ts">{formatLogTime(entry.timestamp)}</span>
-                  <Badge variant={levelBadgeVariant[entry.level] ?? "outline"}>{entry.level}</Badge>
+                  <Badge className="justify-center" variant={levelBadgeVariant[entry.level] ?? "outline"}>
+                    {levelBadgeLabel[entry.level] ?? entry.level}
+                  </Badge>
                   <span className="log-unit" title={entry.unit}>{entry.unit || "-"}</span>
                   <pre className="log-msg">{entry.message}</pre>
                 </div>

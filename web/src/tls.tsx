@@ -786,7 +786,14 @@ export function TLSView({
                 {(snapshot.csrs ?? []).length > 0 && (
                   <label className="network-input-group">
                     <span>{ko.tlsCsrLinkLabel}</span>
-                    <Select value={customCsrId} onValueChange={(v) => setCustomCsrId(v ?? "")}>
+                    <Select
+                      items={[
+                        { value: "", label: ko.tlsCsrLinkNone },
+                        ...(snapshot.csrs ?? []).map((csr) => ({ value: csr.id, label: `${csr.name} (${csr.commonName})` })),
+                      ]}
+                      value={customCsrId}
+                      onValueChange={(v) => setCustomCsrId(v ?? "")}
+                    >
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>

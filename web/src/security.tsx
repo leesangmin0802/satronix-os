@@ -519,7 +519,14 @@ export function FirewallView({
                   <div className="firewall-rule-form">
                     <label className="network-input-group">
                       <span>{ko.firewallRuleActionHeader}</span>
-                      <Select value={ruleAction} onValueChange={(v) => setRuleAction(v as "accept" | "drop")}>
+                      <Select
+                        items={[
+                          { value: "accept", label: ko.firewallActionAccept },
+                          { value: "drop", label: ko.firewallActionDrop },
+                        ]}
+                        value={ruleAction}
+                        onValueChange={(v) => setRuleAction(v as "accept" | "drop")}
+                      >
                         <SelectTrigger>
                           <SelectValue />
                         </SelectTrigger>
@@ -531,7 +538,15 @@ export function FirewallView({
                     </label>
                     <label className="network-input-group">
                       <span>{ko.firewallProtocol}</span>
-                      <Select value={ruleProto} onValueChange={(v) => setRuleProto(v as "tcp" | "udp" | "all")}>
+                      <Select
+                        items={[
+                          { value: "tcp", label: "TCP" },
+                          { value: "udp", label: "UDP" },
+                          { value: "all", label: ko.firewallProtoAll },
+                        ]}
+                        value={ruleProto}
+                        onValueChange={(v) => setRuleProto(v as "tcp" | "udp" | "all")}
+                      >
                         <SelectTrigger>
                           <SelectValue />
                         </SelectTrigger>

@@ -76,7 +76,7 @@ function MenuLink({ page, current, onNavigate, subitem = false }: {
       aria-current={isActive ? "page" : undefined}
       onClick={onNavigate}
     >
-      <span className="nav-icon"><Icon size={subitem ? 15 : 18} strokeWidth={1.85} aria-hidden="true" /></span>
+      {!subitem && <span className="nav-icon"><Icon size={18} strokeWidth={1.85} aria-hidden="true" /></span>}
       <span className="nav-label">{label}</span>
     </a>
   );
@@ -125,10 +125,12 @@ export function Sidebar({ page, expanded, brandButton, onToggle, onExpand, onHov
       <div className="sx-sidenav-scroller">
         <nav className="sidebar-navigation" aria-label={ko.navigation}>
           <ul className="menu-list">
+            <li className="sx-nav-section-label" aria-hidden="true">기본 메뉴</li>
             <li className="sidebar-list-item"><MenuLink page="dashboard" current={page} onNavigate={onNavigate} /></li>
-            <li className="sidebar-list-item"><MenuLink page="packages" current={page} onNavigate={onNavigate} /></li>
             <li className="sidebar-list-item"><MenuLink page="file-manager" current={page} onNavigate={onNavigate} /></li>
+            <li className="sidebar-list-item"><MenuLink page="packages" current={page} onNavigate={onNavigate} /></li>
             <li className="sx-nav-divider" aria-hidden="true" />
+            <li className="sx-nav-section-label" aria-hidden="true">서버 관리</li>
             {menuGroups.map((group) => {
               const showChildren = expanded && openGroup === group.id;
               const isGroupActive = activeGroup === group.id;

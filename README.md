@@ -52,3 +52,7 @@ SatronixOS는 Debian 13(`trixie`)을 기반으로 저장소, 파일 공유, 네�
 SatronixOS는 [Apache License 2.0](LICENSE)으로 배포됩니다. 서드파티 의존성 고지는 [백엔드](deploy/licenses/backend-dependencies.txt) 및 [웹 UI](web/public/licenses/dependencies.txt)에서 확인할 수 있습니다.
 
 개발 및 소스 빌드 문서는 [docs/development.md](docs/development.md)를 참고하세요.
+
+## 미리보기
+
+![SatronixOS GRUB 부팅 화면](docs/assets/grub-sample.jpg)

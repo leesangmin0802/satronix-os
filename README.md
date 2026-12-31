@@ -1,21 +1,18 @@
-# SatronixOS
-
-**Debian 13 기반 서버 운영체제**
+# Satronix OS
 
 ![Version](https://img.shields.io/badge/version-0.1_dev-blue)
 ![Base](https://img.shields.io/badge/base-Debian_13-a81d33)
 ![Arch](https://img.shields.io/badge/arch-amd64_%7C_arm64_(UEFI)-4b5563)
 ![License](https://img.shields.io/badge/license-Apache_2.0-green)
 
-SatronixOS는 Debian 13(`trixie`)을 기반으로 저장소, 파일 공유, 네트워크, 보안, 백업 및 컨테이너 환경을 웹 관리 콘솔로 통합한 서버 운영체제입니다.  
-권한이 분리된 구조와 명시적인 설정 관리를 통해 안정적이고 예측 가능한 서버 운영 환경을 제공합니다.
+SatronixOS는 Debian 13 기반의 오픈소스 NAS 운영체제입니다. 저장소·파일 공유·백업·보안 기능을 하나의 웹 관리 화면으로 통합했으며, 패키지와 컨테이너로 손쉽게 확장할 수 있습니다. 가정 및 소규모 사무실 환경은 물론 범용 서버 환경까지 고려해, 전문 지식 없이도 간편하게 설치하고 관리할 수 있습니다.
 
 ## 핵심 특징
 
 - **통합 웹 관리 콘솔**  
   시스템 상태 모니터링, 저장소 구성, 파일 공유, 사용자·그룹, 네트워크, 방화벽, 인증서, 패키지, 로그를 단일 웹 인터페이스에서 제어합니다.
 - **권한 분리 및 설정 보호**  
-  웹 인터페이스와 시스템 제어 영역을 분리해 최소 권한으로 동작하며, 외부에서 직접 수정한 설정 파일은 임의로 덮어쓰지 않고 감지해 알립니다.
+  웹 인터페이스와 시스템 제어 영역을 분리해 동작하며, 외부에서 직접 수정한 설정 파일은 임의로 덮어쓰지 않고 감지해 알립니다.
 - **Btrfs · RAID 기반 저장소**  
   단일 디스크 Btrfs와 `mdadm` RAID 1·5·6, SMART 상태 진단, 무결성 검사(Scrub), 외장 암호화 백업(Restic)을 지원합니다.
 - **표준 Linux 호환성**  

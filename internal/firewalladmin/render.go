@@ -79,6 +79,11 @@ func RenderNFT(state State, services ObservedServices) string {
 	if services.MDNS {
 		writePortRule(&b, "udp", MDNSPort, MDNSPort, "")
 	}
+	for _, port := range services.WebServerPorts {
+		if port > 0 && port <= 65535 {
+			writePortRule(&b, "tcp", port, port, "")
+		}
+	}
 
 	b.WriteString("\t}\n")
 	b.WriteString("}\n")

@@ -32,6 +32,7 @@ let consoleShell;
 let themeModule;
 let webTerminal;
 let powerScreen;
+let webServerModule;
 
 before(async () => {
   server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
@@ -62,6 +63,7 @@ before(async () => {
   themeModule = await server.ssrLoadModule("/src/theme.tsx");
   webTerminal = await server.ssrLoadModule("/src/web-terminal.tsx");
   powerScreen = await server.ssrLoadModule("/src/power-screen.tsx");
+  webServerModule = await server.ssrLoadModule("/src/web-server.tsx");
 });
 
 after(async () => { await server?.close(); });
@@ -945,7 +947,7 @@ test("sub-page context navigation preserves all peer routes across storage, file
     assert.ok(shareMarkup.includes(navigation.pages[key].label), key);
   }
   const pkgMarkup = renderToStaticMarkup(createElement(packages.PackagesPage));
-  for (const label of ["패키지", "컨테이너"]) {
+  for (const label of ["패키지", "컨테이너", "웹 서버"]) {
     assert.ok(pkgMarkup.includes(label), label);
   }
 });
@@ -1030,5 +1032,141 @@ test("0.2 console provides 6 native themes, widget grid, radial gauges, alerts d
   const poolMarkup = renderToStaticMarkup(createElement(storageComponents.StoragePage, { page: "disks", storage }));
   for (const text of ["sx-pool-topology-grid", "데이터 볼륨 용량", "스토리지 · RAID 토폴로지", "디스크 · SMART 건강도"]) {
     assert.ok(poolMarkup.includes(text), `missing in storage topology: ${text}`);
+  }
+});
+
+test("multi-engine Web Server package selector and virtual host document root management console render cleanly", () => {
+  assert.equal(navigation.pageFromHash("#/packages/webserver"), "packages");
+  assert.equal(navigation.packageWebServerFromHash("#/packages/webserver"), true);
+  assert.equal(navigation.packageWebServerFromHash("#/packages"), false);
+
+  const installedWebPkg = renderToStaticMarkup(createElement(packages.PackageManager, {
+    inventory: {
+      state: "ready",
+      packages: [{ name: "nginx", version: "1.26.3", candidate: "1.26.3", application: "web-server" }],
+    },
+    control: {
+      busy: false,
+      refresh: async () => {},
+      search: async () => ({ results: [] }),
+      versions: async () => ({ versions: ["1.26.3"] }),
+      manage: async () => {},
+    },
+    onRetry: () => {},
+    onOpenWebServer: () => {},
+  }));
+  assert.ok(installedWebPkg.includes("웹 서버 설정"), "missing 웹 서버 설정 button on installed Web Server card");
+
+  const consoleMarkup = renderToStaticMarkup(createElement(webServerModule.WebServerManagementView, {
+    snapshot: {
+      available: true,
+      anyEngine: true,
+      serviceUp: true,
+      revision: 1,
+      hostIps: ["192.168.64.2"],
+      shareRoots: [
+        { id: "sh1", name: "WebRoot", volumeName: "DataPool", path: "/srv/satronix/volumes/data/shares/sh1" },
+      ],
+      engines: [
+        { id: "nginx", label: "Nginx", packageName: "nginx", unit: "nginx.service", installed: true, active: true, version: "1.26.3" },
+        { id: "apache2", label: "Apache HTTP Server", packageName: "apache2", unit: "apache2.service", installed: false, active: false },
+        { id: "caddy", label: "Caddy", packageName: "caddy", unit: "caddy.service", installed: false, active: false },
+        { id: "lighttpd", label: "Lighttpd", packageName: "lighttpd", unit: "lighttpd.service", installed: false, active: false },
+      ],
+      php: { installed: true, active: true, version: "8.4.4", unit: "php8.4-fpm.service", socketPath: "/run/php/php8.4-fpm.sock" },
+      config: {
+        enabled: true,
+        engine: "nginx",
+        maxUploadMB: 256,
+        compression: true,
+        securityHeaders: true,
+        accessLog: true,
+        sites: [
+          {
+            id: "main",
+            name: "기본 웹 사이트",
+            enabled: true,
+            port: 8081,
+            serverName: "_",
+            mode: "static",
+            documentRoot: "/srv/satronix/volumes/data/shares/sh1/public",
+            indexFiles: "index.php index.html index.htm",
+            phpEnabled: true,
+            autoIndex: false,
+            corsEnabled: true,
+            proxyTarget: "",
+          },
+        ],
+      },
+    },
+    onInitRoot: async () => {},
+  }));
+  assert.deepEqual(
+    webServerModule.WEB_ENGINE_CATALOG.map((e) => e.id),
+    ["nginx", "apache2", "caddy", "lighttpd"],
+  );
+  assert.deepEqual(
+    webServerModule.WEB_ENGINE_CATALOG.map((e) => e.label),
+    ["Nginx", "Apache HTTP Server", "Caddy", "Lighttpd"],
+  );
+
+  for (const text of [
+    "Nginx (설치됨)",
+    "PHP-FPM",
+    "8.4.4",
+    "공유 폴더: WebRoot (DataPool)",
+    "실제 서버 웹 파일 경로 (Document Root)",
+    "/srv/satronix/volumes/data/shares/sh1/public",
+    "테스트 index.php 생성",
+    "가상 호스트 추가",
+    "최대 요청 / 파일 업로드 크기 (MB)",
+    "웹 서버 설정 적용",
+    "http://192.168.64.2:8081",
+  ]) {
+    assert.ok(consoleMarkup.includes(text), `missing in WebServerManagementView: ${text}`);
+  }
+  assert.doesNotMatch(consoleMarkup, />__custom__<\/span>/);
+
+  const apacheMarkup = renderToStaticMarkup(createElement(webServerModule.WebServerManagementView, {
+    snapshot: {
+      available: true,
+      anyEngine: true,
+      serviceUp: true,
+      revision: 2,
+      hostIps: ["192.168.64.2"],
+      shareRoots: [],
+      engines: [
+        { id: "nginx", label: "Nginx", packageName: "nginx", unit: "nginx.service", installed: true, active: false },
+        { id: "apache2", label: "Apache HTTP Server", packageName: "apache2", unit: "apache2.service", installed: true, active: true, version: "2.4.62" },
+      ],
+      php: { installed: false, active: false },
+      config: {
+        enabled: true,
+        engine: "apache2",
+        maxUploadMB: 64,
+        compression: true,
+        securityHeaders: true,
+        accessLog: true,
+        sites: [
+          {
+            id: "proxy1",
+            name: "내부 앱 프록시",
+            enabled: true,
+            port: 8088,
+            serverName: "app.local",
+            mode: "proxy",
+            documentRoot: "/var/www/html",
+            indexFiles: "index.html",
+            phpEnabled: false,
+            autoIndex: false,
+            corsEnabled: false,
+            proxyTarget: "http://127.0.0.1:3000",
+          },
+        ],
+      },
+    },
+  }));
+  for (const text of ["Apache HTTP Server (설치됨)", "리버스 프록시 (내부 서비스 포트 연결)", "http://127.0.0.1:3000"]) {
+    assert.ok(apacheMarkup.includes(text), `missing in Apache proxy view: ${text}`);
   }
 });

@@ -2273,6 +2273,142 @@ a.nav-subitem.highlighted::before, .nav-subitem[aria-current="page"]::before { c
   display: flex;
   justify-content: center;
 }
+
+/* Web Server Engine Selector & Virtual Host Console */
+.sx-web-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.sx-web-engine-option {
+  display: grid;
+  gap: 6px;
+  padding: 13px 14px;
+  border: 1px solid var(--lines);
+  border-radius: 9px;
+  background: var(--bg2);
+  color: var(--fg1);
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.sx-web-engine-option:hover {
+  background: var(--hover-bg);
+}
+.sx-web-engine-option.selected {
+  border-color: var(--sx-primary);
+  background: color-mix(in srgb, var(--sx-primary) 8%, var(--bg2));
+  box-shadow: 0 0 0 1px var(--sx-primary);
+}
+.sx-web-engine-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sx-web-engine-option p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.sx-web-radio-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: var(--sx-primary);
+  color: var(--sx-primary-txt);
+  flex-shrink: 0;
+}
+.sx-web-php-toggle-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--lines);
+  border-radius: 9px;
+  background: var(--bg2);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.sx-web-php-toggle-card.selected {
+  border-color: color-mix(in srgb, var(--sx-primary) 55%, var(--lines));
+  background: color-mix(in srgb, var(--sx-primary) 6%, var(--bg2));
+}
+.sx-web-php-copy {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.sx-web-php-copy p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.sx-webserver-console {
+  display: grid;
+  gap: 16px;
+}
+.sx-web-toggles-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+  padding-top: 4px;
+}
+.sx-web-site-card {
+  min-width: 0;
+}
+.sx-web-site-top-grid {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) minmax(220px, 1fr);
+  gap: 12px;
+}
+.sx-web-docroot-box {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--lines);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg1) 50%, var(--bg2));
+}
+.sx-web-docroot-direct-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sx-web-runtime-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.sx-web-runtime-info {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.sx-web-runtime-info p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+@media (max-width: 820px) {
+  .sx-web-engine-grid,
+  .sx-web-toggles-grid,
+  .sx-web-site-top-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sx-web-runtime-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .sx-spin-icon, .sx-power-spin, .sx-power-orb.is-active::after, .sx-update-progress-fill::after, .sx-update-progress-track.is-indeterminate .sx-update-progress-fill {
     animation: none;

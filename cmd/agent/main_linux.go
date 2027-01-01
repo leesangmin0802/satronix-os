@@ -31,6 +31,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
 	"github.com/leesangmin0802/satronix-os/internal/tlsadmin"
 	"github.com/leesangmin0802/satronix-os/internal/volumeagent"
+	"github.com/leesangmin0802/satronix-os/internal/webserveradmin"
 	"golang.org/x/sys/unix"
 )
 
@@ -168,6 +169,7 @@ func main() {
 	var systemManager *systemadmin.Manager
 	var firewallManager *firewalladmin.Manager
 	var tlsManager *tlsadmin.Manager
+	var webServerManager *webserveradmin.Manager
 	tlsManager, err = tlsadmin.Open(ctx, *state, tlsadmin.LinuxBackend{
 		HostIPs: func(ctx context.Context) []string {
 			if networkManager == nil {
@@ -473,6 +475,76 @@ func main() {
 	} else {
 		defer systemManager.Close()
 	}
+	webServerManager, err = webserveradmin.Open(ctx, *state, webserveradmin.LinuxBackend{
+		Shares: func(ctx context.Context) []webserveradmin.ShareRoot {
+			if sharingManager == nil {
+				return nil
+			}
+			shares, volumes := sharingManager.FileShares(ctx)
+			volNames := map[string]string{}
+			for _, v := range volumes {
+				volNames[v.ID] = v.Name
+			}
+			out := make([]webserveradmin.ShareRoot, 0, len(shares))
+			for _, sh := range shares {
+				out = append(out, webserveradmin.ShareRoot{
+					ID:         sh.ID,
+					Name:       sh.Name,
+					VolumeName: volNames[sh.VolumeID],
+					Path:       sh.Path(),
+				})
+			}
+			return out
+		},
+		IPs: func(ctx context.Context) []string {
+			if networkManager == nil {
+				return nil
+			}
+			snap, err := networkManager.Snapshot(ctx)
+			if err != nil {
+				return nil
+			}
+			var ips []string
+			for _, iface := range snap.Interfaces {
+				for _, addr := range iface.Addresses {
+					ips = append(ips, addr.Address)
+				}
+			}
+			return ips
+		},
+		Reserved: func(ctx context.Context) map[int]bool {
+			res := map[int]bool{}
+			if systemManager != nil {
+				res[systemManager.ActiveSSHPort(ctx)] = true
+			} else {
+				res[systemadmin.DefaultSSHPort] = true
+			}
+			if tlsManager != nil {
+				httpsOn, httpsPort, httpOpen := tlsManager.RuntimeState(ctx)
+				if httpsOn {
+					if httpsPort <= 0 {
+						httpsPort = 443
+					}
+					res[httpsPort] = true
+				}
+				if httpOpen {
+					res[80] = true
+				}
+			}
+			if sftpManager != nil {
+				st := sftpManager.Status()
+				if st.Active && st.Port > 0 {
+					res[st.Port] = true
+				}
+			}
+			return res
+		},
+	})
+	if err != nil {
+		log.Printf("Web server management unavailable: %v", err)
+	} else {
+		defer webServerManager.Close()
+	}
 	firewallManager, err = firewalladmin.Open(ctx, *state, firewalladmin.LinuxBackend{
 		Services: func(ctx context.Context) firewalladmin.ObservedServices {
 			obs := firewalladmin.ObservedServices{
@@ -499,6 +571,9 @@ func main() {
 					obs.MDNS = snap.MDNS.Active
 				}
 			}
+			if webServerManager != nil {
+				obs.WebServerPorts = webServerManager.ActivePorts(ctx)
+			}
 			return obs
 		},
 	})
@@ -508,6 +583,9 @@ func main() {
 		defer firewallManager.Close()
 		if sftpManager != nil {
 			sftpManager.OnChange = firewallManager.SyncIfEnabled
+		}
+		if webServerManager != nil {
+			webServerManager.OnChange = firewallManager.SyncIfEnabled
 		}
 	}
 	syncFirewallAfter := func(next http.Handler) http.Handler {
@@ -561,6 +639,9 @@ func main() {
 	dockerHandler := dockeradmin.Handler(dockerManager)
 	mux.Handle("/docker", dockerHandler)
 	mux.Handle("/docker/", dockerHandler)
+	webServerHandler := syncFirewallAfter(webserveradmin.Handler(webServerManager))
+	mux.Handle("/webserver", webServerHandler)
+	mux.Handle("/webserver/", webServerHandler)
 	sharingHandler := syncFirewallAfter(sharing.Handler(sharingManager))
 	mux.Handle("/sharing", sharingHandler)
 	mux.Handle("/sharing/", sharingHandler)

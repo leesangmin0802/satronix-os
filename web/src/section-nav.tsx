@@ -58,13 +58,14 @@ export function SectionNav({ page }: { page: Page }) {
   return <SectionNavTabs ariaLabel={group.ariaLabel} tabs={tabs} />;
 }
 
-export function PackageSectionNav({ active }: { active: "packages" | "containers" }) {
+export function PackageSectionNav({ active }: { active: "packages" | "containers" | "webserver" }) {
   return (
     <SectionNavTabs
       ariaLabel={ko.packages}
       tabs={[
         { key: "packages", label: ko.packages, href: "#/packages", active: active === "packages" },
         { key: "containers", label: ko.containersTitle, href: "#/packages/containers", active: active === "containers" },
+        { key: "webserver", label: "웹 서버", href: "#/packages/webserver", active: active === "webserver" },
       ]}
     />
   );

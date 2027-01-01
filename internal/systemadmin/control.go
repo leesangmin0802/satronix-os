@@ -34,7 +34,10 @@ var allowedManagedServices = []ManagedServiceSpec{
 	{Unit: "avahi-daemon.service", Label: "mDNS (satronix.local)", Href: "#/connectivity/network"},
 	{Unit: "docker.service", Label: "Docker 컨테이너", Href: "#/packages/containers"},
 	{Unit: "systemd-timesyncd.service", Label: "NTP 시간 동기화", Href: "#/system/region"},
-	{Unit: "nginx.service", Label: "Nginx 웹 서버", Href: "#/packages"},
+	{Unit: "nginx.service", Label: "Nginx 웹 서버", Href: "#/packages/webserver"},
+	{Unit: "apache2.service", Label: "Apache 웹 서버", Href: "#/packages/webserver"},
+	{Unit: "caddy.service", Label: "Caddy 웹 서버", Href: "#/packages/webserver"},
+	{Unit: "lighttpd.service", Label: "Lighttpd 웹 서버", Href: "#/packages/webserver"},
 }
 
 // AllowedManagedServices returns a copy of the allowlisted services.

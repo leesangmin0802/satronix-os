@@ -42,7 +42,7 @@ export const menuGroups: MenuGroup[] = [
 ];
 
 export function pageFromHash(hash: string): Page {
-  if (hash === "#/docker" || hash === "#/packages/docker" || hash === "#/packages/containers") return "packages";
+  if (hash === "#/docker" || hash === "#/packages/docker" || hash === "#/packages/containers" || hash === "#/packages/webserver") return "packages";
   if (hash === "#/system/admin") return "users";
   if (hash === "#/settings/system-info" || hash === "#/settings/display") return "system-info";
   if (hash === "#/connectivity/external") return "security";
@@ -54,6 +54,10 @@ export function pageFromHash(hash: string): Page {
 
 export function packageContainersFromHash(hash: string): boolean {
   return hash === "#/docker" || hash === "#/packages/docker" || hash === "#/packages/containers";
+}
+
+export function packageWebServerFromHash(hash: string): boolean {
+  return hash === "#/packages/webserver";
 }
 
 export function groupForPage(page: Page) {

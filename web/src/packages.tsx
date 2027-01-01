@@ -39,9 +39,10 @@ import { Card, CardHeader, CardPanel, CardTitle } from "./components/ui/card";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "./components/ui/tabs";
 import { ko } from "./messages";
 import { ContainersDialog } from "./docker";
+import { WebServerDialog, WebServerSetupDialog } from "./web-server";
 import { PageSkeleton, StatusKpiStrip } from "./ui-helpers";
 import { useToast } from "./toast";
-import { packageContainersFromHash } from "./navigation";
+import { packageContainersFromHash, packageWebServerFromHash } from "./navigation";
 import {
   AvailableUpdatesDialog,
   PackageActions,
@@ -69,10 +70,10 @@ const catalog = [
   {
     id: "web-server",
     name: ko.webServer,
-    packageName: "nginx",
-    description: `${ko.webServerDescription} (간편 웹 서버 관리 확장 예정)`,
+    packageName: "nginx · apache2 · php",
+    description: "Nginx, Apache, Caddy, PHP-FPM 엔진 선택 및 웹 파일 경로·가상 호스트 통합 관리",
     icon: Globe,
-    keywords: "nginx apache caddy lighttpd 웹 서버",
+    keywords: "nginx apache apache2 caddy lighttpd php 웹 서버 가상 호스트",
   },
   {
     id: "plex",
@@ -169,9 +170,11 @@ function PackageEmpty({ title, detail }: { title: string; detail?: string }) {
 export function PackageCatalog({
   installed,
   control,
+  onOpenWebSetup,
 }: {
   installed: InstalledPackage[];
   control?: PackageControl;
+  onOpenWebSetup?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const results = catalog.filter((item) =>
@@ -198,7 +201,27 @@ export function PackageCatalog({
                   </div>
                   <p>{description}</p>
                 </div>
-                {isInstalled ? (
+                {id === "web-server" ? (
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {isInstalled && <Badge variant="success">{ko.installed}</Badge>}
+                    {control || onOpenWebSetup ? (
+                      <Button
+                        variant="outline"
+                        disabled={Boolean(control?.busy)}
+                        onClick={() => {
+                          if (onOpenWebSetup) onOpenWebSetup();
+                          else control?.manage("install", { name: "nginx", version: "" });
+                        }}
+                      >
+                        {isInstalled ? "엔진 구성" : ko.install}
+                      </Button>
+                    ) : (
+                      <Button variant="outline" disabled>
+                        {ko.install}
+                      </Button>
+                    )}
+                  </div>
+                ) : isInstalled ? (
                   <Badge variant="success">{ko.installed}</Badge>
                 ) : control ? (
                   <Button
@@ -275,12 +298,15 @@ function ExternalPackage() {
 function AddPackageDialog({
   installed,
   control,
+  onOpenWebSetup,
 }: {
   installed: InstalledPackage[];
   control?: PackageControl;
+  onOpenWebSetup?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button />}>
         <Plus size={16} />
         {ko.add}
@@ -306,7 +332,18 @@ function AddPackageDialog({
             <TabsTab value="external">{ko.installExternalPackage}</TabsTab>
           </TabsList>
           <TabsPanel value="recommended" className="package-dialog-panel">
-            <PackageCatalog installed={installed} control={control} />
+            <PackageCatalog
+              installed={installed}
+              control={control}
+              onOpenWebSetup={
+                onOpenWebSetup
+                  ? () => {
+                      setOpen(false);
+                      onOpenWebSetup();
+                    }
+                  : undefined
+              }
+            />
           </TabsPanel>
           <TabsPanel value="search" className="package-dialog-panel">
             {control ? (
@@ -342,6 +379,8 @@ export function PackageManager({
   onDeleteJob,
   onClearJobs,
   onOpenContainers,
+  onOpenWebServer,
+  onOpenWebSetup,
   refreshFeedback,
   onDismissRefreshFeedback,
 }: {
@@ -352,6 +391,8 @@ export function PackageManager({
   onDeleteJob?: (id: string) => Promise<void>;
   onClearJobs?: () => Promise<void>;
   onOpenContainers?: () => void;
+  onOpenWebServer?: () => void;
+  onOpenWebSetup?: () => void;
   refreshFeedback?: { variant: "success" | "warning"; message: string } | null;
   onDismissRefreshFeedback?: () => void;
 }) {
@@ -412,7 +453,7 @@ export function PackageManager({
       />
       {control && <PackageRefresh control={control} />}
       <PackageJobsDialog jobs={jobs} onDeleteJob={onDeleteJob} onClearJobs={onClearJobs} />
-      <AddPackageDialog installed={inventory.packages} control={control} />
+      <AddPackageDialog installed={inventory.packages} control={control} onOpenWebSetup={onOpenWebSetup} />
     </div>
   );
   return (
@@ -502,7 +543,7 @@ export function PackageManager({
                 </CardHeader>
                 <CardPanel>
                   <ul className="installed-package-versions">
-                    {packages.map((item) => (
+                    {packages.map((item, pkgIdx) => (
                       <li key={`${item.name}-${item.version}`}>
                         <div>
                           <span>{item.name}</span>
@@ -530,6 +571,17 @@ export function PackageManager({
                                 >
                                   <Container size={14} aria-hidden="true" />
                                   {ko.containersTitle}
+                                </Button>
+                              ) : id === "web-server" && pkgIdx === 0 ? (
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    if (onOpenWebServer) onOpenWebServer();
+                                    else if (typeof window !== "undefined") window.location.hash = "#/packages/webserver";
+                                  }}
+                                >
+                                  <Globe size={14} aria-hidden="true" />
+                                  웹 서버 설정
                                 </Button>
                               ) : undefined
                             }
@@ -560,15 +612,23 @@ export function PackageManager({
 
 export function PackagesPage({
   showContainers = false,
+  showWebServer = false,
 }: {
   showContainers?: boolean;
+  showWebServer?: boolean;
 }) {
   const manager = usePackageControl();
   const toast = useToast();
   const [containersOpen, setContainersOpen] = useState(showContainers);
+  const [webServerOpen, setWebServerOpen] = useState(showWebServer);
+  const [webSetupOpen, setWebSetupOpen] = useState(false);
+
   useEffect(() => {
     setContainersOpen(showContainers);
   }, [showContainers]);
+  useEffect(() => {
+    setWebServerOpen(showWebServer);
+  }, [showWebServer]);
   useEffect(() => {
     if (!manager.refreshFeedback) return;
     if (manager.refreshFeedback.variant === "success") {
@@ -577,12 +637,20 @@ export function PackagesPage({
       toast.info(manager.refreshFeedback.message);
     }
   }, [manager.refreshFeedback, toast]);
+
   function handleContainersOpenChange(open: boolean) {
     setContainersOpen(open);
     if (!open && typeof window !== "undefined" && packageContainersFromHash(window.location.hash)) {
       window.location.hash = "#/packages";
     }
   }
+  function handleWebServerOpenChange(open: boolean) {
+    setWebServerOpen(open);
+    if (!open && typeof window !== "undefined" && packageWebServerFromHash(window.location.hash)) {
+      window.location.hash = "#/packages";
+    }
+  }
+
   return (
     <>
       <PackageManager
@@ -593,12 +661,28 @@ export function PackagesPage({
         onDeleteJob={manager.removeJob}
         onClearJobs={manager.clearJobs}
         onOpenContainers={() => setContainersOpen(true)}
+        onOpenWebServer={() => setWebServerOpen(true)}
+        onOpenWebSetup={() => setWebSetupOpen(true)}
         refreshFeedback={manager.refreshFeedback}
         onDismissRefreshFeedback={() => manager.setRefreshFeedback(null)}
       />
       <ContainersDialog
         open={containersOpen}
         onOpenChange={handleContainersOpenChange}
+      />
+      <WebServerDialog
+        open={webServerOpen}
+        onOpenChange={handleWebServerOpenChange}
+        control={manager.control}
+        jobs={manager.jobs}
+        onOpenSetupWizard={() => setWebSetupOpen(true)}
+      />
+      <WebServerSetupDialog
+        open={webSetupOpen}
+        onOpenChange={setWebSetupOpen}
+        installed={manager.installed}
+        control={manager.control}
+        onOpenSettings={() => setWebServerOpen(true)}
       />
       <AvailableUpdatesDialog
         open={manager.updatesOpen}

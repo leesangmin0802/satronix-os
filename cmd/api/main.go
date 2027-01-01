@@ -117,6 +117,8 @@ func newHandlerWithTLS(readStatus func() status.Snapshot, readPackages func() ([
 	} else {
 		registerDocker(mux, authentication, nil)
 	}
+	webSvc, _ := volumes.(webServerService)
+	registerWebServer(mux, webSvc)
 	if service, ok := volumes.(fileService); ok {
 		registerFiles(mux, authentication, service)
 	} else {

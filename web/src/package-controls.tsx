@@ -69,6 +69,7 @@ export type PackageControl = {
   refreshing?: boolean;
   manage: (action: PackageAction, pkg?: ManagedPackage) => void;
   refreshNow?: () => Promise<void>;
+  installQueue?: (names: string[]) => Promise<void>;
   external: (file: File) => Promise<void>;
 };
 const labels: Record<string, string> = {
@@ -781,6 +782,7 @@ export function usePackageControl() {
     message: string;
   } | null>(null);
   const pendingRefreshJobId = useRef<string | null>(null);
+  const queuedInstallNames = useRef<string[]>([]);
 
   const finalizeRefreshCheck = useCallback((snapshotInstalled: ManagedPackage[], snapshotJobs: PackageJob[]) => {
     const trackedId = pendingRefreshJobId.current;
@@ -830,7 +832,20 @@ export function usePackageControl() {
     socket.onmessage = (event) => {
       const job = JSON.parse(event.data) as PackageJob;
       setJobs((old) => old.map((item) => (item.id === job.id ? job : item)));
-      if (job.state === "complete" || job.state === "failed") void refresh();
+      if (job.state === "complete" || job.state === "failed") {
+        void refresh();
+        if (job.state === "complete" && queuedInstallNames.current.length > 0) {
+          const [nextName, ...rest] = queuedInstallNames.current;
+          queuedInstallNames.current = rest;
+          void request<PackageJob>("/actions", "POST", { action: "install", name: nextName })
+            .then((nextJob) => add(nextJob))
+            .catch(() => {
+              queuedInstallNames.current = [];
+            });
+        } else if (job.state === "failed") {
+          queuedInstallNames.current = [];
+        }
+      }
     };
     const timer = setInterval(() => void refresh(), 3000);
     return () => {
@@ -857,11 +872,25 @@ export function usePackageControl() {
       });
     }
   }
+  async function installQueue(names: string[]) {
+    const needed = names.filter(
+      (n) => n && !installed.some((pkg) => pkg.name === n),
+    );
+    if (needed.length === 0) return;
+    const [first, ...rest] = needed;
+    queuedInstallNames.current = rest;
+    const job = await request<PackageJob>("/actions", "POST", {
+      action: "install",
+      name: first,
+    });
+    add(job);
+  }
   const control: PackageControl = {
     busy: !!active,
     refreshing: active?.action === "refresh",
     manage: (action, pkg) => setDialog({ action, pkg }),
     refreshNow,
+    installQueue,
     external: async (file) => {
       add(await request<PackageJob>("/external", "PUT", file));
     },

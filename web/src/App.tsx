@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CommandPalette } from "./command-palette";
 import { Dashboard } from "./dashboard";
-import { Sidebar, packageContainersFromHash, pageFromHash, type Page } from "./navigation";
+import { Sidebar, packageContainersFromHash, packageWebServerFromHash, pageFromHash, type Page } from "./navigation";
 import { SystemInformation } from "./system-information";
 import { SettingsPage } from "./settings-pages";
 import { useStorageInventory } from "./storage";
@@ -50,6 +50,7 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
   const hash = useSyncExternalStore(subscribeToRoute, currentHash, () => "#/dashboard");
   const page: Page = pageFromHash(hash);
   const showContainers = packageContainersFromHash(hash);
+  const showWebServer = packageWebServerFromHash(hash);
   const narrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport, () => false);
   const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(readInitialSidenavExpanded);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -167,6 +168,7 @@ export function App({ admin, onSessionExpired }: { admin: AdminActions; onSessio
                 <SettingsPage
                   page={page}
                   showContainers={showContainers}
+                  showWebServer={showWebServer}
                   status={status}
                   connection={connection}
                   admin={admin}

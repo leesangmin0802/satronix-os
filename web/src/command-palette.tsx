@@ -71,6 +71,13 @@ export function CommandPaletteView({
         keywords: "docker compose container 컨테이너 도커",
       },
       {
+        id: "action-webserver",
+        label: "웹 서버 설정 및 가상 호스트 관리 열기",
+        group: ko.cmdQuickActions,
+        href: "#/packages/webserver",
+        keywords: "web server nginx apache caddy php 웹 서버 가상 호스트",
+      },
+      {
         id: "action-theme",
         label: ko.cmdToggleTheme,
         group: ko.cmdQuickActions,

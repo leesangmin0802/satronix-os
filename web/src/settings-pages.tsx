@@ -38,6 +38,7 @@ const narrowPages = new Set<SettingsPageName>();
 export function SettingsPage({
   page,
   showContainers = false,
+  showWebServer = false,
   status,
   connection: _connection,
   admin,
@@ -47,6 +48,7 @@ export function SettingsPage({
 }: {
   page: SettingsPageName;
   showContainers?: boolean;
+  showWebServer?: boolean;
   status: ServerStatus | null;
   connection: ConnectionState;
   admin: AdminActions;
@@ -54,7 +56,7 @@ export function SettingsPage({
   smart?: SmartView;
   onSessionExpired?: () => void;
 }) {
-  if (page === "packages") return <PackagesPage showContainers={showContainers} />;
+  if (page === "packages") return <PackagesPage showContainers={showContainers} showWebServer={showWebServer} />;
   if (page === "file-manager") return <FileManagerPage />;
   if (page === "data-backup") return <BackupPage />;
   if (page === "disks" || page === "volumes" || page === "raid") return <StoragePage page={page} storage={storage} smart={smart} />;

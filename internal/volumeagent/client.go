@@ -26,6 +26,7 @@ import (
 	"github.com/leesangmin0802/satronix-os/internal/storage"
 	"github.com/leesangmin0802/satronix-os/internal/systemadmin"
 	"github.com/leesangmin0802/satronix-os/internal/tlsadmin"
+	"github.com/leesangmin0802/satronix-os/internal/webserveradmin"
 )
 
 const SocketPath = "/run/satronix-agent/agent.sock"
@@ -593,5 +594,33 @@ func (c *Client) ConfigRestore(ctx context.Context, req configadmin.RestoreReque
 func (c *Client) SystemReset(ctx context.Context, req configadmin.ResetRequest) (configadmin.ResetResult, error) {
 	var res configadmin.ResetResult
 	err := c.request(ctx, http.MethodPost, "/system/reset", req, &res)
+	return res, err
+}
+
+func (c *Client) WebServer(ctx context.Context) (webserveradmin.Snapshot, error) {
+	var snap webserveradmin.Snapshot
+	err := c.request(ctx, http.MethodGet, "/webserver", nil, &snap)
+	return snap, err
+}
+func (c *Client) ApplyWebServerConfig(ctx context.Context, req webserveradmin.Config) (webserveradmin.Snapshot, error) {
+	var snap webserveradmin.Snapshot
+	err := c.request(ctx, http.MethodPut, "/webserver/config", req, &snap)
+	return snap, err
+}
+func (c *Client) ControlWebServerService(ctx context.Context, req webserveradmin.ServiceActionRequest) (webserveradmin.Snapshot, error) {
+	var snap webserveradmin.Snapshot
+	err := c.request(ctx, http.MethodPost, "/webserver/service", req, &snap)
+	return snap, err
+}
+func (c *Client) InitWebServerRoot(ctx context.Context, req webserveradmin.InitRootRequest) (string, error) {
+	var res struct {
+		File string `json:"file"`
+	}
+	err := c.request(ctx, http.MethodPost, "/webserver/init-root", req, &res)
+	return res.File, err
+}
+func (c *Client) WebServerLogs(ctx context.Context) (webserveradmin.LogsResponse, error) {
+	var res webserveradmin.LogsResponse
+	err := c.request(ctx, http.MethodGet, "/webserver/logs", nil, &res)
 	return res, err
 }
